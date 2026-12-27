@@ -5,11 +5,15 @@ lead: Migrate an application to a newer version of Bloodline. The [changelog](ch
 
 Version 0.5 adds a [login without accounts](login#without-accounts) to `bl.auth`, for applications that have accounts and sessions of their own. No code has to change.
 
-Change `tag` to `"v0.5.1"` for all Bloodline packages, and run `blood pkg lock`. Version 0.5 requires Blood 0.0.23, as version 0.4 does.
+Change `tag` to `"v0.5.2"` for all Bloodline packages, and run `blood pkg lock`. Version 0.5 requires Blood 0.0.23, as version 0.4 does.
 
 ### Graceful Shutdown on Linux
 
 In versions 0.4.0 and 0.5.0, an application that serves from [`bl.db.share`](database#worker-threads) can terminate immediately on `SIGTERM`, and requests in flight are lost. After you update to 0.5.1, wrap `bl.db.share` in [`bl.server.graceful`](operations#threads-of-your-own). The update alone does not change this. Applications that do not start threads before the server are not affected.
+
+### One Pool for Each Thread
+
+With [worker threads](workers) and one `sql.pg.Pool` for all of them, memory grows slowly under load. Version 0.5.2 adds `bl.db.PerThread`, which gives [each thread its own pool](database#a-pool-for-each-thread). The update alone does not change this: hold the pools in `PerThread` in `main`, and provide `sql.pg.Pooled(pools.values[bl.db.PerThread.mine(pools)])` in your `Worker` layer. Applications that use SQLite or do not use worker threads are not affected.
 
 ## From 0.3 to 0.4
 

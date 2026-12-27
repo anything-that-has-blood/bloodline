@@ -14,7 +14,7 @@ Dep {
     name: "bl.jobs"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.5.1"
+        tag: "v0.5.2"
         path: "packages/jobs"
     }
     caps: [.Clock, .Net, .Random, .Scheduler]
