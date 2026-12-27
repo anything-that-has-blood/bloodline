@@ -1,6 +1,10 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.10 to 0.11
+
+Version 0.11 adds [`bl.idempotency`](idempotency), a separate package that runs repeated requests once. Change `tag` to `"v0.11.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change.
+
 ## From 0.9 to 0.10
 
 Version 0.10 adds [request timeouts](workers#request-timeouts) and [limits per route](operations#limits-per-route). Change `tag` to `"v0.10.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change: timeouts are off until you set `Workers.timeout_ms`.

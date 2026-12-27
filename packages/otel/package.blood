@@ -1,7 +1,7 @@
 /// Sends traces, metrics and logs of an app to OpenTelemetry.
 Package {
     name: "bl.otel"
-    version: "0.10.0"
+    version: "0.11.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
