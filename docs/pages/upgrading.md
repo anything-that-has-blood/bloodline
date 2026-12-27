@@ -5,7 +5,13 @@ lead: Migrate an application to a newer version of Bloodline.
 
 Version 0.5 adds a [login without accounts](login#without-accounts) to `bl.auth`, for applications that have accounts and sessions of their own. No code has to change.
 
-Change `tag` to `"v0.5.0"` for all Bloodline packages, and run `blood pkg lock`. Version 0.5 requires Blood 0.0.23, as version 0.4 does.
+Change `tag` to `"v0.5.1"` for all Bloodline packages, and run `blood pkg lock`. Version 0.5 requires Blood 0.0.23, as version 0.4 does.
+
+### Version 0.5.1
+
+- **Graceful shutdown on Linux**: in versions 0.4.0 and 0.5.0, an application that serves from [`bl.db.share`](database#worker-threads) can terminate immediately on `SIGTERM`, and requests in flight are lost. After you update, wrap `bl.db.share` in the new [`bl.server.graceful`](operations#threads-of-your-own). The update alone does not change this. Applications that do not start threads before the server are not affected.
+- **Jobs inside the web server**: [`bl.jobs.with_workers`](jobs#inside-the-web-server) runs job workers on threads next to a server. On shutdown, they finish the job that is running and return the others to the queue.
+- **Known issue**: in a test at 100 requests per second, a server with [worker threads](workers) and PostgreSQL used about 0.5 MB more memory per hour. The test ran code from before version 0.4.0, and the cause is not known yet. If a process runs for weeks, monitor its memory.
 
 ## From 0.3 to 0.4
 
