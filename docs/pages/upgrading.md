@@ -1,6 +1,14 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.7 to 0.8
+
+Version 0.8 adds levels to [`bl.Log`](logging). Change `tag` to `"v0.8.0"` for all Bloodline packages, and run `blood pkg lock`. Calls of `bl.Log.line` stay as they are.
+
+- If a program reads your access log, expect `ERROR ` in front of the lines with status `500` or higher.
+- If you have a layer of your own for `bl.Log`, replace `fn line(text: str)` with `fn write(level: std.log.Level, text: str)`. The service can now be shared by threads, so everything that the layer holds must be shareable too.
+- To see the warnings of [`bl.db.Watch`](diagnostics) in the same log, provide `bl.Log.Standard`.
+
 ## From 0.6 to 0.7
 
 Version 0.7 adds [`bl.otel`](tracing), which sends traces, metrics and logs to OpenTelemetry. Change `tag` to `"v0.7.0"` for all Bloodline packages, and run `blood pkg lock`. No other code has to change unless you use `bl.tracing`.

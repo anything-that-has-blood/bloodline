@@ -65,12 +65,12 @@ test "the log says what went wrong, without codes, tokens or secrets" {
         let b = Browser {}
         let _ = b.log_in("github", "login=hidden-code")
         assert std.sys.Fs.read_text("bloodline.log")? == """
-            bl.auth: google: the token request got 400
-            bl.auth: google: no answer to the token request
-            bl.auth: google: the id_token is for another client
-            bl.auth: google: the id_token has expired; is the clock of this server right?
-            bl.auth: google: the id_token belongs to another login
-            bl.auth: github: the answer has no user id
+            WARN bl.auth: google: the token request got 400
+            WARN bl.auth: google: no answer to the token request
+            WARN bl.auth: google: the id_token is for another client
+            WARN bl.auth: google: the id_token has expired; is the clock of this server right?
+            WARN bl.auth: google: the id_token belongs to another login
+            WARN bl.auth: github: the answer has no user id
 
             """
     }

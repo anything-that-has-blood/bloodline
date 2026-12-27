@@ -113,6 +113,6 @@ priv fn bind(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms
 
 /// Logs why the port cannot be used, because Blood shows only the type of an error that `main` fails with.
 priv fn cannot_listen(a: [u8; 4], port: u16, move e: std.sys.IoError) -> std.sys.IoError needs { bl.Log } {
-    bl.Log.line("cannot listen on ${a[0]}.${a[1]}.${a[2]}.${a[3]}:$port: $e")
+    bl.Log.error("cannot listen on ${a[0]}.${a[1]}.${a[2]}.${a[3]}:$port: $e")
     e
 }

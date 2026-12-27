@@ -73,19 +73,19 @@ priv fn ask(p: Provider, callback: str, code: str, key: str) -> Person needs { P
 }
 
 priv fn distrust(p: Provider, reason: str) -> bl.Fail needs { bl.Log } {
-    bl.Log.line("bl.auth: ${p.name}: $reason")
+    bl.Log.warn("bl.auth: ${p.name}: $reason")
     .BadGateway
 }
 
 priv fn call(p: Provider, what: str, until: u64, move req: http.ClientRequest) -> Vec<u8> needs { Providers, bl.Log, std.sys.Clock } fails { bl.Fail } {
     let left = until.saturating_sub(std.sys.Clock.now()) / 1_000_000
-    if left == 0 { bl.Log.line("bl.auth: ${p.name}: no time left for the $what request"); fail .ServiceUnavailable }
+    if left == 0 { bl.Log.warn("bl.auth: ${p.name}: no time left for the $what request"); fail .ServiceUnavailable }
     let limit = http.ClientTimeout { connect_ms: std.num.min(left, 3_000), headers_ms: left, total_ms: left, idle_ms: left }
     let resp = Providers.send(req.with_timeout(limit).with_max_response_bytes(262_144)) catch {
-        e => { bl.Log.line("bl.auth: ${p.name}: no answer to the $what request"); fail e }
+        e => { bl.Log.warn("bl.auth: ${p.name}: no answer to the $what request"); fail e }
     }
     if resp.status == 200 { return resp.body.clone() }
-    bl.Log.line("bl.auth: ${p.name}: the $what request got ${resp.status}")
+    bl.Log.warn("bl.auth: ${p.name}: the $what request got ${resp.status}")
     if resp.status >= 500 || resp.status == 429 { fail .ServiceUnavailable }
     fail .BadGateway
 }

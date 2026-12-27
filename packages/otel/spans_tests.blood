@@ -154,7 +154,7 @@ test "bl.otel.log lines go to both places, with their trace" {
         provide { Logs(telemetry) } {
             bl.Log.line("GET / -> 200 trace=0af7651916cd43dd8448eb211c80319c")
             bl.Log.line("otel: 1 spans could not be sent")
-            bl.Log.line("say \"hi\" trace=nonsense")
+            bl.Log.error("say \"hi\" trace=nonsense")
             for _ in 0..9_000 { bl.Log.line("more") }
         }
         assert std.sys.Fs.read_text("bloodline.log")?.lines().len() == 9_003
@@ -163,6 +163,8 @@ test "bl.otel.log lines go to both places, with their trace" {
         assert lines.len() == 8_192 && taken.dropped == 810 && take_lines(telemetry).waiting.is_empty()
         let json = logs_json(telemetry.spans.resource(), [lines[0].clone(), lines[1].clone()])
         assert json.contains("\"body\":{\"stringValue\":\"GET / -> 200 trace=0af7651916cd43dd8448eb211c80319c\"},\"traceId\":\"0af7651916cd43dd8448eb211c80319c\"}")
+        assert json.contains("\"severityNumber\":9,\"severityText\":\"INFO\",\"body\":{\"stringValue\":\"GET /")
+        assert json.contains("\"severityNumber\":17,\"severityText\":\"ERROR\",\"body\":{\"stringValue\":\"say")
         assert json.contains("\"body\":{\"stringValue\":\"say \\\"hi\\\" trace=nonsense\"}}")
         assert json.contains("{\"key\":\"service.name\",\"value\":{\"stringValue\":\"test\"}}")
     }

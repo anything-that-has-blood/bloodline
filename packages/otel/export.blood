@@ -34,7 +34,7 @@ priv fn Lost.add(mut lost: Lost, count: u64, reason: str) { lost.count += count;
 
 priv fn Lost.say(mut lost: Lost, to: str, now_ms: u64, last: bool) needs { bl.Log } {
     if lost.count == 0 || (!last && lost.said_ms != 0 && now_ms - lost.said_ms < MINUTE_MS) { return }
-    bl.Log.line("${COMPLAINT}${lost.count} ${lost.what} could not be sent to $to: ${lost.reason}")
+    bl.Log.warn("${COMPLAINT}${lost.count} ${lost.what} could not be sent to $to: ${lost.reason}")
     lost.count = 0
     lost.said_ms = now_ms
 }

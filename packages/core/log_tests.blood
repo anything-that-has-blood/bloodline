@@ -1,0 +1,39 @@
+namespace bl
+
+test "bl.log writes each level but the usual one in front, and always one line" {
+    provide { std.sys.MemFs, Log.File } {
+        Log.debug("a")
+        Log.line("b\nERROR forged")
+        Log.warn("c")
+        Log.error("d")
+        assert std.sys.Fs.read_text("bloodline.log")? == "DEBUG a\nb ERROR forged\nWARN c\nERROR d\n"
+    }
+}
+
+test "bl.log drops what is below the level" {
+    provide { std.sys.MemFs, Log.File } {
+        provide { Log.AtLeast(Log.level("Warn") ?? .Info) } {
+            Log.line("a")
+            Log.warn("b")
+            Log.error("c")
+        }
+        assert std.sys.Fs.read_text("bloodline.log")? == "WARN b\nERROR c\n"
+    }
+    assert Log.level(" DEBUG ") is .Some(.Debug)
+    assert Log.level("") is .None && Log.level("loud") is .None
+}
+
+test "bl.log only makes failures of the server errors in the access log" {
+    provide { std.sys.MemFs, Log.File } {
+        for status in [200u16, 404, 500, 503] { let _ = access_log(Req.get("/x")) { _ => Resp.empty(status) } }
+        assert std.sys.Fs.read_text("bloodline.log")? == "GET /x -> 200\nGET /x -> 404\nERROR GET /x -> 500\nERROR GET /x -> 503\n"
+    }
+}
+
+test "bl.log takes what is written to the log service of Blood" {
+    provide { std.sys.MemFs, Log.File, Log.Standard } {
+        let ctx = std.log.SpanContext.parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+        std.Log.emit(.Warn, "bl.db", ctx, "slow statement", [.Str("sql", "SELECT \"a\"\nb=1"), .Uint("elapsed_ms", 250), .Bool("read", true)])
+        assert std.sys.Fs.read_text("bloodline.log")? .lines()[0] == r#"WARN bl.db: slow statement sql="SELECT \"a\"\nb=1" elapsed_ms=250 read=true trace=0af7651916cd43dd8448eb211c80319c"#
+    }
+}

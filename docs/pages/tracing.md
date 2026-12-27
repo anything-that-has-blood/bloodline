@@ -124,19 +124,11 @@ The [built-in metrics](metrics#built-in-metrics) are sent with their OpenTelemet
 
 ## Logs
 
-`bl.otel.Logs` wraps the `bl.Log` that is provided before it. Each line is written there as before, and is also sent. If a line ends with `trace=<id>`, as those of [`access_log`](layers#access-log) do, it is linked to its trace.
+`bl.otel.Logs` wraps the `bl.Log` that is provided before it. Each line is written there as before, and is also sent with its [level](logging#levels). If a line ends with `trace=<id>`, as those of [`access_log`](layers#access-log) do, it is linked to its trace.
 
 ## Worker Threads
 
-`bl.otel.Live` can be shared by all threads, so provide it in `main`. `bl.Log` cannot, so provide `Logs` in your [`Worker`](workers) layer:
-
-```text
-pub layer Each(telemetry: bl.otel.Telemetry): bl.server.Worker needs { bl.otel.Tracer, bl.metrics.Meter, ... } {
-    fn respond(req: bl.Req) -> bl.Resp {
-        provide { bl.Log.Stderr, bl.otel.Logs(telemetry), App } { bl.Web.respond(req) }
-    }
-}
-```
+All threads can share `bl.otel.Live` and `bl.otel.Logs`. Provide them in `main`, and declare `bl.otel.Tracer`, `bl.metrics.Meter` and `bl.Log` in the `needs` of your [`Worker`](workers) layer.
 
 With [multiple processes](processes), each process sends its own metrics, and has a `service.instance.id` of its own.
 
@@ -162,4 +154,3 @@ Provide `bl.otel.Off`, which records nothing. To test the spans themselves, prov
 
 - Metrics and logs are sent as JSON, which the OpenTelemetry protocol allows. A receiver that only accepts Protobuf needs a collector in between. Traces use Protobuf, or JSON if `OTEL_EXPORTER_OTLP_PROTOCOL` is `http/json`.
 - gRPC is not supported.
-- All log lines have the severity `INFO`, because `bl.Log` has no levels.

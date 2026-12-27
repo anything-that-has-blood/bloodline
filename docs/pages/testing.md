@@ -38,7 +38,7 @@ Provide `std.sys.Random.Fixed` to generate the same session and trace ids on eve
 
 ## Testing Log Output
 
-`bl.Log.Off` discards all output. To check what was logged, provide `std.sys.MemFs` together with `bl.Log.File`, and read `bloodline.log`.
+`bl.Log.Off` discards all output. To check what was logged, provide `std.sys.MemFs` together with `bl.Log.File`, and read `bloodline.log`. See [Logging](logging#testing).
 
 ## Avoiding Tests That Always Pass
 

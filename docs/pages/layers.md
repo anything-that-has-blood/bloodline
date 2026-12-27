@@ -26,7 +26,7 @@ Assigns a trace id to the request and returns it in the `x-trace-id` header. If 
 
 ### access_log
 
-Writes one line per request to `bl.Log`, such as `GET /tasks -> 200 trace=4f2a`. The trace id is only included when `trace` is further out. Needs `bl.Log`.
+Writes one line per request to `bl.Log`, such as `GET /tasks -> 200 trace=4f2a`. A status of `500` or higher has the [level](logging#levels) `Error`, every other `Info`. The trace id is only included when `trace` is further out. Needs `bl.Log`.
 
 ### secure_headers
 

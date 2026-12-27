@@ -88,13 +88,7 @@ A body that is not valid UTF-8 reaches your application as [`req.data`](uploads#
 
 ## Logging
 
-The access log, spans and server messages are written to `bl.Log`. Provide one of these layers:
-
-- `bl.Log.Stderr` writes to standard error, where your service manager can collect it.
-- `bl.Log.File` appends to `bloodline.log` in the working directory.
-- `bl.Log.Off` discards everything.
-
-Each call writes exactly one line. Line breaks in the message are replaced with spaces, so that user input cannot forge log entries. If writing fails, the request continues without an error.
+The access log, spans and server messages are written to `bl.Log`. Provide `bl.Log.Stderr` in `main`, and `bl.Log.AtLeast(level)` to drop the lines below a level. See [Logging](logging).
 
 ## Tracing
 

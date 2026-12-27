@@ -1,0 +1,39 @@
+namespace logging
+
+// docs: log-app
+pub layer App: bl.Web needs { bl.Log } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req => bl.recover(try import_tasks(req)) }
+    }
+}
+
+priv fn import_tasks(req: bl.Req) -> bl.Resp needs { bl.Log } fails { bl.Fail } {
+    let lines = req.body.lines()
+    bl.Log.debug("import: ${lines.len()} lines")
+    let empty = lines.filter({ line => line.trim() == "" }).len()
+    if empty > 0 { bl.Log.warn("import: skipped $empty empty lines") }
+    if lines.len() > 1_000 {
+        bl.Log.error("import: ${lines.len()} lines are more than the database accepts")
+        fail .Internal
+    }
+    bl.Resp.text(200, "${lines.len() - empty}")
+}
+// docs: end
+
+// docs: log-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let least = bl.Log.level(std.sys.Env.var("LOG_LEVEL") ?? "info") ?? .Info
+    provide { bl.Log.Stderr, bl.Log.AtLeast(least), bl.Log.Standard, App } {
+        bl.server.serve(8080)?
+    }
+}
+// docs: end
+
+// docs: log-test
+test "an import warns about empty lines" {
+    provide { std.sys.MemFs, bl.Log.File, bl.Log.AtLeast(.Warn), App } {
+        assert bl.Web.respond(bl.Req.post("/import", "milk\n\nbread")).body == "2"
+        assert std.sys.Fs.read_text("bloodline.log")? == "WARN import: skipped 1 empty lines\n"
+    }
+}
+// docs: end

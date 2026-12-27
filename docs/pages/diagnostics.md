@@ -10,13 +10,13 @@ Provide `Watch` for each request, after [`Guard`](resilience). Its first argumen
 ```blood database-layer
 ```
 
-Warnings are written to the standard log service `std.Log`, which discards everything by default. Blood's `log` package has layers that write to standard error, to a file or to OpenTelemetry. This `main` provides `log.Stderr`:
+Warnings are written to `std.Log`, the log service of Blood, which discards everything by default. This `main` provides [`bl.Log.Standard`](logging#packages-that-use-std-log), which passes them on to `bl.Log`:
 
 ```blood database-serve
 ```
 
 ```text
-2026-12-26T09:32:19.501875Z WARN  bl.db: slow statement request="GET /notes" elapsed_ms=302 sql="SELECT id, body FROM notes ORDER BY id LIMIT 50"
+WARN bl.db: slow statement request="GET /notes" elapsed_ms=302 sql="SELECT id, body FROM notes ORDER BY id LIMIT 50"
 ```
 
 ## Warnings

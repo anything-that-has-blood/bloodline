@@ -4,6 +4,20 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.Log` has levels: `bl.Log.debug`, `bl.Log.warn` and `bl.Log.error`, next to `bl.Log.line` for everything that is as expected. `bl.Log.AtLeast` drops the lines below a level, and `bl.Log.level` reads one from a setting. See [Logging](https://anything-that-has-blood.github.io/bloodline/logging).
+- `bl.Log.Standard` passes on what is written to `std.Log`, such as the warnings about slow statements of `bl.db.Watch`.
+- Worker threads can share one `bl.Log`, which is provided in `main`.
+
+### Changed
+
+- The access log writes `ERROR` in front of a response with status `500` or higher, and warnings of `bl.auth` and `bl.otel` start with `WARN`. All other lines are the same as before.
+- `bl.otel.Logs` sends the level of each line. Before, all were `INFO`.
+- A layer of your own for `bl.Log` implements `write(level, text)` instead of `line(text)`. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-7-to-0-8).
+
 ## 0.7.0 - 2026-12-27
 
 ### Added

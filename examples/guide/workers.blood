@@ -23,11 +23,11 @@ priv fn count(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
 
 // docs: workers-layer
 pub layer Pooled(pool: sql.pg.Pool): bl.server.Worker needs {
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log
 } {
     fn respond(req: bl.Req) -> bl.Resp {
         // Runs once per request, on a worker thread.
-        provide { bl.Log.Stderr, sql.pg.Pooled(pool), Counter } {
+        provide { sql.pg.Pooled(pool), Counter } {
             bl.access_log(req) { r => bl.Web.respond(r) }
         }
     }
