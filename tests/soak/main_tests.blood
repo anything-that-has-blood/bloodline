@@ -25,3 +25,11 @@ test "reports of several rounds add up" {
     assert all.lost == 2
     assert all.slowest_ms == 250
 }
+
+test "memory counts what is swapped out" {
+    assert status_kb("Name:\tapp\nVmPeak:\t  900 kB\nVmRSS:\t    3088 kB\nVmSwap:\t     912 kB\nThreads:\t7\n")? == 4000
+    assert (try status_kb("Name:\tapp\n")) is .Err(_)
+    assert size_kb("3088K  ")? == 3088
+    assert size_kb("15M")? == 15_360
+    assert (try size_kb("MEM")) is .Err(_)
+}

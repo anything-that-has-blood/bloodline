@@ -341,7 +341,7 @@ These run from stage 1 on, and grow with it:
 
 - **Hostile input**: random and broken HTTP, JSON and routes, run every night.
 - **Chaos**: a script that kills processes, restarts the database and cuts the network under load, then checks that nothing was lost.
-- **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour.
+- **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour. The memory includes what the system has swapped out. The first run measured only the resident size, which hid a slow growth of the PostgreSQL app, about 0.5 MB an hour. Its cause is still open: requests, failures, dropped connections and an hour at the same pace do not reproduce it.
 - **Simulated time** for retries, timeouts, cron and leases, so that hours are tested in milliseconds.
 - **One suite for all adapters**, which a new database or bus has to pass.
 - **Honest benchmarks** against Hono, Elysia, axum and Rails: same machine, same work, including a database, with scripts that anyone can run.
