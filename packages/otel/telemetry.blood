@@ -1,0 +1,96 @@
+/// The setup: one value in `main` that holds everything until it is sent.
+namespace bl.otel
+
+/// How many spans, and how many log lines, wait at most until they are sent. A request never waits for the collector, so
+/// more of them are dropped, and `run` says so.
+priv const MOST_WAITING: u64 = 8_192
+
+pub struct Options {
+    /// The share of requests that is recorded as traces, from 0.0 to 1.0. `OTEL_TRACES_SAMPLER_ARG` replaces it.
+    pub sample: f64 = 1.0
+    /// Whether to continue the trace that the header `traceparent` names. Only if every client is a service of yours:
+    /// it also says whether to record the request, so strangers could fill your storage.
+    pub trust_parent: bool = false
+}
+
+/// What the app has recorded and not sent yet. `meters.registry` also takes metrics of the application.
+pub struct Telemetry {
+    pub meters: bl.metrics.Meters
+    pub spans: otel.SharedBatchProcessor
+    priv lines: std.sync.Shared<std.sync.Mutex<Lines>>
+    priv tracer: std.sync.Shared<std.sync.Mutex<otel.Tracer>>
+    priv trust_parent: bool
+    priv traces_to: Option<otel.OtlpHttpConfig>
+    priv metrics_to: Option<otel.OtlpHttpConfig>
+    priv logs_to: Option<otel.OtlpHttpConfig>
+    priv metrics_every_ms: u64
+    priv since_ns: u64
+}
+
+/// Reads the standard variables, such as `OTEL_EXPORTER_OTLP_ENDPOINT`. Without an address nothing is sent, and only
+/// the metrics are kept, for `bl.metrics.show`. `OTEL_SERVICE_NAME` replaces `service`.
+pub fn open(service: str, options: Options = Options {}) -> Telemetry needs { std.sys.Env, std.sys.Clock, std.sys.Random } fails { otel.Error, metrics.Error, std.os.Errno } {
+    let resource = otel.resource_from_env()
+    if !names(resource, "service.name") { resource.attributes.push(otel.Attribute.str("service.name", service)) }
+    // The metrics of two processes with the same name would overwrite each other without it.
+    if !names(resource, "service.instance.id") { resource.attributes.push(otel.Attribute.str("service.instance.id", unrecorded().span.trace_id.to_hex())) }
+    let traces_to = target("TRACES", "/v1/traces")?
+    let metrics_to = target("METRICS", "/v1/metrics")?
+    let logs_to = target("LOGS", "/v1/logs")?
+    let sample = match setting("OTEL_TRACES_SAMPLER_ARG") {
+        .Some(text) => std.num.parse_f64(text) ?? fail otel.Error.InvalidConfig { detail: "OTEL_TRACES_SAMPLER_ARG: $text" }
+        .None => options.sample
+    }
+    let every = match setting("OTEL_METRIC_EXPORT_INTERVAL") {
+        .Some(text) => std.num.parse_u64(text) ?? fail otel.Error.InvalidConfig { detail: "OTEL_METRIC_EXPORT_INTERVAL: $text" }
+        .None => 60_000
+    }
+    let meters = bl.metrics.Meters.new()?
+    errdefer bl.metrics.Meters.close(move meters)
+    // Without a receiver there is no reason to record anything.
+    let tracer = new_tracer(if traces_to.is_none() { 0.0 } else { sample })?
+    Telemetry {
+        meters: move meters, spans: otel.SharedBatchProcessor.new(resource, otel.BatchConfig { max_queue_size: MOST_WAITING }), lines: std.sync.Shared.new_mutex(Lines {})
+        tracer: move tracer, trust_parent: options.trust_parent && traces_to.is_some()
+        traces_to, metrics_to, logs_to, metrics_every_ms: std.num.max<u64>(every, 1_000), since_ns: wall_ns()
+    }
+}
+
+priv fn names(resource: otel.Resource, key: str) -> bool {
+    for a in resource.attributes { if a.key == key { return true } }
+    false
+}
+
+pub fn close(move telemetry: Telemetry) {
+    let Telemetry { meters, spans, lines, tracer, trust_parent: _, traces_to: _, metrics_to: _, logs_to: _, metrics_every_ms: _, since_ns: _ } = move telemetry
+    bl.metrics.Meters.close(move meters)
+    otel.SharedBatchProcessor.release(move spans)
+    std.sync.Shared.release_mutex(move lines)
+    std.sync.Shared.release_mutex(move tracer)
+}
+
+priv fn wall_ns() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() }
+
+priv fn setting(name: str) -> Option<str> needs { std.sys.Env } {
+    let text = (std.sys.Env.var(name) ?? "").trim().clone()
+    if text == "" { .None } else { .Some(text) }
+}
+
+/// Blood's `otel` only reads the variables for traces. Each kind of data can have its own address and headers, and the
+/// headers can hold a key, so the ones for traces must not be sent anywhere else.
+priv fn target(kind: str, path: str) -> Option<otel.OtlpHttpConfig> needs { std.sys.Env } fails { otel.Error } {
+    if std.text.eq_ignore_ascii_case(setting("OTEL_SDK_DISABLED") ?? "", "true") { return .None }
+    if std.text.eq_ignore_ascii_case(setting("OTEL_${kind}_EXPORTER") ?? "", "none") { return .None }
+    let own = setting("OTEL_EXPORTER_OTLP_${kind}_ENDPOINT")
+    if own.is_none() && setting("OTEL_EXPORTER_OTLP_ENDPOINT").is_none() { return .None }
+    let vars: Vec<(str, str)> = []
+    for name in ["ENDPOINT", "PROTOCOL", "COMPRESSION", "HEADERS", "TIMEOUT"] {
+        let value = setting("OTEL_EXPORTER_OTLP_${kind}_$name") ?? setting("OTEL_EXPORTER_OTLP_$name") ?? continue
+        // An address of its own is complete, and the common one gets the path of the kind.
+        vars.push((if name == "ENDPOINT" && own.is_some() { "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" } else { "OTEL_EXPORTER_OTLP_$name" }, value))
+    }
+    let map = std.sys.EnvMap.from(vars) catch { _ => fail otel.Error.InvalidConfig { detail: "the variables for $kind" } }
+    let config = provide { std.sys.Env.Fixed(map) } { otel.OtlpHttpConfig.from_env()? }
+    if own.is_none() { config.endpoint = config.endpoint.replace("/v1/traces", path) }
+    .Some(config)
+}

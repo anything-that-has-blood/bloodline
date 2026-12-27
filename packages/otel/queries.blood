@@ -1,27 +1,30 @@
 /// Records the statements of a request.
-namespace bl.tracing
+namespace bl.otel
 
-/// Wraps any `sql.Db` for one request, and records each statement as a step of `parent`. The text of the statement is
-/// recorded, and its parameters are not.
-pub layer Queries(parent: bl.Span): sql.Db needs { sql.Db, Tracer } {
+/// Wraps any `sql.Db` for one request, counts and times each statement, and records it as a step of `parent`. The text
+/// of the statement is recorded, and its parameters are not.
+pub layer Queries(parent: bl.Span): sql.Db needs { sql.Db, Tracer, bl.metrics.Meter } {
     fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let start = Tracer.now_ns()
         let span = begin(parent, s)
         let result = try sql.Db.run(tx, kind, s, params, stmt_id)
-        end(move span, result.is_ok())
+        end(move span, s, start, result.is_ok())
         result?
     }
 
     fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        let start = Tracer.now_ns()
         let span = begin(parent, if ops.len() > 0 { ops[0].sql.clone() } else { "" })
         let result = try sql.Db.run_batch(tx, ops)
-        end(move span, result.is_ok())
+        end(move span, "BATCH", start, result.is_ok())
         result?
     }
 
     fn exec_script(s: str) fails { sql.Error } {
+        let start = Tracer.now_ns()
         let span = begin(parent, s)
         let result = try sql.Db.exec_script(s)
-        end(move span, result.is_ok())
+        end(move span, "SCRIPT", start, result.is_ok())
         result?
     }
     ..
@@ -38,7 +41,8 @@ priv fn begin(parent: bl.Span, statement: str) -> Option<otel.Span> needs { Trac
     .Some(span)
 }
 
-priv fn end(move span: Option<otel.Span>, ok: bool) needs { Tracer } {
+priv fn end(move span: Option<otel.Span>, statement: str, start_ns: u64, ok: bool) needs { Tracer, bl.metrics.Meter } {
+    bl.metrics.Meter.queried(statement, Tracer.now_ns().saturating_sub(start_ns).to_f64() / 1_000_000_000.0)
     if move span is .Some(s) {
         if !ok { s.set_status(.Error) }
         Tracer.finish(move s)

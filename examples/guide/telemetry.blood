@@ -1,0 +1,93 @@
+namespace telemetry
+
+// docs: otel-app
+@derive(sql.Row, std.Json)
+struct Note { id: i64, body: str }
+
+/// Everything here is recorded: the request, its statements, its calls to other services and its log lines.
+pub layer App(other: str): bl.Web needs { bl.otel.Tracer, bl.metrics.Meter, bl.Log, sql.Db, http.Client, std.sys.Clock } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.otel.requests(req, ROUTES.pattern(req)) { req =>
+            provide { bl.otel.Queries(req.span()), bl.otel.Calls(req.span()) } {
+                bl.access_log(req) { req => bl.recover(try handle(req, other)) }
+            }
+        }
+    }
+}
+
+priv fn handle(req: bl.Req, other: str) -> bl.Resp needs { bl.otel.Tracer, sql.Db, http.Client } fails { bl.Fail } {
+    let (route, req) = ROUTES.resolve(req)?
+    match route {
+        .ListNotes => {
+            let notes = sql.query_as<Note>("SELECT id, body FROM notes LIMIT 1000", []) ?? fail .ServiceUnavailable
+            // A step of your own.
+            let sorted = bl.otel.step(req.span(), "sort notes") { _ => by_body(notes) }
+            bl.Resp.json(200, sorted)
+        }
+        .OtherNotes => {
+            // The other service continues this trace.
+            let answer = http.Client.get("$other/notes") catch { _ => fail .ServiceUnavailable }
+            bl.Resp.bytes(answer.status, answer.body, "application/json")
+        }
+    }
+}
+// docs: end
+
+priv enum Route { ListNotes, OtherNotes }
+
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>().get("/notes", .ListNotes).get("/other-notes", .OtherNotes)
+
+priv fn by_body(notes: Vec<Note>) -> Vec<Note> {
+    let out = notes.clone()
+    out.sort_by_key({ n => n.body.clone() })
+    out
+}
+
+// docs: otel-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, sql.Error, otel.Error, metrics.Error, http.RouteConflict } {
+    // `trust_parent`, because only our own services call this one.
+    let telemetry = bl.otel.open("notes", bl.otel.Options { trust_parent: true })?
+    defer bl.otel.close(move telemetry)
+    provide {
+        bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), std.tasks.PoolTasks
+        sql.sqlite.Memory, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
+        App(std.sys.Env.var("OTHER") ?? "http://127.0.0.1:8080")
+    } {
+        let _ = sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)", [])?
+        let _ = sql.exec("INSERT INTO notes (body) VALUES ('milk'), ('bread')", [])?
+        bl.server.graceful() {
+            bl.otel.run(telemetry) { bl.server.serve(port())? }
+        }
+    }
+}
+// docs: end
+
+priv fn port() -> u16 needs { std.sys.Env } { std.num.parse_u16(std.sys.Env.var("PORT") ?? "") ?? 8080 }
+
+test "the calls and statements of a request are its steps, without values" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, bl.Log.Off, sql.sqlite.Memory } {
+        let map = std.sys.EnvMap.from([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")])?
+        let telemetry = provide { std.sys.Env.Fixed(map) } { bl.otel.open("test")? }
+        defer bl.otel.close(move telemetry)
+        let other = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get, .Prefix { prefix: "/notes" }, 200, "[]"))
+        provide { http.Client.Stub(other), bl.otel.Live(telemetry), App("http://other") } {
+            let _ = sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)", [])?
+            assert bl.Web.respond(bl.Req.get("/notes")).status == 200
+            assert [span.name.clone() for span in telemetry.spans.drain_all()] == ["SELECT", "sort notes", "GET /notes"]
+            assert bl.Web.respond(bl.Req.get("/other-notes")).status == 200
+            assert [span.name.clone() for span in telemetry.spans.drain_all()] == ["GET", "GET /other-notes"]
+
+            bl.otel.root("test") { span =>
+                provide { bl.otel.Queries(span) } {
+                    let _ = sql.query_as<Note>("SELECT ? AS id, ? AS body", [sql.int(1), sql.text("hidden")]) ?? []
+                    let failed = sql.exec("nonsense", []) ?? 7
+                    assert failed == 7
+                }
+            }
+            let spans = telemetry.spans.drain_all()
+            assert spans[0].status.code == .Unset
+            assert spans[1].status.code == .Error
+            for a in spans[0].attributes { if a.value is .Str(text) { assert !text.contains("hidden") } }
+        }
+    }
+}

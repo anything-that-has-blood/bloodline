@@ -1,6 +1,17 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.6 to 0.7
+
+Version 0.7 adds [`bl.otel`](tracing), which sends traces, metrics and logs to OpenTelemetry. Change `tag` to `"v0.7.0"` for all Bloodline packages, and run `blood pkg lock`. No other code has to change unless you use `bl.tracing`.
+
+### bl.tracing Is Now bl.otel
+
+- In the manifest, change the name to `bl.otel` and the path to `packages/otel`, also in `grants`.
+- `requests`, `step`, `root`, `resume`, `header_of`, `Queries` and `Off` have the same arguments. Replace `bl.tracing` with `bl.otel`.
+- In `main`, replace the batch and `OtlpHttpConfig.from_env` with `bl.otel.open`, `Live(batch, options)` with `Live(telemetry)`, and `with_export(batch, config)` with `run(telemetry)`.
+- Metrics and logs are sent as well. If your receiver only accepts traces, set `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` to `none`. Remove `bl.metrics.requests` and `bl.metrics.Queries`, because `bl.otel` counts too.
+
 ## From 0.5 to 0.6
 
 Version 0.6 adds [request profiling](profiling), [metrics](metrics), [tracing](tracing), [CORS](layers#cors), [API tokens](tokens), [JSON Web Tokens](jwt), and [forms and uploads](uploads).

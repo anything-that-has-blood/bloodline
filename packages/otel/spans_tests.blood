@@ -1,0 +1,217 @@
+namespace bl.otel
+
+priv const COLLECTOR: [(str, str); 1] = [("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")]
+priv const PARENT: str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
+/// Telemetry for a program with these variables.
+priv fn opened(vars: [(str, str)], options: Options) -> Telemetry needs { std.sys.Clock, std.sys.Random } fails { otel.Error, metrics.Error, std.os.Errno, std.Malformed } {
+    let map = std.sys.EnvMap.from(vars)?
+    provide { std.sys.Env.Fixed(map) } { open("test", options)? }
+}
+
+priv fn named(spans: Vec<otel.SpanData>, name: str) -> otel.SpanData {
+    let found = [span.clone() for span in spans if span.name == name]
+    assert found.len() == 1
+    found[0].clone()
+}
+
+priv fn text_of(span: otel.SpanData, key: str) -> str {
+    for a in span.attributes { if a.key == key { if a.value is .Str(text) { return text.clone() } } }
+    ""
+}
+
+priv fn failing(fails_now: bool) fails { bl.Fail } { if fails_now { fail .NotFound } }
+
+test "bl.otel.a request and its steps are one trace" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        let telemetry = opened(COLLECTOR, Options {})?
+        defer close(move telemetry)
+        provide { Live(telemetry) } {
+            let resp = requests(bl.Req.get("/tasks/7?key=secret"), "/tasks/{id}") { req =>
+                step(req.span(), "work") { work =>
+                    step(work, "inner") { _ => () }
+                }
+                let _ = try step(req.span(), "broken") { _ => failing(true)? }
+                bl.Resp.text(503, req.trace_id.clone())
+            }
+            let spans = telemetry.spans.drain_all()
+            assert spans.len() == 4
+            let top = named(spans, "GET /tasks/{id}")
+            assert top.parent_span_id is .None
+            assert top.status.code == .Error
+            assert resp.body == top.context.span.trace_id.to_hex()
+            assert resp.header("x-trace-id") == .Some(resp.body)
+            let work = named(spans, "work")
+            assert work.parent_span_id == .Some(top.context.span.span_id)
+            assert work.status.code == .Unset
+            assert named(spans, "broken").status.code == .Error
+            let inner = named(spans, "inner")
+            assert inner.parent_span_id == .Some(work.context.span.span_id)
+            for span in spans {
+                assert span.context.span.trace_id == top.context.span.trace_id
+                for a in span.attributes { if a.value is .Str(text) { assert !text.contains("secret") } }
+            }
+        }
+    }
+}
+
+test "bl.otel.nothing in a request that is not sampled is recorded, but it is counted" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        let telemetry = opened(COLLECTOR, Options { sample: 0.0 })?
+        defer close(move telemetry)
+        provide { Live(telemetry) } {
+            let resp = requests(bl.Req.get("/"), "/") { req =>
+                assert header_of(req.span()) == ""
+                step(req.span(), "work") { span => assert span.id == "" }
+                resume(header_of(req.span()), "job") { _ => () }
+                bl.Resp.empty(204)
+            }
+            assert (resp.header("x-trace-id") ?? "").len() == 32
+            assert telemetry.spans.is_empty()
+            assert bl.metrics.Meter.page().contains("http_server_request_duration_seconds_count{http_request_method=\"GET\",http_route=\"/\",http_response_status_code=\"204\"} 1")
+        }
+    }
+}
+
+test "bl.otel.the trace of a client is only continued when it is trusted" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        for trust in [true, false] {
+            let telemetry = opened(COLLECTOR, Options { trust_parent: trust })?
+            defer close(move telemetry)
+            provide { Live(telemetry) } {
+                let resp = requests(bl.Req.get("/").with_header("traceparent", PARENT), "/") { _ => bl.Resp.empty(204) }
+                assert (resp.header("x-trace-id") == .Some("0af7651916cd43dd8448eb211c80319c")) == trust
+            }
+        }
+    }
+}
+
+test "bl.otel.a job continues the trace of its request" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        let telemetry = opened(COLLECTOR, Options {})?
+        defer close(move telemetry)
+        provide { Live(telemetry) } {
+            resume(PARENT, "send mail") { span => assert header_of(span).starts_with("00-0af7651916cd43dd8448eb211c80319c-") }
+            resume("not a header", "other") { span => assert span.id == "" }
+            root("nightly") { span => assert span.id.len() == 16 }
+            let spans = telemetry.spans.drain_all()
+            assert spans.len() == 2
+            assert named(spans, "send mail").parent_span_id == std.log.SpanId.from_hex("b7ad6b7169203331")
+            assert named(spans, "nightly").parent_span_id is .None
+        }
+    }
+}
+
+test "bl.otel.requests have an id when nothing is recorded" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, Off } {
+        let resp = requests(bl.Req.get("/"), "/") { req => step(req.span(), "work") { _ => bl.Resp.empty(204) } }
+        assert (resp.header("x-trace-id") ?? "").len() == 32
+    }
+}
+
+test "bl.otel.a call to another service carries the trace, and its address no secrets" {
+    let stub = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Prefix { prefix: "/ok" }, 200, "fine"))
+        .with_route(http.StubRoute.text(.Post, .Prefix { prefix: "/no" }, 404, "gone"))
+    provide { std.sys.Clock.Live, std.sys.Random.Live, http.Client.Stub(stub) } {
+        let telemetry = opened(COLLECTOR, Options {})?
+        defer close(move telemetry)
+        provide { Live(telemetry) } {
+            root("test") { span =>
+                provide { Calls(span) } {
+                    assert (try http.Client.get("https://api.example.com/ok/1?key=secret")) is .Ok(_)
+                    let _ = try http.Client.post("https://ann:secret@api.example.com:8443/no", .Empty)
+                    let _ = http.Client.execute_all([http.ClientRequest.get("https://api.example.com/ok/2")], 1)
+                }
+            }
+            let spans = telemetry.spans.drain_all()
+            assert spans.len() == 4
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() >= 2
+            for i in 0..sent.len() {
+                assert (sent[i].headers.get("traceparent") ?? "") == "00-${spans[i].context.span.trace_id.to_hex()}-${spans[i].context.span.span_id.to_hex()}-01"
+            }
+            assert text_of(spans[0], "url.full") == "https://api.example.com:443/ok/1"
+            assert spans[0].status.code == .Unset
+            assert spans[0].name == "GET" && spans[1].name == "POST" && spans[1].status.code == .Error
+            for span in spans {
+                for a in span.attributes { if a.value is .Str(text) { assert !text.contains("secret") } }
+            }
+        }
+        // Nothing is added to calls of a request that is not recorded.
+        http.ClientStubCtrl.clear_requests()
+        provide { Off } {
+            provide { Calls(bl.Span { trace_id: "", id: "" }) } { let _ = try http.Client.get("https://api.example.com/ok/3") }
+        }
+        assert http.ClientStubCtrl.requests()[0].headers.get("traceparent") is .None
+    }
+}
+
+test "bl.otel.log lines go to both places, with their trace" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, bl.Log.File } {
+        let telemetry = opened(COLLECTOR, Options {})?
+        defer close(move telemetry)
+        provide { Logs(telemetry) } {
+            bl.Log.line("GET / -> 200 trace=0af7651916cd43dd8448eb211c80319c")
+            bl.Log.line("otel: 1 spans could not be sent")
+            bl.Log.line("say \"hi\" trace=nonsense")
+            for _ in 0..9_000 { bl.Log.line("more") }
+        }
+        assert std.sys.Fs.read_text("bloodline.log")?.lines().len() == 9_003
+        let taken = take_lines(telemetry)
+        let lines = taken.waiting.clone()
+        assert lines.len() == 8_192 && taken.dropped == 810 && take_lines(telemetry).waiting.is_empty()
+        let json = logs_json(telemetry.spans.resource(), [lines[0].clone(), lines[1].clone()])
+        assert json.contains("\"body\":{\"stringValue\":\"GET / -> 200 trace=0af7651916cd43dd8448eb211c80319c\"},\"traceId\":\"0af7651916cd43dd8448eb211c80319c\"}")
+        assert json.contains("\"body\":{\"stringValue\":\"say \\\"hi\\\" trace=nonsense\"}}")
+        assert json.contains("{\"key\":\"service.name\",\"value\":{\"stringValue\":\"test\"}}")
+    }
+}
+
+test "bl.otel.metrics have the names of OpenTelemetry" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        let telemetry = opened(COLLECTOR, Options {})?
+        defer close(move telemetry)
+        let done = telemetry.meters.registry.counter("tasks_done_total", "Tasks \"done\".")?
+        defer metrics.Counter.close(move done)
+        done.add(3)
+        telemetry.meters.began()
+        telemetry.meters.ended("GET", "/tasks/{id}", 200, 0.02)
+        telemetry.meters.began()
+        telemetry.meters.ended("GET", "/tasks/{id}", 200, 60.0)
+        let json = metrics_json(telemetry.spans.resource(), telemetry.meters.registry.gather(), 5, 9)
+        assert json.contains("{\"name\":\"tasks_done_total\",\"description\":\"Tasks \\\"done\\\".\",\"unit\":\"\",\"sum\":{\"aggregationTemporality\":2,\"isMonotonic\":true,\"dataPoints\":[{\"attributes\":[],\"startTimeUnixNano\":\"5\",\"timeUnixNano\":\"9\",\"asDouble\":3")
+        assert json.contains("\"name\":\"http.server.request.duration\"") && json.contains("\"unit\":\"s\",\"histogram\"")
+        assert json.contains("{\"key\":\"http.route\",\"value\":{\"stringValue\":\"/tasks/{id}\"}},{\"key\":\"http.response.status_code\",\"value\":{\"intValue\":\"200\"}}")
+        assert json.contains("\"count\":\"2\"") && json.contains("\"bucketCounts\":[\"0\",\"0\",\"1\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"1\"]")
+        let _: std.json.Value = std.json.decode(json)?
+    }
+}
+
+test "bl.otel.the standard variables decide what goes where" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        let none = opened([], Options { trust_parent: true })?
+        assert none.traces_to is .None && none.metrics_to is .None && none.logs_to is .None && !none.trust_parent
+        close(move none)
+        let off = opened([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://a:1"), ("OTEL_SDK_DISABLED", "TRUE")], Options {})?
+        assert off.traces_to is .None && off.logs_to is .None
+        close(move off)
+
+        let own = opened([
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://a:1/base/"), ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://b:2/here"),
+            ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "key=secret"), ("OTEL_LOGS_EXPORTER", "none"), ("OTEL_SERVICE_NAME", "shop"),
+        ], Options {})?
+        let traces = own.traces_to ?? otel.OtlpHttpConfig.default()
+        let meters = own.metrics_to ?? otel.OtlpHttpConfig.default()
+        assert traces.endpoint == "http://b:2/here" && traces.headers.len() == 1
+        // The key for the traces goes nowhere else.
+        assert meters.endpoint == "http://a:1/base/v1/metrics" && meters.headers.is_empty()
+        assert own.logs_to is .None
+        assert resource_json(own.spans.resource()).contains("service.instance.id")
+        assert resource_json(own.spans.resource()).contains("shop") && !resource_json(own.spans.resource()).contains("test")
+        close(move own)
+
+        let wrong: Option<Telemetry> = try opened([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://a:1"), ("OTEL_TRACES_SAMPLER_ARG", "half")], Options {})
+        if move wrong is .Some(t) { close(move t); assert false }
+    }
+}

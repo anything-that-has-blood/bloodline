@@ -1,0 +1,80 @@
+/// The metrics in the JSON format of OTLP, which Blood's `otel` only has for traces.
+namespace bl.otel
+
+/// Prometheus does not allow dots in names, so `bl.metrics` has other ones than OpenTelemetry for the same things.
+priv const NAMES: [(str, str, str); 3] = [
+    ("http_server_active_requests", "http.server.active_requests", "{request}"),
+    ("http_server_request_duration_seconds", "http.server.request.duration", "s"),
+    ("db_client_operation_duration_seconds", "db.client.operation.duration", "s"),
+]
+priv const LABELS: [(str, str); 4] = [
+    ("http_request_method", "http.request.method"), ("http_route", "http.route"),
+    ("http_response_status_code", "http.response.status_code"), ("db_operation_name", "db.operation.name"),
+]
+
+priv fn metrics_json(resource: otel.Resource, families: Vec<metrics.MetricFamily>, since_ns: u64, now_ns: u64) -> str {
+    let time = "\"startTimeUnixNano\":\"$since_ns\",\"timeUnixNano\":\"$now_ns\""
+    let out: Vec<str> = []
+    for family in families {
+        let name = family.name.clone()
+        let unit = ""
+        for known in NAMES { if known.0 == family.name { name = known.1.clone(); unit = known.2.clone() } }
+        let points: Vec<str> = []
+        for sample in family.samples {
+            // JSON has no way to write these.
+            if !sample.value.is_finite() { continue }
+            points.push("{${labels_json(sample.labels)},$time,\"asDouble\":${std.json.encode(sample.value)}}")
+        }
+        for h in family.histograms { points.push("{${labels_json(h.labels)},$time,${histogram_json(h.snapshot)}}") }
+        if points.is_empty() { continue }
+        let data = "\"dataPoints\":[${std.text.join(points, ",")}]"
+        // 2: the values count from the start of the process, not from the last time.
+        let kind = match family.kind {
+            .Counter => "\"sum\":{\"aggregationTemporality\":2,\"isMonotonic\":true,$data}"
+            .Gauge => "\"gauge\":{$data}"
+            .Histogram => "\"histogram\":{\"aggregationTemporality\":2,$data}"
+        }
+        out.push("{\"name\":${std.json.encode(name)},\"description\":${std.json.encode(family.help)},\"unit\":\"$unit\",$kind}")
+    }
+    "{\"resourceMetrics\":[{${resource_json(resource)},\"scopeMetrics\":[{\"scope\":{\"name\":\"bloodline\"},\"metrics\":[${std.text.join(out, ",")}]}]}]}"
+}
+
+priv fn histogram_json(h: metrics.HistogramSnapshot) -> str {
+    let counts: Vec<str> = []
+    let before: u64 = 0
+    for i in 0..h.bounds.len() {
+        counts.push("\"${h.cumulative_counts[i] - before}\"")
+        before = h.cumulative_counts[i]
+    }
+    // What is above the last bound.
+    counts.push("\"${h.count - before}\"")
+    let bounds = [std.json.encode(b) for b in h.bounds]
+    "\"count\":\"${h.count}\",\"sum\":${std.json.encode(h.sum)},\"bucketCounts\":[${std.text.join(counts, ",")}],\"explicitBounds\":[${std.text.join(bounds, ",")}]"
+}
+
+priv fn labels_json(labels: Vec<metrics.Label>) -> str {
+    let attributes: Vec<otel.Attribute> = []
+    for label in labels {
+        let name = label.name.clone()
+        for known in LABELS { if known.0 == label.name { name = known.1.clone() } }
+        let number = if name == "http.response.status_code" { std.num.parse_i64(label.value) ?? 0 } else { 0 }
+        attributes.push(if number > 0 { otel.Attribute.int(name, number) } else { otel.Attribute.str(name, label.value) })
+    }
+    attributes_json(attributes)
+}
+
+priv fn resource_json(resource: otel.Resource) -> str { "\"resource\":{${attributes_json(resource.attributes)}}" }
+
+priv fn attributes_json(attributes: Vec<otel.Attribute>) -> str {
+    let out: Vec<str> = []
+    for a in attributes {
+        let value = match a.value {
+            .Str(text) => "\"stringValue\":${std.json.encode(text)}"
+            .Int(n) => "\"intValue\":\"$n\""
+            // Nothing here makes others, and the variables only have text.
+            _ => continue
+        }
+        out.push("{\"key\":${std.json.encode(a.key)},\"value\":{$value}}")
+    }
+    "\"attributes\":[${std.text.join(out, ",")}]"
+}

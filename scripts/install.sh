@@ -43,7 +43,7 @@ Package {
         Dep { name: "bl.jobs", $(from_repo jobs), caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "bl.profile", $(from_repo profile), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true, allow_callbacks: ["bl_profile_on_signal", "bl_profile_sample"] }
         Dep { name: "bl.metrics", $(from_repo metrics), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
-        Dep { name: "bl.tracing", $(from_repo tracing), caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.otel", $(from_repo otel), caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.jwt", $(from_repo jwt), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "jwt", source: .Blood }
         Dep { name: "mcp", source: .Blood }
@@ -55,7 +55,7 @@ Package {
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-        Grant { via: ["bl.tracing", "otel"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }
 END
@@ -77,7 +77,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     assert auth.session_days == 30
     provide { bl.ratelimit.Off } { bl.ratelimit.require(bl.ratelimit.Rule { name: "all", burst: 1, per_minute: 1 }, "ann") ?? () }
     assert bl.jobs.migrations().owner == "bl_jobs"
-    provide { bl.tracing.Off } { assert bl.tracing.header_of(bl.Req.get("/").span()) == "" }
+    provide { bl.otel.Off } { assert bl.otel.header_of(bl.Req.get("/").span()) == "" }
     let key = jwt.VerifyingKey.ed25519_from_array([7u8; 32])
     assert (try bl.jwt.require(bl.Req.get("/"), key, bl.jwt.Rules { issuer: "a", audience: "b" })) is .Err(_)
     provide { bl.metrics.Off } { assert bl.recover(try bl.metrics.show(bl.Req.get("/metrics"), "")).status == 404 }

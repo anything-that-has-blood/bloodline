@@ -1,51 +1,53 @@
 /// Shows where the time of a request goes, across queries, jobs and other services.
 ///
-///   bl.tracing.requests(req, ROUTES.pattern(req)) { req =>
-///       provide { bl.tracing.Queries(req.span()) } { bl.recover(try handle(req)) }
+///   bl.otel.requests(req, ROUTES.pattern(req)) { req =>
+///       provide { bl.otel.Queries(req.span()), bl.otel.Calls(req.span()) } { bl.recover(try handle(req)) }
 ///   }
 ///
-///   let tasks = bl.tracing.step(req.span(), "sort tasks") { _ => sorted(tasks) }
+///   let tasks = bl.otel.step(req.span(), "sort tasks") { _ => sorted(tasks) }
 ///
 /// A `bl.Span` says what comes next belongs to which step. It travels as a value, in the request and to `step`.
 /// The span of a request that is not recorded has no id, and then none of its steps is recorded either.
-namespace bl.tracing
-
-pub struct Options {
-    /// The share of requests that is recorded, from 0.0 to 1.0.
-    pub sample: f64 = 1.0
-    /// Whether to continue the trace that the header `traceparent` names. Only if every client is a service of yours:
-    /// it also says whether to record the request, so strangers could fill your storage.
-    pub trust_parent: bool = false
-}
+namespace bl.otel
 
 /// What records the spans. Provide `Live`, or `Off` in tests.
 pub shareable service Tracer {
     fn trusts_parent() -> bool
+    /// Nanoseconds of a clock that only goes forward. Here, so that `Queries` can be provided inside of a request.
+    fn now_ns() -> u64
     fn start(name: str, kind: otel.SpanKind, parent: Option<otel.TraceContext>) -> otel.Span
     fn finish(move span: otel.Span)
 }
 
-/// Collects spans in `batch`, from where `with_export` sends them. If they come in faster than they go out, new ones
-/// are dropped.
-pub layer Live(batch: otel.SharedBatchProcessor, options: Options): Tracer needs { std.sys.Clock, std.sys.Random } fails { std.os.Errno } {
-    let tracer: std.sync.Mutex<otel.Tracer> = new_tracer(options)?
-
-    fn trusts_parent() -> bool { options.trust_parent }
+/// Records into `telemetry`, from where `run` sends it. If spans come in faster than they go out, new ones are dropped.
+pub layer Live(telemetry: Telemetry): Tracer, bl.metrics.Meter needs { std.sys.Clock } {
+    fn trusts_parent() -> bool { telemetry.trust_parent }
+    fn now_ns() -> u64 { std.sys.Clock.now() }
     fn start(name: str, kind: otel.SpanKind, parent: Option<otel.TraceContext>) -> otel.Span {
-        tracer.with() { mut tracer => tracer.start_now(name, kind, parent) }
+        std.sync.Shared.with_mutex(telemetry.tracer) { mut tracer => tracer.start_now(name, kind, parent) }
     }
     fn finish(move span: otel.Span) {
-        if otel.Span.finish_now(move span) is .Some(done) { let _ = batch.on_end(move done) }
+        if otel.Span.finish_now(move span) is .Some(done) { let _ = telemetry.spans.on_end(move done) }
     }
+
+    fn began() { telemetry.meters.began() }
+    fn ended(method: str, route: str, status: u16, seconds: f64) { telemetry.meters.ended(method, route, status, seconds) }
+    fn queried(statement: str, seconds: f64) { telemetry.meters.queried(statement, seconds) }
+    fn page() -> str { telemetry.meters.registry.export_prometheus() }
 }
 
 /// Records nothing. Requests still get a trace id for the log.
-pub layer Off: Tracer needs { std.sys.Random } {
+pub layer Off: Tracer, bl.metrics.Meter needs { std.sys.Random } {
     fn trusts_parent() -> bool { false }
+    fn now_ns() -> u64 { 0 }
     fn start(_name: str, _kind: otel.SpanKind, parent: Option<otel.TraceContext>) -> otel.Span {
         otel.Span.non_recording(match parent { .Some(context) => context.clone(), .None => unrecorded() })
     }
     fn finish(move _span: otel.Span) {}
+    fn began() {}
+    fn ended(_method: str, _route: str, _status: u16, _seconds: f64) {}
+    fn queried(_operation: str, _seconds: f64) {}
+    fn page() -> str { "" }
 }
 
 priv fn unrecorded() -> otel.TraceContext needs { std.sys.Random } {
@@ -53,10 +55,10 @@ priv fn unrecorded() -> otel.TraceContext needs { std.sys.Random } {
     otel.TraceContext { span: std.log.SpanContext { trace_id: ids.next_trace_id(), span_id: ids.next_span_id(), flags: 0 } }
 }
 
-priv fn new_tracer(options: Options) -> std.sync.Mutex<otel.Tracer> needs { std.sys.Random } fails { std.os.Errno } {
-    std.sync.Mutex.new(otel.Tracer.new(otel.TracerConfig {
+priv fn new_tracer(sample: f64) -> std.sync.Shared<std.sync.Mutex<otel.Tracer>> needs { std.sys.Random } fails { std.os.Errno } {
+    std.sync.Shared.new_mutex(otel.Tracer.new(otel.TracerConfig {
         scope: otel.Scope.new("bloodline")
-        sampler: otel.Sampler.parent_based(otel.SampleRule.ratio(options.sample))
+        sampler: otel.Sampler.parent_based(otel.SampleRule.ratio(sample))
     })?)
 }
 
@@ -74,9 +76,9 @@ priv fn context_of(span: bl.Span) -> Option<otel.TraceContext> {
     .Some(otel.TraceContext { span: std.log.SpanContext { trace_id, span_id, flags: otel.TRACE_FLAG_SAMPLED } })
 }
 
-/// Records a request. Inside, `req.span()` is its span, and `req.trace_id` the id that the access log and the header
+/// Records and counts a request. Inside, `req.span()` is its span, and `req.trace_id` the id that the access log and the header
 /// `x-trace-id` have too, so this replaces `bl.trace`. `route` is the pattern of the route, from `bl.Router.pattern`.
-pub fn requests(req: bl.Req, route: str, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { Tracer } {
+pub fn requests(req: bl.Req, route: str, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { Tracer, bl.metrics.Meter, std.sys.Clock } {
     let parent = if Tracer.trusts_parent() { otel.extract_trace_context_from_str(req.header("traceparent") ?? "", req.header("tracestate") ?? "") } else { Option<otel.TraceContext>.None }
     let span = Tracer.start(if route == "" { req.method.clone() } else { "${req.method} $route" }, .Server, parent)
     span.set_str("http.request.method", req.method)
@@ -84,7 +86,7 @@ pub fn requests(req: bl.Req, route: str, next: bl.Req -> bl.Resp from { next }) 
     if route != "" { span.set_str("http.route", route) }
     let own = mark(span)
     let trace_id = own.trace_id.clone()
-    let resp = next(bl.Req { trace_id: own.trace_id, span_id: own.id, ..req.clone() })
+    let resp = bl.metrics.requests(bl.Req { trace_id: own.trace_id, span_id: own.id, ..req.clone() }, route, next)
     span.set_int("http.response.status_code", resp.status.to_i64())
     if resp.status >= 500 { span.set_status(.Error) }
     Tracer.finish(move span)

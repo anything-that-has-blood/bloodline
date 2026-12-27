@@ -1,0 +1,43 @@
+/// Sends log lines next to the traces.
+namespace bl.otel
+
+priv const COMPLAINT: str = "otel: "
+
+priv struct Line { at_ns: u64, text: str, trace_id: str }
+
+@derive(std.Default)
+priv struct Lines { waiting: Vec<Line> = [], dropped: u64 = 0 }
+
+/// Those that wait, and how many were dropped. Afterwards none wait.
+priv fn take_lines(telemetry: Telemetry) -> Lines {
+    std.sync.Shared.with_mutex(telemetry.lines) { mut lines => std.mem.take<Lines>(mut lines) }
+}
+
+/// Wraps any `bl.Log`: each line goes there as before, and to the receiver of `telemetry` as well. A line that ends in
+/// `trace=<id>`, like those of `bl.access_log`, is shown with its trace.
+pub layer Logs(telemetry: Telemetry): bl.Log needs { bl.Log, std.sys.Clock } {
+    fn line(text: str) {
+        bl.Log.line(text)
+        // What `run` says about a collector that is away would only wait for that collector.
+        if telemetry.logs_to.is_none() || text.starts_with(COMPLAINT) { return }
+        let one = Line { at_ns: wall_ns(), text: text.clone(), trace_id: trace_in(text) }
+        std.sync.Shared.with_mutex(telemetry.lines) { mut lines =>
+            if lines.waiting.len() < MOST_WAITING { lines.waiting.push(one.clone()) } else { lines.dropped += 1 }
+        }
+    }
+}
+
+priv fn trace_in(text: str) -> str {
+    let at = std.text.rfind(text, "trace=") ?? return ""
+    let id = text[at + 6..].clone()
+    if std.log.TraceId.from_hex(id) is .Some(_) { id } else { "" }
+}
+
+priv fn logs_json(resource: otel.Resource, lines: Vec<Line>) -> str {
+    let out: Vec<str> = []
+    for line in lines {
+        let trace = if line.trace_id == "" { "" } else { ",\"traceId\":\"${line.trace_id}\"" }
+        out.push("{\"timeUnixNano\":\"${line.at_ns}\",\"severityNumber\":9,\"severityText\":\"INFO\",\"body\":{\"stringValue\":${std.json.encode(line.text)}}$trace}")
+    }
+    "{\"resourceLogs\":[{${resource_json(resource)},\"scopeLogs\":[{\"scope\":{\"name\":\"bloodline\"},\"logRecords\":[${std.text.join(out, ",")}]}]}]}"
+}

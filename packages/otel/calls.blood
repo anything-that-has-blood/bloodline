@@ -1,0 +1,69 @@
+/// Follows a request into the services that it calls.
+namespace bl.otel
+
+/// Wraps any `http.Client` for one request. Each call is recorded as a step of `parent` and carries the header
+/// `traceparent`, with which the other service continues the trace. Of the address, everything after `?` and a
+/// password are left out.
+pub layer Calls(parent: bl.Span): http.Client needs { http.Client, Tracer } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let .Some((span, traced)) = calling(parent, req) else { return http.Client.open(req)? }
+        match move (try http.Client.open(traced)) {
+            .Ok(resp) => { answered(move span, resp.status); move resp }
+            .Err(e) => { failed(move span, e); fail e }
+        }
+    }
+
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let spans: Vec<otel.Span> = []
+        let traced: Vec<http.ClientRequest> = []
+        for req in reqs {
+            let .Some((span, one)) = calling(parent, req) else { return http.Client.execute_all(reqs, max_in_flight) }
+            spans.push(span)
+            traced.push(one)
+        }
+        let results = http.Client.execute_all(traced, max_in_flight)
+        for i in 0..results.len() {
+            match results[i] { .Ok(resp) => answered(spans[i].clone(), resp.status), .Err(e) => failed(spans[i].clone(), e) }
+        }
+        results
+    }
+    ..
+}
+
+/// The step for a call, and the request with the header. `None` if the parent is not recorded.
+priv fn calling(parent: bl.Span, req: http.ClientRequest) -> Option<(otel.Span, http.ClientRequest)> needs { Tracer } {
+    let context = context_of(parent)
+    if context.is_none() { return .None }
+    let method = method_name(req.method)
+    let span = Tracer.start(method, .Client, context)
+    span.set_str("http.request.method", method)
+    if (try http.parse_url(req.url)) is .Ok(url) {
+        let scheme = if url.scheme is .Https { "https" } else { "http" }
+        span.set_str("server.address", url.host)
+        span.set_int("server.port", url.port.to_i64())
+        span.set_str("url.full", "$scheme://${url.host}:${url.port}${url.target[0..std.text.find_byte_in(url.target, 0, url.target.len(), '?')]}")
+    }
+    let traced = req.clone()
+    traced.headers.set("traceparent", header_of(mark(span))) ?? ()
+    .Some((span, traced))
+}
+
+priv fn method_name(method: http.Method) -> str {
+    match method {
+        .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Delete => "DELETE", .Patch => "PATCH"
+        .Options => "OPTIONS", .Connect => "CONNECT", .Trace => "TRACE", .Query => "QUERY"
+    }
+}
+
+priv fn answered(move span: otel.Span, status: u16) needs { Tracer } {
+    span.set_int("http.response.status_code", status.to_i64())
+    // For the one who calls, a refused request is a failure too.
+    if status >= 400 { span.set_status(.Error) }
+    Tracer.finish(move span)
+}
+
+priv fn failed(move span: otel.Span, error: http.ClientError) needs { Tracer } {
+    if error is .Response { status, .. } { span.set_int("http.response.status_code", status.to_i64()) }
+    span.set_status(.Error)
+    Tracer.finish(move span)
+}

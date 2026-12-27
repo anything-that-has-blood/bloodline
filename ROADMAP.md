@@ -329,7 +329,7 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - **Uploads** (done: `req.form()`, `req.bytes()`), kept in memory. Open: streaming large ones to disk or S3.
 - **WebSockets**, over `bl.bus`.
 - **Metrics** (done: `bl.metrics`): requests, queries and own metrics on a page for Prometheus, with the names of OpenTelemetry.
-- **Tracing** (done: `bl.tracing`): requests, queries, own steps and jobs as traces in the format of OpenTelemetry, on Blood's `otel`.
+- **OpenTelemetry** (done: `bl.otel`): traces of requests, queries, calls, own steps and jobs, with metrics and logs, in one setup. Open: log levels, Protobuf for metrics and logs.
 - **Profile one request** (done: `bl.profile`). A request with a secret header is recorded by a second thread that samples its call stack, about every 0.25 ms, on Linux and macOS. The viewer is part of the package at `/_profile`, and the files open in [speedscope](https://www.speedscope.app). `std.perf.PerfSampler` could not be used: it only starts with a program and needs hardware counters. Later, if it is missed: SQL statements on the time axis, and recording every request that is slower than a limit.
 - **More ways to log in**, when somebody needs them: passkeys, more providers. API tokens for scripts are done (`bl.auth.create_token`). No passwords: they bring resets, leaks and guessing attacks, and Google, GitHub and email links cover most apps.
 

@@ -108,7 +108,7 @@ span trace=4f2a id=1.1 parent=1 name=load tasks
 span trace=4f2a id=1.2 parent=1 name=load user
 ```
 
-These spans are lines in the log without a duration. To record requests, queries and jobs with their times, and to see them in a tool such as Jaeger or Grafana, use [`bl.tracing`](tracing).
+These spans are lines in the log without a duration. To record requests, queries and jobs with their times, and to see them in a tool such as Jaeger or Grafana, use [`bl.otel`](tracing).
 
 ## Health Checks
 

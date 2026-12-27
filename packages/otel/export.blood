@@ -1,0 +1,109 @@
+/// Sends what was recorded to a collector.
+namespace bl.otel
+
+/// How often to look whether there is something to send, or whether to stop.
+priv const PAUSE_MS: i64 = 200
+priv const LOGS_EVERY_MS: u64 = 5_000
+/// How long the end of the program may wait for the collector, for everything together.
+priv const LAST_MS: u64 = 3_000
+priv const MINUTE_MS: u64 = 60_000
+priv const FULL: str = "too many at once"
+
+/// Runs `body`, and sends what `telemetry` holds from a thread next to it: traces and logs every 5 seconds, and metrics
+/// every minute. When `body` returns, the rest is sent. Provide `std.tasks.PoolTasks` for the thread, and put
+/// `bl.server.graceful` around it, so that SIGTERM reaches the server.
+@inline
+pub fn run<R>(telemetry: Telemetry, body: () -> R from { body } fails E) -> R
+    needs { bl.Log, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { E } {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    scope {
+        let sending = fork { send_until(stop, telemetry) }
+        defer {
+            stop.store(true, std.sync.Ordering.Release)
+            std.tasks.Task.join_ok(move sending)
+        }
+        body()?
+    }
+}
+
+/// What could not be sent, for a line in the log. At most one in a minute, because a collector that is away stays away
+/// for a while.
+priv struct Lost { what: str, count: u64 = 0, reason: str = "", said_ms: u64 = 0 }
+
+priv fn Lost.add(mut lost: Lost, count: u64, reason: str) { lost.count += count; lost.reason = reason.clone() }
+
+priv fn Lost.say(mut lost: Lost, to: str, now_ms: u64, last: bool) needs { bl.Log } {
+    if lost.count == 0 || (!last && lost.said_ms != 0 && now_ms - lost.said_ms < MINUTE_MS) { return }
+    bl.Log.line("${COMPLAINT}${lost.count} ${lost.what} could not be sent to $to: ${lost.reason}")
+    lost.count = 0
+    lost.said_ms = now_ms
+}
+
+priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
+    needs { bl.Log, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    // The address comes from the settings and never from a request. It is usually on this machine, without TLS.
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let exporter = otel.OtlpHttpExporter.new((telemetry.traces_to ?? otel.OtlpHttpConfig.default()).clone())
+        let spans = Lost { what: "spans" }
+        let lines = Lost { what: "log lines" }
+        let batches = Lost { what: "batches of metrics" }
+        let logs_at = now_ms()
+        let metrics_at = logs_at
+        let dropped: u64 = 0
+        loop {
+            let last = stop.load(std.sync.Ordering.Acquire)
+            let now = now_ms()
+            let until = now + LAST_MS
+            if telemetry.traces_to is .Some(to) {
+                // A collector that hangs must not hold up the end of the program.
+                if last { exporter = otel.OtlpHttpExporter.new(hurried(to, until)) }
+                if last || telemetry.spans.should_flush(now) {
+                    let waiting = telemetry.spans.len()
+                    if (try exporter.flush_shared_all(telemetry.spans)) is .Err(e) { spans.add(waiting, std.text.show(e)) }
+                    let all = telemetry.spans.stats().dropped
+                    if all > dropped { spans.add(all - dropped, FULL); dropped = all }
+                    spans.say(to.endpoint, now, last)
+                }
+            }
+            if telemetry.logs_to is .Some(to) {
+                if last || now - logs_at >= LOGS_EVERY_MS {
+                    logs_at = now
+                    let batch = take_lines(telemetry)
+                    if batch.dropped > 0 { lines.add(batch.dropped, FULL) }
+                    if !batch.waiting.is_empty() {
+                        if post(if last { hurried(to, until) } else { to.clone() }, logs_json(telemetry.spans.resource(), batch.waiting)) is .Some(why) { lines.add(batch.waiting.len(), why) }
+                        lines.say(to.endpoint, now, last)
+                    }
+                }
+            }
+            if telemetry.metrics_to is .Some(to) {
+                if last || now - metrics_at >= telemetry.metrics_every_ms {
+                    metrics_at = now
+                    let body = metrics_json(telemetry.spans.resource(), telemetry.meters.registry.gather(), telemetry.since_ns, wall_ns())
+                    if post(if last { hurried(to, until) } else { to.clone() }, body) is .Some(why) { batches.add(1, why) }
+                    batches.say(to.endpoint, now, last)
+                }
+            }
+            if last { break }
+            std.sys.Clock.sleep(std.time.millis(PAUSE_MS))
+        }
+    }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+priv fn hurried(config: otel.OtlpHttpConfig, until_ms: u64) -> otel.OtlpHttpConfig needs { std.sys.Clock } {
+    let left = std.num.max<u64>(until_ms.saturating_sub(now_ms()), 100)
+    otel.OtlpHttpConfig { timeout_ms: std.num.min<u64>(config.timeout_ms, left), max_retries: 0, ..config.clone() }
+}
+
+/// Why it failed, or `None`. It is not repeated: metrics count from the start of the process, so the next ones have
+/// everything that these had, and log lines are in the log anyway.
+priv fn post(config: otel.OtlpHttpConfig, json: str) -> Option<str> needs { http.Client } {
+    let req = http.ClientRequest { body: .Json { data: json.clone() }, ..http.ClientRequest.post(config.endpoint).with_timeout(http.ClientTimeout { connect_ms: config.timeout_ms, headers_ms: config.timeout_ms, total_ms: config.timeout_ms, idle_ms: config.timeout_ms }) }
+    for pair in config.headers { if (try req.headers.set(pair.0, pair.1)) is .Err(e) { return .Some(std.text.show(e)) } }
+    match try http.Client.execute(req) {
+        .Ok(resp) => if resp.status < 300 { .None } else { .Some("status ${resp.status}") }
+        .Err(e) => .Some(std.text.show(e))
+    }
+}

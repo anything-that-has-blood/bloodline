@@ -12,11 +12,12 @@ Package {
         Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "bl.jobs", source: .Path { path: "../../packages/jobs" }, caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "schedule", source: .Blood, caps: [.Clock] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "bl.ratelimit", source: .Path { path: "../../packages/ratelimit" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.profile", source: .Path { path: "../../packages/profile" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "bl.metrics", source: .Path { path: "../../packages/metrics" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "metrics", source: .Blood }
-        Dep { name: "bl.tracing", source: .Path { path: "../../packages/tracing" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.otel", source: .Path { path: "../../packages/otel" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "bl.jwt", source: .Path { path: "../../packages/jwt" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "jwt", source: .Blood }

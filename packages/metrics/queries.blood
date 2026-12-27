@@ -5,7 +5,7 @@ namespace bl.metrics
 pub layer Queries: sql.Db needs { sql.Db, Meter, std.sys.Clock } {
     fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
         let start = std.sys.Clock.now()
-        defer Meter.queried(operation_of(s), seconds_since(start))
+        defer Meter.queried(s, seconds_since(start))
         sql.Db.run(tx, kind, s, params, stmt_id)?
     }
 
@@ -25,6 +25,7 @@ pub layer Queries: sql.Db needs { sql.Db, Meter, std.sys.Clock } {
 
 /// A fixed set, because an application can write its statements in any way.
 priv fn operation_of(statement: str) -> str {
+    if statement == "BATCH" || statement == "SCRIPT" { return statement.clone() }
     let text = statement.trim()
     for word in ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "MERGE"] {
         if text.len() > word.len() && std.text.eq_ignore_ascii_case(text[0..word.len()], word) { return word.clone() }

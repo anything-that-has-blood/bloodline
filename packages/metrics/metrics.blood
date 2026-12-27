@@ -14,7 +14,7 @@ priv const BUCKETS: Vec<f64> = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5,
 pub shareable service Meter {
     fn began()
     fn ended(method: str, route: str, status: u16, seconds: f64)
-    fn queried(operation: str, seconds: f64)
+    fn queried(statement: str, seconds: f64)
     /// Everything in the registry, in the text format of Prometheus.
     fn page() -> str
 }
@@ -50,14 +50,22 @@ pub fn Meters.close(move meters: Meters) {
     metrics.Registry.close(move registry)
 }
 
+/// The three things that `Live` does, for a layer of another package that reports to the same metrics.
+pub fn Meters.began(meters: Meters) { meters.active.inc() }
+
+pub fn Meters.ended(meters: Meters, method: str, route: str, status: u16, seconds: f64) {
+    meters.active.dec()
+    // It only fails for a wrong number of labels.
+    meters.requests.observe([method.clone(), route.clone(), "$status"], seconds) ?? ()
+}
+
+/// `statement` is the text of a statement, or `BATCH` or `SCRIPT`. Only its first word becomes a label.
+pub fn Meters.queried(meters: Meters, statement: str, seconds: f64) { meters.queries.observe([operation_of(statement)], seconds) ?? () }
+
 pub layer Live(meters: Meters): Meter {
-    fn began() { meters.active.inc() }
-    fn ended(method: str, route: str, status: u16, seconds: f64) {
-        meters.active.dec()
-        // It only fails for a wrong number of labels.
-        meters.requests.observe([method.clone(), route.clone(), "$status"], seconds) ?? ()
-    }
-    fn queried(operation: str, seconds: f64) { meters.queries.observe([operation.clone()], seconds) ?? () }
+    fn began() { meters.began() }
+    fn ended(method: str, route: str, status: u16, seconds: f64) { meters.ended(method, route, status, seconds) }
+    fn queried(statement: str, seconds: f64) { meters.queried(statement, seconds) }
     fn page() -> str { meters.registry.export_prometheus() }
 }
 

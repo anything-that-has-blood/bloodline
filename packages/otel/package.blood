@@ -1,10 +1,12 @@
-/// Traces of requests, queries and jobs in the format of OpenTelemetry, on Blood's `otel`.
+/// Sends traces, metrics and logs of an app to OpenTelemetry.
 Package {
-    name: "bl.tracing"
+    name: "bl.otel"
     version: "0.6.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.metrics", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "metrics", source: .Blood }
         Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

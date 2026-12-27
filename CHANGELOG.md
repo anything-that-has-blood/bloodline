@@ -4,6 +4,16 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.otel` sends traces, metrics and logs to any collector that supports OpenTelemetry. It is set up in one place, reads the standard variables, follows requests into the services that they call, and links log lines to their trace. See [OpenTelemetry](https://anything-that-has-blood.github.io/bloodline/tracing).
+
+### Removed
+
+- `bl.tracing`, which `bl.otel` replaces. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-6-to-0-7) for the new names.
+
 ## 0.6.0 - 2026-12-27
 
 ### Added

@@ -3,6 +3,8 @@ lead: Count and time requests and queries, and expose them with your own metrics
 
 `bl.metrics` uses Blood's `metrics` package and the metric names of OpenTelemetry, so existing dashboards for HTTP servers can read them.
 
+To send the metrics to an OpenTelemetry collector instead, use [`bl.otel`](tracing), which includes this package.
+
 Available from version 0.6.0.
 
 ## Installation
