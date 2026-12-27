@@ -3,6 +3,8 @@ lead: Write log lines with a level, choose the least level for each environment,
 
 `bl.Log` is the log of an application. The access log, the server and the packages of Bloodline write to it, and so does your own code. A line has one of five levels, and is one line of text.
 
+Levels are available from version 0.8.0.
+
 ## Quick Start
 
 Declare `bl.Log` in `needs`, and write to it:
