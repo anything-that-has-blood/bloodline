@@ -1,10 +1,10 @@
 #!/bin/sh
 # Installs the pinned Blood toolchain on a Linux x86-64 CI runner.
 set -eu
-version=0.0.23
+version=0.0.25
 # The install script at that version's tag, and the archive it downloads.
-installer_sha256=efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
-archive_sha256=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+installer_sha256=274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+archive_sha256=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
 
 cd "$RUNNER_TEMP"
 curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$version/tools/install/install.sh"

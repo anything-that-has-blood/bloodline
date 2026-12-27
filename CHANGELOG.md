@@ -4,6 +4,12 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Changed
+
+- Requires Blood 0.0.25. No application code has to change for it.
+
 ## 0.5.2 - 2026-12-27
 
 ### Added
