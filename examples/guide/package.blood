@@ -14,6 +14,8 @@ Package {
         Dep { name: "schedule", source: .Blood, caps: [.Clock] }
         Dep { name: "bl.ratelimit", source: .Path { path: "../../packages/ratelimit" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.profile", source: .Path { path: "../../packages/profile" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "bl.metrics", source: .Path { path: "../../packages/metrics" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "metrics", source: .Blood }
         Dep { name: "bl.mcp", source: .Path { path: "../../packages/mcp" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "mcp", source: .Blood }
         Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }

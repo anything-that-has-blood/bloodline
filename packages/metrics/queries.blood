@@ -1,0 +1,33 @@
+/// Times the statements of a database.
+namespace bl.metrics
+
+/// Wraps any `sql.Db`, and reports how long each statement takes. Only the first word of it becomes a label.
+pub layer Queries: sql.Db needs { sql.Db, Meter, std.sys.Clock } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let start = std.sys.Clock.now()
+        defer Meter.queried(operation_of(s), seconds_since(start))
+        sql.Db.run(tx, kind, s, params, stmt_id)?
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        let start = std.sys.Clock.now()
+        defer Meter.queried("BATCH", seconds_since(start))
+        sql.Db.run_batch(tx, ops)?
+    }
+
+    fn exec_script(s: str) fails { sql.Error } {
+        let start = std.sys.Clock.now()
+        defer Meter.queried("SCRIPT", seconds_since(start))
+        sql.Db.exec_script(s)?
+    }
+    ..
+}
+
+/// A fixed set, because an application can write its statements in any way.
+priv fn operation_of(statement: str) -> str {
+    let text = statement.trim()
+    for word in ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "MERGE"] {
+        if text.len() > word.len() && std.text.eq_ignore_ascii_case(text[0..word.len()], word) { return word.clone() }
+    }
+    "OTHER"
+}

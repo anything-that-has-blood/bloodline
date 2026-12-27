@@ -14,7 +14,7 @@ if [ "$part" != builds ]; then
     sh scripts/release.sh notes > /dev/null # each version needs a section in CHANGELOG.md
     blood check
     # Only the framework: warnings in the examples and the docs server make a full lint exit with 1.
-    blood lint packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp packages/jobs packages/profile
+    blood lint packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp packages/jobs packages/profile packages/metrics
     blood test
 fi
 
@@ -24,7 +24,7 @@ if [ "$part" != tests ]; then
     # groups with a store each were no faster on a CI machine. CI keeps the store between runs.
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
-    for entry in hello.main settings.main processes.main workers.main database.main crashy.main dbtrial.main authtrial.main jobstrial.main profiled.main jobs.main login.main soak.main api.main tasks.main docs.main docsite.main speed.main; do
+    for entry in hello.main settings.main processes.main workers.main database.main crashy.main dbtrial.main authtrial.main jobstrial.main profiled.main metered.main jobs.main login.main soak.main api.main tasks.main docs.main docsite.main speed.main; do
         blood build "$entry" -o "$out/${entry%.main}"
     done
     # The names of functions are only in a program that is built with this.

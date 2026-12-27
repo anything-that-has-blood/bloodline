@@ -9,6 +9,8 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 ### Added
 
 - `bl.profile` records a single request when it has a header with your key, and shows in a flame graph which functions took the time. The viewer is part of the package, and recordings also open in speedscope. See [Request profiling](https://anything-that-has-blood.github.io/bloodline/profiling).
+- `bl.metrics` counts and times requests and queries, and exposes them with your own metrics on a page for Prometheus. See [Metrics](https://anything-that-has-blood.github.io/bloodline/metrics).
+- `bl.Router.pattern` returns the pattern of the route for a request, such as `/tasks/{id}`, for metrics and logs.
 
 ### Changed
 

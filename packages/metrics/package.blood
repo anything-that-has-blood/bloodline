@@ -1,0 +1,11 @@
+/// Counts and times requests and queries for Prometheus, on Blood's `metrics`.
+Package {
+    name: "bl.metrics"
+    version: "0.5.2"
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "metrics", source: .Blood }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}

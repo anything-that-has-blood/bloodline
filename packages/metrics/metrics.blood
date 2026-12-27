@@ -1,0 +1,98 @@
+/// Counts and times requests and queries, for Prometheus and everything that reads its format.
+///
+///   bl.metrics.requests(req, ROUTES.pattern(req)) { req => bl.recover(try handle(req)) }
+///
+///   "/metrics" => bl.metrics.show(req, settings.metrics_token)?
+///
+/// The names are those of OpenTelemetry, so that dashboards made for it work.
+namespace bl.metrics
+
+/// In seconds, as OpenTelemetry recommends.
+priv const BUCKETS: Vec<f64> = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0]
+
+/// What `requests` and `Queries` report to. Provide `Live`, or `Off` in tests.
+pub shareable service Meter {
+    fn began()
+    fn ended(method: str, route: str, status: u16, seconds: f64)
+    fn queried(operation: str, seconds: f64)
+    /// Everything in the registry, in the text format of Prometheus.
+    fn page() -> str
+}
+
+/// The metrics of a process. `registry` also takes those of the application.
+pub struct Meters {
+    pub registry: metrics.Registry
+    priv active: metrics.Gauge
+    priv requests: metrics.HistogramVec
+    priv queries: metrics.HistogramVec
+}
+
+pub fn Meters.new() -> Meters fails { metrics.Error } {
+    let registry = metrics.Registry.new()
+    errdefer metrics.Registry.close(move registry)
+    let active = metrics.Gauge.new()
+    errdefer metrics.Gauge.close(move active)
+    let requests = metrics.HistogramVec.new(["http_request_method", "http_route", "http_response_status_code"], BUCKETS)?
+    errdefer metrics.HistogramVec.close(move requests)
+    let queries = metrics.HistogramVec.new(["db_operation_name"], BUCKETS)?
+    errdefer metrics.HistogramVec.close(move queries)
+    registry.register_gauge("http_server_active_requests", "Requests that are being handled.", active)?
+    registry.register_histogram_vec("http_server_request_duration_seconds", "Time to handle a request.", requests)?
+    registry.register_histogram_vec("db_client_operation_duration_seconds", "Time of a statement, with the wait for a connection.", queries)?
+    Meters { registry: move registry, active: move active, requests: move requests, queries: move queries }
+}
+
+pub fn Meters.close(move meters: Meters) {
+    let Meters { registry, active, requests, queries } = move meters
+    metrics.Gauge.close(move active)
+    metrics.HistogramVec.close(move requests)
+    metrics.HistogramVec.close(move queries)
+    metrics.Registry.close(move registry)
+}
+
+pub layer Live(meters: Meters): Meter {
+    fn began() { meters.active.inc() }
+    fn ended(method: str, route: str, status: u16, seconds: f64) {
+        meters.active.dec()
+        // It only fails for a wrong number of labels.
+        meters.requests.observe([method.clone(), route.clone(), "$status"], seconds) ?? ()
+    }
+    fn queried(operation: str, seconds: f64) { meters.queries.observe([operation.clone()], seconds) ?? () }
+    fn page() -> str { meters.registry.export_prometheus() }
+}
+
+/// Counts nothing.
+pub layer Off: Meter {
+    fn began() {}
+    fn ended(_method: str, _route: str, _status: u16, _seconds: f64) {}
+    fn queried(_operation: str, _seconds: f64) {}
+    fn page() -> str { "" }
+}
+
+priv fn seconds_since(start: u64) -> f64 needs { std.sys.Clock } { std.sys.Clock.now().saturating_sub(start).to_f64() / 1_000_000_000.0 }
+
+/// Counts and times a request. `route` is the pattern of its route, from `bl.Router.pattern`, and never the path:
+/// each different value is stored for as long as the process runs.
+pub fn requests(req: bl.Req, route: str, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { Meter, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    Meter.began()
+    let resp = next(req)
+    Meter.ended(method_of(req), route, resp.status, seconds_since(start))
+    resp
+}
+
+/// A client can send any word as the method, and must not fill the memory with them.
+priv fn method_of(req: bl.Req) -> str {
+    match req.method {
+        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "QUERY" => req.method.clone()
+        _ => "_OTHER"
+    }
+}
+
+/// The page for Prometheus, for a request with the header `authorization: Bearer <token>`.
+/// Without a token in the settings there is no page: the names of routes and how busy they are is not for everybody.
+pub fn show(req: bl.Req, token: str) -> bl.Resp needs { Meter } fails { bl.Fail } {
+    if token == "" { fail .NotFound }
+    if !std.crypto.ct_eq(req.header("authorization") ?? "", "Bearer $token") { fail .Unauthorized }
+    bl.Resp.text(200, Meter.page()).with_header("content-type", metrics.CONTENT_TYPE_PROMETHEUS).with_header("cache-control", "no-store")
+}

@@ -1,0 +1,53 @@
+/// An app that counts its requests, its queries and something of its own.
+namespace metered
+
+@derive(Copy, Eq)
+priv enum Route { AddNote, Metrics }
+
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .post("/notes", .AddNote)
+    .get("/metrics", .Metrics)
+
+// docs: metrics-app
+/// Counts what only this application knows.
+pub service Notes { fn added() }
+
+pub layer Counted(added: metrics.Counter): Notes { fn added() { added.inc() } }
+
+pub layer App(token: str): bl.Web needs { bl.metrics.Meter, Notes, sql.Db, std.sys.Clock } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.metrics.requests(req, ROUTES.pattern(req)) { req => bl.recover(try handle(req, token)) }
+    }
+}
+
+priv fn handle(req: bl.Req, token: str) -> bl.Resp needs { bl.metrics.Meter, Notes, sql.Db } fails { bl.Fail } {
+    let (route, req) = ROUTES.resolve(req)?
+    match route {
+        .Metrics => bl.metrics.show(req, token)?
+        .AddNote => {
+            let _ = sql.exec("INSERT INTO notes (body) VALUES (?)", [.Text(req.body.clone())]) ?? fail .ServiceUnavailable
+            Notes.added()
+            bl.Resp.empty(201)
+        }
+    }
+}
+// docs: end
+
+// docs: metrics-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, metrics.Error, http.RouteConflict } {
+    let token = std.sys.Env.var("METRICS_TOKEN") ?? ""
+    let meters = bl.metrics.Meters.new()?
+    defer bl.metrics.Meters.close(move meters)
+    let added = meters.registry.counter("notes_added_total", "Notes that were added.")?
+    defer metrics.Counter.close(move added)
+
+    provide {
+        bl.Log.Stderr
+        sql.sqlite.Memory, bl.metrics.Live(meters), bl.metrics.Queries
+        Counted(added), App(token)
+    } {
+        let _ = sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)", [])?
+        bl.server.serve(8080)?
+    }
+}
+// docs: end

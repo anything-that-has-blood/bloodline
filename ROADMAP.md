@@ -1,3 +1,4 @@
+| Metrics page | Protected: `bl.metrics.show` needs a token, and without one in the settings there is no page. Labels are route patterns and a fixed set of words, so clients cannot fill the memory. |
 | Profiles of requests | Protected: `bl.profile` is off without a key of at least 16 characters, compares it in constant time, and shows a recording only with it. Ids that are not from the package never become a path. A recording has no query, headers or values. |
 # Roadmap
 
@@ -324,7 +325,8 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - **OpenAPI** from the annotations, and a page to try the API.
 - **Uploads** and binary bodies, streamed to disk or S3.
 - **WebSockets**, over `bl.bus`.
-- **Observability**: a `/metrics` page and traces that cover the request, its queries and its jobs.
+- **Metrics** (done: `bl.metrics`): requests, queries and own metrics on a page for Prometheus, with the names of OpenTelemetry.
+- **Tracing** (next): traces that cover the request, its queries and its jobs, sent in the format of OpenTelemetry with Blood's `otel`.
 - **Profile one request** (done: `bl.profile`). A request with a secret header is recorded by a second thread that samples its call stack, about every 0.25 ms, on Linux and macOS. The viewer is part of the package at `/_profile`, and the files open in [speedscope](https://www.speedscope.app). `std.perf.PerfSampler` could not be used: it only starts with a program and needs hardware counters. Later, if it is missed: SQL statements on the time axis, and recording every request that is slower than a limit.
 - **More ways to log in**, when somebody needs them: passkeys, more providers, API tokens for scripts. No passwords: they bring resets, leaks and guessing attacks, and Google, GitHub and email links cover most apps.
 

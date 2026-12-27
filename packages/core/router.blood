@@ -103,6 +103,19 @@ pub fn Router.resolve<E: std.Clone>(router: Router<E>, req: Req) -> (E, Req) fai
     (router.entries[index].handler.clone(), Req { params, ..req.clone() })
 }
 
+/// The pattern of the route for a request, such as `/tasks/{id}`, or an empty text if there is none. For metrics and logs,
+/// where a path would give too many different values.
+pub fn Router.pattern<E>(router: Router<E>, req: Req) -> str {
+    let best = walk(router, 0, req.path, 0, req.method)
+    if best.is_none() && req.method == "HEAD" { best = walk(router, 0, req.path, 0, "GET") }
+    let .Some(index) = best else { return "" }
+    let parts: Vec<str> = []
+    for segment in router.entries[index].segments {
+        parts.push(match segment { .Literal(text) => text.clone(), .Param(name) => "{$name}" })
+    }
+    std.text.join(parts, "/")
+}
+
 /// The node below `at` for this segment, which is added if it is missing.
 priv fn child(mut nodes: Vec<Node>, at: u64, segment: Segment) -> u64 {
     let fresh = nodes.len()

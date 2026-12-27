@@ -229,3 +229,11 @@ test "the type of a body has to be there, and be accepted" {
     assert (try require_content_type(ask.clone().with_header("content-type", "application/sql"), ["application/json"])) is .Err(.UnsupportedMediaType)
     assert (try require_content_type(ask.clone().with_header("Content-Type", "Application/JSON; charset=utf-8"), ["text/plain", "application/json"])).is_ok()
 }
+
+test "bl.a request has the pattern of its route" {
+    let routes = Router.new<u64>().get("/tasks", 1).get("/tasks/{id}", 2)
+    assert routes.pattern(Req.get("/tasks/7")) == "/tasks/{id}"
+    assert routes.pattern(Req.new("HEAD", "/tasks?page=2")) == "/tasks"
+    assert routes.pattern(Req.post("/tasks", "")) == ""
+    assert routes.pattern(Req.get("/nothing/here")) == ""
+}

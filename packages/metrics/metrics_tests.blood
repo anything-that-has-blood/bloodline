@@ -1,0 +1,40 @@
+namespace bl.metrics
+
+priv fn asked(token: str) -> bl.Req { bl.Req.get("/metrics").with_header("authorization", "Bearer $token") }
+
+test "bl.metrics.requests are counted by route, method and status" {
+    let meters = Meters.new()?
+    defer Meters.close(move meters)
+    let seen = meters.registry.counter("tasks_done_total", "Tasks that were done.")?
+    defer metrics.Counter.close(move seen)
+    provide { std.sys.Clock.Live, Live(meters) } {
+        for id in ["1", "2"] {
+            let resp = requests(bl.Req.get("/tasks/$id"), "/tasks/{id}") { _ => seen.inc(); bl.Resp.text(200, "ok") }
+            assert resp.body == "ok"
+        }
+        let _ = requests(bl.Req.new("BREW", "/x"), "") { _ => bl.Resp.empty(405) }
+        let page = show(asked("secret"), "secret")?.body
+        assert page.contains("http_server_request_duration_seconds_count{http_request_method=\"GET\",http_route=\"/tasks/{id}\",http_response_status_code=\"200\"} 2")
+        assert page.contains("http_request_method=\"_OTHER\"")
+        assert page.contains("http_server_active_requests 0")
+        assert page.contains("tasks_done_total 2")
+        assert !page.contains("/tasks/1")
+    }
+}
+
+test "bl.metrics.the page needs the token, and does not exist without one" {
+    provide { Off } {
+        assert bl.recover(try show(asked("secret"), "secret")).status == 200
+        assert bl.recover(try show(asked("other"), "secret")).status == 401
+        assert bl.recover(try show(bl.Req.get("/metrics"), "secret")).status == 401
+        assert bl.recover(try show(asked(""), "")).status == 404
+        assert bl.recover(try show(bl.Req.get("/metrics"), "")).status == 404
+    }
+}
+
+test "bl.metrics.statements are counted by what they do" {
+    assert operation_of("  select 1") == "SELECT"
+    assert operation_of("insert into t values (1)") == "INSERT"
+    assert operation_of("CREATE TABLE t (id INT)") == "OTHER"
+    assert operation_of("") == "OTHER"
+}
