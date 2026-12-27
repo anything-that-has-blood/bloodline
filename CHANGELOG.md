@@ -4,6 +4,12 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.idempotency` runs a request once, however often a client repeats it with the same `Idempotency-Key`. Repeated requests get the stored response of the first one. The responses are kept in PostgreSQL or SQLite. See [Idempotency keys](https://anything-that-has-blood.github.io/bloodline/idempotency).
+
 ## 0.10.0 - 2026-12-27
 
 ### Added

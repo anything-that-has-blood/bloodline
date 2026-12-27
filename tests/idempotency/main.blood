@@ -1,0 +1,69 @@
+/// oncetrial <database> send <count>   sends that many requests, each until it has a response, and prints a digest of all responses
+/// oncetrial <database> report         prints how often the handler ran, and for how many different requests
+///
+/// Several of them at once send the same requests, so the digests must be the same.
+/// <database> is a PostgreSQL address or the path of an SQLite file.
+namespace oncetrial
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+priv fn nap(ms: u64) {
+    let flag = std.sync.WaitFlag.new()
+    let _ = flag.wait_timeout(ms * 1_000_000)
+}
+
+priv fn tables() -> Vec<bl.db.Migrations> {
+    [
+        bl.idempotency.migrations()
+        bl.db.Migrations { owner: "oncetrial", list: [sql.Migration { version: 1, name: "runs", up: "CREATE TABLE once_runs (n TEXT NOT NULL, token TEXT NOT NULL)" }] }
+    ]
+}
+
+/// Each run gives another response.
+priv fn pay(req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Random } {
+    let token = std.enc.hex_str(std.sys.Random.bytes(8) ?? [])
+    loop {
+        match (try sql.exec("INSERT INTO once_runs (n, token) VALUES (?, ?)", [sql.text(req.body), sql.text(token)])) {
+            .Ok(_) => break
+            .Err(_) => nap(2) // SQLite is busy.
+        }
+    }
+    nap(2)
+    bl.Resp.text(201, "${req.body} $token")
+}
+
+priv fn send(count: u64) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let all = ""
+    let waited: u64 = 0
+    for n in 0..count {
+        let req = bl.Req.post("/pay", "$n").with_header("idempotency-key", "key-$n")
+        loop {
+            // A lease of a second, so that the request of a killed process soon runs again.
+            let resp = provide { bl.Log.Off } { bl.idempotency.once(req, "ann", bl.idempotency.Options { lease_ms: 1_000 }) { r => pay(r) } }
+            if resp.status == 201 { all.push(resp.body); break }
+            if resp.status == 409 { waited += 1 }
+            nap(1)
+        }
+    }
+    say("${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(all)))} waited=$waited")
+}
+
+priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+    match args[1] {
+        "migrate" => { let _ = bl.db.migrate(tables())? }
+        "send" => send(std.num.parse_u64(args[2]) ?? 0)?
+        "report" => say("runs=${sql.scalar<i64>("SELECT count(*) FROM once_runs", [])?} different=${sql.scalar<i64>("SELECT count(DISTINCT n) FROM once_runs", [])?}")
+        _ => fail std.sys.io(.Invalid, args[1])
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+    let args = std.os.args()
+    if args[0].starts_with("postgres") {
+        let pool = sql.pg.Pool.open_url(args[0])?
+        defer sql.pg.Pool.close(move pool)
+        provide { sql.pg.Pooled(pool) } { run(args)? }
+        return
+    }
+    provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { run(args)? }
+}

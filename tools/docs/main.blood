@@ -16,7 +16,7 @@ priv const HOME: str = "https://anything-that-has-blood.github.io/bloodline/"
 priv fn groups() -> Vec<Group> {
     [
         Group { name: "Fundamentals", pages: ["overview", "start", "api", "routing", "handlers", "layers"] }
-        Group { name: "Guides", pages: ["sessions", "login", "tokens", "jwt", "files", "uploads", "live", "later", "jobs", "supervise", "ratelimit", "mcp", "typescript", "testing", "metrics", "tracing", "profiling"] }
+        Group { name: "Guides", pages: ["sessions", "login", "tokens", "jwt", "files", "uploads", "live", "later", "jobs", "supervise", "ratelimit", "idempotency", "mcp", "typescript", "testing", "metrics", "tracing", "profiling"] }
         Group { name: "Database", pages: ["database", "migrations", "resilience", "diagnostics"] }
         Group { name: "Deployment", pages: ["settings", "processes", "workers", "operations", "logging", "limits", "upgrading", "changelog"] }
         Group { name: "Examples", pages: ["tasks"] }

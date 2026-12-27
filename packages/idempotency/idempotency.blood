@@ -1,0 +1,139 @@
+/// Runs a request once, however often a client repeats it. The responses are kept in the app's own database.
+///
+///   bl.idempotency.once(req, user.id, bl.idempotency.Options {}) { req => bl.recover(try pay(req)) }
+///
+/// The client sends a new `Idempotency-Key` with every operation, and the same one when it repeats the request.
+namespace bl.idempotency
+
+/// The table of this package, for `bl.db.migrate`.
+pub fn migrations() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "bl_idempotency"
+        list: [
+            sql.Migration {
+                version: 1
+                name: "responses"
+                up: "CREATE TABLE bl_idempotency (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, lease_id TEXT NOT NULL, until_ms BIGINT NOT NULL, response TEXT NOT NULL); CREATE INDEX bl_idempotency_until ON bl_idempotency (until_ms)"
+            }
+        ]
+    }
+}
+
+@derive(Copy)
+pub struct Options {
+    /// Whether a request without a key is a 400. Otherwise it runs as if this layer was not there.
+    pub required: bool = false
+    /// How long a response is kept, in milliseconds. After that, a request with the same key runs again.
+    pub keep_ms: i64 = 86_400_000
+    /// If the process dies while a request runs, its key is free again after this time. It has to be longer than the
+    /// longest request, because a request that is still running after it can run a second time.
+    pub lease_ms: i64 = 300_000
+}
+
+/// The longest key, in bytes.
+priv const LONGEST_KEY: u64 = 255
+
+@derive(std.Json)
+priv struct Header { name: str, value: str }
+
+@derive(std.Json)
+priv struct Kept { status: u16, headers: Vec<Header>, body: str, data: str }
+
+@derive(sql.Row)
+priv struct Row { fingerprint: str, until_ms: i64, response: str }
+
+/// What to do with a request.
+priv enum Claim {
+    /// It is new. Its row belongs to this lease.
+    Run { lease: str }
+    Replay(bl.Resp)
+    /// The same key came with another request.
+    Differs
+    Running
+}
+
+/// A layer that runs `next` for the first request with a key, and answers further ones with the same response.
+/// Keys of different `who` are separate, so give the id of the user: otherwise one user could read the response of another.
+/// Requests that only read pass through.
+pub fn once(req: bl.Req, who: str, options: Options, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
+    if req.is_safe() { return next(req) }
+    let key = req.header("idempotency-key") ?? ""
+    if key == "" && !options.required { return next(req) }
+    if key == "" || key.len() > LONGEST_KEY { return bl.Fail.BadRequest.to_resp() }
+    // The length keeps the user `a` with the key `b:c` apart from the user `a:b` with the key `c`.
+    let id = digest("${who.len()}:$who:$key")
+    let claim = claim(id, fingerprint(req), options) catch {
+        e => {
+            // Without the database, nobody knows whether this request ran before.
+            bl.Log.error("idempotency key not checked: $e")
+            return bl.Fail.ServiceUnavailable.to_resp()
+        }
+    }
+    let lease = match claim {
+        .Run { lease } => lease
+        .Replay(resp) => return resp
+        .Differs => return bl.invalid("idempotency-key", "was already used for a different request").to_resp()
+        .Running => return bl.Fail.Conflict.to_resp().with_header("retry-after", "1")
+    }
+    let resp = next(req)
+    let done: Result<(), sql.Error> = try { if keeps(resp) { store(id, lease, resp, options)? } else { release(id, lease)? } }
+    if done is .Err(e) { bl.Log.error("response for idempotency key not stored: $e") }
+    resp
+}
+
+/// Removes responses that are no longer kept, and returns how many. Call it now and then, such as in a recurring job.
+pub fn delete_expired() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.exec("DELETE FROM bl_idempotency WHERE until_ms <= ?", [sql.int(now_ms())])?
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn digest(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text))) }
+
+/// Everything that makes a request another one. Headers do not count, because they change when a client repeats it.
+priv fn fingerprint(req: bl.Req) -> str {
+    let body = std.enc.hex_32(std.crypto.sha256(req.bytes()))
+    digest("${req.method} ${req.path}?${req.raw_query}\n$body")
+}
+
+/// After a server error or a 429, the client should try again with the same key, and an open response cannot be stored.
+priv fn keeps(resp: bl.Resp) -> bool {
+    resp.status < 500 && resp.status != 429 && resp.topic == "" && resp.later == ""
+}
+
+priv fn claim(id: str, fingerprint: str, options: Options) -> Claim needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let lease = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail .Internal })
+    let now = now_ms()
+    // One statement, so that only one of several requests at the same time gets the row.
+    let mine = sql.exec(
+        "INSERT INTO bl_idempotency (id, fingerprint, lease_id, until_ms, response) VALUES (?, ?, ?, ?, '') ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint, lease_id = excluded.lease_id, until_ms = excluded.until_ms, response = '' WHERE bl_idempotency.until_ms <= ?",
+        [sql.text(id), sql.text(fingerprint), sql.text(lease), sql.int(now + options.lease_ms), sql.int(now)]
+    )?
+    if mine == 1 { return .Run { lease } }
+    let found = sql.query_as<Row>("SELECT fingerprint, until_ms, response FROM bl_idempotency WHERE id = ?", [sql.text(id)])?
+    // Released since the statement above. The client tries again.
+    if found.len() == 0 { return .Running }
+    if found[0].fingerprint != fingerprint { return .Differs }
+    if found[0].response == "" { return .Running }
+    .Replay(read(found[0].response)?)
+}
+
+priv fn store(id: str, lease: str, resp: bl.Resp, options: Options) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let headers: Vec<Header> = []
+    // A cookie can be a session, which does not belong into this table.
+    for pair in resp.headers { if !std.text.eq_ignore_ascii_case(pair.0, "set-cookie") { headers.push(Header { name: pair.0.clone(), value: pair.1.clone() }) } }
+    let kept = Kept { status: resp.status, headers, body: resp.body.clone(), data: std.enc.base64_str(resp.data, .Standard) }
+    let _ = sql.exec("UPDATE bl_idempotency SET response = ?, until_ms = ? WHERE id = ? AND lease_id = ?", [sql.text(std.json.encode(kept)), sql.int(now_ms() + options.keep_ms), sql.text(id), sql.text(lease)])?
+}
+
+priv fn read(text: str) -> bl.Resp fails { sql.Error } {
+    let kept = std.json.decode<Kept>(text) catch { _ => fail .Internal }
+    let data = std.enc.base64_decode_vec(std.bytes.of_str(kept.data), .Standard) catch { _ => fail .Internal }
+    let headers: Vec<(str, str)> = []
+    for h in kept.headers { headers.push((h.name.clone(), h.value.clone())) }
+    bl.Resp { status: kept.status, body: kept.body.clone(), data, headers }.with_header("idempotent-replayed", "true")
+}
+
+priv fn release(id: str, lease: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM bl_idempotency WHERE id = ? AND lease_id = ?", [sql.text(id), sql.text(lease)])?
+}

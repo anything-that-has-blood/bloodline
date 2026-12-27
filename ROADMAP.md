@@ -73,6 +73,7 @@ packages/
   events/    bl.events   lasting events                   needs jobs
   mail/      bl.mail     sending email                    needs core
   ratelimit/ bl.ratelimit limits per visitor              needs core
+  idempotency/ bl.idempotency repeated requests run once  needs core, db
   mcp/       bl.mcp     tools for AI agents               needs core
   cache/     bl.cache    memory or database               needs core, and db only for the database
 ```
@@ -323,7 +324,7 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - **Rate limits** (done in memory: `bl.ratelimit`). Open: counts that several processes share.
 - **CORS** (done: `bl.cors`).
 - **JSON Web Tokens** (done: `bl.jwt`), with `EdDSA` and `HS256`/`384`/`512`. RS256, ES256 and keys from a JWKS address need RSA and P-256 in Blood first.
-- **Middleware**: body limits per route and request timeouts (done: `bl.server.RouteLimit`, `Workers.timeout_ms`). Open: compression, idempotency keys.
+- **Middleware**: body limits per route and request timeouts (done: `bl.server.RouteLimit`, `Workers.timeout_ms`), idempotency keys (done: `bl.idempotency`). Open: compression.
 - **Cache**: `bl.cache` in memory or the database. When many requests miss the same key, one of them does the work.
 - **OpenAPI** from the annotations, and a page to try the API.
 - **Uploads** (done: `req.form()`, `req.bytes()`), kept in memory. Open: streaming large ones to disk or S3.

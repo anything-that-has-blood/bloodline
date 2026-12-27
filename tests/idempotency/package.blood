@@ -1,0 +1,14 @@
+/// Tests `bl.idempotency` on SQLite and PostgreSQL, with several processes that repeat the same requests.
+Package {
+    name: "oncetrial"
+    entry: "oncetrial.main"
+    version: "0.10.0"
+    deps: [
+        Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.idempotency", source: .Path { path: "../../packages/idempotency" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

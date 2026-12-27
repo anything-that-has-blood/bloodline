@@ -1,0 +1,134 @@
+namespace oncetrial
+
+/// Counts how often the handler ran, and answers with a different text each time.
+priv fn answer(runs: std.cell.Cell<u64>, status: u16) -> bl.Resp {
+    runs.set(runs.get() + 1)
+    bl.Resp.text(status, "run ${runs.get()}")
+}
+
+priv fn request(key: str, body: str) -> bl.Req { bl.Req.post("/pay?x=1", body.clone()).with_header("Idempotency-Key", key) }
+
+priv fn send_as(who: str, req: bl.Req, runs: std.cell.Cell<u64>, status: u16) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
+    bl.idempotency.once(req, who, bl.idempotency.Options { keep_ms: 60_000, lease_ms: 10_000 }) { _ => answer(runs, status) }
+}
+
+test "bl.idempotency.a repeated request gets the first response and does not run again" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.idempotency.migrations()])?
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        let first = send_as("ann", request("a", "1"), runs, 201)
+        assert first.status == 201 && first.header("idempotent-replayed").is_none()
+        let again = send_as("ann", request("a", "1"), runs, 201)
+        assert again.status == 201 && again.body == "run 1"
+        assert again.header("content-type") == .Some("text/plain; charset=utf-8")
+        assert again.header("idempotent-replayed") == .Some("true")
+        // A mistake of the client is a response like any other.
+        assert send_as("ann", request("b", "1"), runs, 422).body == "run 2"
+        assert send_as("ann", request("b", "1"), runs, 422).body == "run 2"
+        assert runs.get() == 2
+    }
+}
+
+test "bl.idempotency.the same key for another request is refused, and another user has keys of their own" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.idempotency.migrations()])?
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        let _ = send_as("ann", request("a", "1"), runs, 201)
+        assert send_as("ann", request("a", "2"), runs, 201).status == 422
+        assert send_as("ann", bl.Req.post("/other", "1").with_header("idempotency-key", "a"), runs, 201).status == 422
+        assert send_as("ann", bl.Req.post("/pay?x=2", "1").with_header("idempotency-key", "a"), runs, 201).status == 422
+        assert runs.get() == 1
+        assert send_as("bob", request("a", "1"), runs, 201).body == "run 2"
+        // These two have the same text one after the other.
+        assert send_as("x", request("y:z", "1"), runs, 201).body == "run 3"
+        assert send_as("x:y", request("z", "1"), runs, 201).body == "run 4"
+    }
+}
+
+test "bl.idempotency.after a server error or a 429, the request runs again" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.idempotency.migrations()])?
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        for status in [500u16, 503, 429] { assert send_as("ann", request("a", "1"), runs, status).status == status }
+        assert send_as("ann", request("a", "1"), runs, 200).body == "run 4"
+        assert send_as("ann", request("a", "1"), runs, 200).body == "run 4"
+        let open = bl.idempotency.once(request("live", "1"), "ann", bl.idempotency.Options {}) { _ => bl.Resp.live("room") }
+        assert open.topic == "room"
+        assert send_as("ann", request("live", "1"), runs, 200).body == "run 5"
+    }
+}
+
+test "bl.idempotency.a request that still runs is a 409, until its lease ends" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.idempotency.migrations()])?
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        let slow = bl.idempotency.once(request("a", "1"), "ann", bl.idempotency.Options { lease_ms: 10_000 }) { _ =>
+            let during = send_as("ann", request("a", "1"), runs, 200)
+            assert during.status == 409 && during.header("retry-after") == .Some("1")
+            assert runs.get() == 0
+            // As if this process had died: another one takes over.
+            std.sys.Clock.Test.advance(std.time.millis(10_000))
+            assert send_as("ann", request("a", "1"), runs, 200).body == "run 1"
+            bl.Resp.text(200, "too late")
+        }
+        assert slow.body == "too late"
+        // The response of the one that has the lease stays.
+        assert send_as("ann", request("a", "1"), runs, 200).body == "run 1"
+    }
+}
+
+test "bl.idempotency.responses expire, and can be deleted then" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.idempotency.migrations()])?
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        let _ = send_as("ann", request("a", "1"), runs, 200)
+        let _ = send_as("ann", request("b", "1"), runs, 200)
+        assert bl.idempotency.delete_expired()? == 0
+        std.sys.Clock.Test.advance(std.time.millis(60_000))
+        // An expired key can be used for something else.
+        assert send_as("ann", request("a", "2"), runs, 200).body == "run 3"
+        assert bl.idempotency.delete_expired()? == 1
+    }
+}
+
+test "bl.idempotency.binary bodies are kept, and cookies are not" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.idempotency.migrations()])?
+        let image = bl.Req { data: [255, 0, 1], ..request("a", "") }
+        for _ in 0u64..2 {
+            let resp = bl.idempotency.once(image, "ann", bl.idempotency.Options {}) { _ =>
+                bl.Resp.bytes(200, [0, 254, 7], "image/png").with_added_header("set-cookie", "a=b").with_added_header("link", "x").with_added_header("link", "y")
+            }
+            assert resp.data == [0, 254, 7]
+            assert resp.header("content-type") == .Some("image/png")
+            assert resp.header("set-cookie").is_some() == resp.header("idempotent-replayed").is_none()
+        }
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        assert send_as("ann", bl.Req { data: [255, 0, 2], ..request("a", "") }, runs, 200).status == 422
+        assert sql.scalar<i64>("SELECT count(*) FROM bl_idempotency WHERE response LIKE '%a=b%'", [])? == 0
+    }
+}
+
+test "bl.idempotency.what runs without a key, and what is a 400" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.idempotency.migrations()])?
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        for _ in 0u64..2 { assert send_as("ann", bl.Req.post("/pay", ""), runs, 200).status == 200 }
+        for _ in 0u64..2 { assert send_as("ann", bl.Req.get("/pay").with_header("idempotency-key", "a"), runs, 200).status == 200 }
+        assert runs.get() == 4
+        assert send_as("ann", request("k".repeat(255), ""), runs, 200).status == 200
+        assert send_as("ann", request("k".repeat(256), ""), runs, 200).status == 400
+        let strict = bl.idempotency.Options { required: true }
+        assert bl.idempotency.once(bl.Req.post("/pay", ""), "ann", strict) { _ => answer(runs, 200) }.status == 400
+        assert bl.idempotency.once(bl.Req.get("/pay"), "ann", strict) { _ => answer(runs, 200) }.status == 200
+        assert runs.get() == 6
+    }
+}
+
+test "bl.idempotency.without its table, nothing runs" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        assert send_as("ann", request("a", "1"), runs, 200).status == 503
+        assert runs.get() == 0
+    }
+}
