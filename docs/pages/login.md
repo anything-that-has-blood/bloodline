@@ -14,7 +14,7 @@ Dep {
     name: "bl.auth"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.9.0"
+        tag: "v0.10.0"
         path: "packages/auth"
     }
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
