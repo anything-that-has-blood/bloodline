@@ -24,7 +24,7 @@ Dep {
 }
 ```
 
-Add one more entry to the `grants` from [Getting started](start), which lets it use Blood's `otel`:
+Add one more entry to the `grants` from [Getting started](start), which lets it use Blood's `otel`. Leave it out if your manifest has a `Dep` for `otel` itself, because Blood refuses both together:
 
 ```text package.blood
 Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -42,12 +42,14 @@ Wrap your handler in `bl.otel.requests`. Provide `bl.otel.Queries` and `bl.otel.
 ```blood otel-app
 ```
 
-To try it, run Jaeger, and open `http://127.0.0.1:16686` after a few requests. Jaeger only accepts traces, so turn the others off:
+To try it, run Grafana with storage for traces, metrics and logs, and open `http://127.0.0.1:3000` after a few requests:
 
 ```text
-docker run --rm -p 4318:4318 -p 16686:16686 jaegertracing/all-in-one
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none ./app
+docker run --rm -p 127.0.0.1:3000:3000 -p 127.0.0.1:4318:4318 grafana/otel-lgtm
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 ./app
 ```
+
+A receiver that only accepts traces, such as Jaeger, also needs `OTEL_METRICS_EXPORTER=none` and `OTEL_LOGS_EXPORTER=none`.
 
 ## Configuration
 

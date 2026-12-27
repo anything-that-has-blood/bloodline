@@ -19,11 +19,19 @@ Dep {
     name: "bl.db"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.6.0"
+        tag: "v0.7.0"
         path: "packages/db"
     }
     caps: [.Clock, .Net, .Scheduler]
 }
+```
+
+For SQLite, add the client to `deps`, and a grant for the engine that it uses to `grants`:
+
+```text package.blood
+Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+
+Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
 ```
 
 ## Quick Start
