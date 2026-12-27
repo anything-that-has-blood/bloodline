@@ -326,7 +326,7 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - **Middleware**: compression, body limits per route, request timeouts, idempotency keys.
 - **Cache**: `bl.cache` in memory or the database. When many requests miss the same key, one of them does the work.
 - **OpenAPI** from the annotations, and a page to try the API.
-- **Uploads** and binary bodies, streamed to disk or S3.
+- **Uploads** (done: `req.form()`, `req.bytes()`), kept in memory. Open: streaming large ones to disk or S3.
 - **WebSockets**, over `bl.bus`.
 - **Metrics** (done: `bl.metrics`): requests, queries and own metrics on a page for Prometheus, with the names of OpenTelemetry.
 - **Tracing** (done: `bl.tracing`): requests, queries, own steps and jobs as traces in the format of OpenTelemetry, on Blood's `otel`.
@@ -369,6 +369,7 @@ What protects an app today, and what is still open. Every change to a package is
 | Stolen or forged API tokens | Protected in tests: 256 random bits, only hashes in the database, an end date, scopes, and only routes that call `require_scope` accept them. For JSON Web Tokens the key decides the algorithm, and issuer, audience and expiry are required. **Open:** a JSON Web Token cannot be revoked before it expires. |
 | Clickjacking | Protected: `x-frame-options: DENY` from `secure_headers`. |
 | Path traversal | Protected in `bl.files`, with tests. Paths are not percent-decoded. |
+| Uploaded files | Partly. The name of a file loses its folders and control characters, `detect` looks at the bytes, and forms have a limit of parts. An app that serves uploads of any type from its own origin is not stopped, so the docs say it. |
 | Forged client address | Protected: the rate limit reads the last line of the proxy header only, and only when told which header to trust. |
 | Overload | Limits on headers, bodies, connections and time in `bl.server.Limits`, load shedding, and rate limits. **Open:** rate limit counts are per process. |
 | Secrets in logs | Settings hold secrets as `std.Redacted`, and the login code logs reasons only. |

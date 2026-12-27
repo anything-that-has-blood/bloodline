@@ -84,7 +84,7 @@ With `serve_workers_on`, [load shedding](workers#load-shedding) limits the reque
 
 ### Invalid UTF-8
 
-Request bodies have to be valid UTF-8. Any other body returns a `400`, which has the usual JSON structure but does not reach your application. It is logged with `trace=untraced`. In headers, invalid bytes are replaced with `U+FFFD`.
+A body that is not valid UTF-8 reaches your application as [`req.data`](uploads#other-binary-bodies). If its content type is missing or indicates text, such as `text/plain`, JSON, XML or a form without files, the response is a `400` instead, which has the usual JSON structure but does not reach your application. It is logged with `trace=untraced`. In headers, invalid bytes are replaced with `U+FFFD`.
 
 ## Logging
 

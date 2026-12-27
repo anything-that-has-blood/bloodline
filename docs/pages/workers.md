@@ -67,6 +67,14 @@ Rejected requests do not reach your application, so they do not appear in the ac
 
 > There is no timeout for a handler that is already running. Limit how long it can wait for the network with a [deadline](resilience#deadlines).
 
+## Response Size
+
+A response can have at most 16 MiB. A larger one is replaced with a `500`. Set `max_response` to raise the limit:
+
+```text
+bl.server.Workers { threads: 8, max_response: 67_108_864 }
+```
+
 ## When to Use Workers
 
 Dispatching a request to another thread adds overhead. The numbers below are from an M4 Pro with 64 connections and an optimized build, for a handler that returns a short string:

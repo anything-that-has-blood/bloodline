@@ -14,6 +14,8 @@ pub struct Req {
     /// which looks them up on demand, and add to them with `req.with_header(name, value)`.
     pub raw_headers: str = ""
     pub body: str = ""
+    /// A body that is not text, such as an image. Then `body` is empty. `req.bytes()` gives either.
+    pub data: Vec<u8> = []
     /// Path parameters, decoded. Filled in by `Router.resolve`.
     pub params: Vec<(str, str)> = []
     /// Filled in by the `trace` layer.

@@ -1,0 +1,98 @@
+namespace bl
+
+priv fn sent(body: str, boundary: str) -> Req {
+    Req.post("/", body.clone()).with_header("content-type", "multipart/form-data; boundary=$boundary")
+}
+
+priv fn part(head: str, content: str) -> str { "--x\r\ncontent-disposition: form-data; $head\r\n\r\n$content\r\n" }
+
+/// The status that a form gives, 200 for a good one.
+priv fn status_of(req: Req) -> u16 {
+    match try req.form() { .Ok(_) => 200, .Err(e) => e.status() }
+}
+
+test "a form with files gives its fields and the exact bytes" {
+    let data: Vec<u8> = []
+    for b in std.bytes.of_str("--AaB\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nCaf\u{e9} & more\r\n--AaB\r\ncontent-disposition: form-data; name=\"photo\"; filename=\"a;b.png\"\r\nContent-Type: image/png\r\n\r\n") { data.push(b) }
+    let image: Vec<u8> = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF, 0x0D, 0x0A, '-', '-', 'A', 'a']
+    for b in image { data.push(b) }
+    for b in std.bytes.of_str("\r\n--AaB--\r\n") { data.push(b) }
+    let req = Req { data, ..Req.post("/", "") }.with_header("content-type", "Multipart/Form-Data; charset=utf-8; boundary=\"AaB\"")
+    let form = req.form()?
+    assert form.field("title") == .Some("Caf\u{e9} & more")
+    assert form.field("photo") is .None
+    let photo = form.file("photo")?
+    assert photo.name == "a;b.png" && photo.content_type == "image/png" && photo.detect() == "image/png"
+    assert photo.data == image
+    assert (try form.file("other")) is .Err(_)
+}
+
+test "a form without files" {
+    let req = Req.post("/", "title=buy+milk%26eggs&tag=a&tag=b&empty=&&x").with_header("content-type", "application/x-www-form-urlencoded; charset=utf-8")
+    let form = req.form()?
+    assert form.field("title") == .Some("buy milk&eggs")
+    assert form.fields.len() == 5 && form.field("empty") == .Some("") && form.field("x") == .Some("")
+    assert form.files.is_empty()
+}
+
+test "parts of all kinds" {
+    let body = "ignored\r\n${part("name=\"a\"", "")}${part("name=\"a\"", "2")}${part("name=\"none\"; filename=\"\"", "")}${part("filename=\"x.txt\"; name=plain", "--x")}--x--ignored"
+    let form = sent(body, "x").form()?
+    assert form.fields == [("a", ""), ("a", "2")]
+    assert form.files.len() == 1
+    assert form.file("plain")?.data == std.bytes.of_str("--x") && form.file("plain")?.content_type == "application/octet-stream"
+    assert sent("--x--", "x").form()?.fields.is_empty()
+}
+
+test "a file's name cannot point anywhere" {
+    for (name, safe) in [("../../etc/passwd", "passwd"), ("C:\\Users\\ada\\cat.png", "cat.png"), ("..", "file"), ("a/", "file"), ("/", "file"), (" ", "file"), ("a\u{0}b\tc.txt", "abc.txt"), ("say %22hi%22.txt", "say \"hi\".txt"), ("say \\\"hi\\\".txt", "say \"hi\".txt"), ("\u{e9}\u{1f600}.png", "\u{e9}\u{1f600}.png")] {
+        let form = sent("${part("name=\"f\"; filename=\"$name\"", "x")}--x--", "x").form()?
+        assert form.file("f")?.name == safe
+    }
+}
+
+test "a broken form is refused" {
+    let good = part("name=\"a\"", "1")
+    assert status_of(sent("$good--x--", "x")) == 200
+    let bad = [
+        "", "--x", "--x\r\n", good.clone(), "$good--x", "$good--x-", "$good--y--", "--xy\r\n",
+        "--x\r\n\r\nno head\r\n--x--",
+        "--x\r\ncontent-disposition: form-data; name=\"a\r\n\r\n1\r\n--x--",
+        "--x\r\ncontent-disposition: form-data\r\n\r\n1\r\n--x--",
+        "--x\r\ncontent-disposition: form-data; name=\"a\"\r\n1\r\n--x--",
+        "--x\r\nx: ${"y".repeat(9_000)}\r\ncontent-disposition: form-data; name=\"a\"\r\n\r\n1\r\n--x--",
+    ]
+    for body in bad { assert status_of(sent(body, "x")) == 400 }
+    for boundary in ["", "\"", "\"x", "y".repeat(71)] { assert status_of(sent("$good--x--", boundary)) == 400 }
+
+    assert status_of(Req.post("/", good.clone())) == 400
+    assert status_of(Req.post("/", good.clone()).with_header("content-type", "multipart/form-data")) == 400
+    assert status_of(Req.post("/", "{}").with_header("content-type", "application/json")) == 415
+    // Fields have to be text.
+    let data = std.bytes.of_str("--x\r\ncontent-disposition: form-data; name=\"a\"\r\n\r\n")
+    data.push(0xFF)
+    for b in std.bytes.of_str("\r\n--x--") { data.push(b) }
+    assert status_of(Req { data, ..sent("", "x") }) == 400
+}
+
+test "a form cannot have endless parts" {
+    assert status_of(sent("${part("name=\"a\"", "").repeat(1_000)}--x--", "x")) == 200
+    assert status_of(sent("${part("name=\"a\"", "").repeat(1_001)}--x--", "x")) == 413
+    assert status_of(Req.post("/", "a&".repeat(1_001)).with_header("content-type", "application/x-www-form-urlencoded")) == 413
+}
+
+test "a form carries its CSRF token as a field" {
+    let session = Session { id: "s", data: "" }
+    let token = csrf_token(session)
+    let req = Req { session: .Some(session), ..Req.post("/", "") }
+    let good = Form { fields: [("csrf_token", token)] }
+    good.require_csrf(req)?
+    assert (try Form {}.require_csrf(req)) is .Err(.Forbidden)
+    assert (try good.require_csrf(Req.post("/", ""))) is .Err(.Forbidden)
+}
+
+test "the limit of a body counts bytes that are not text" {
+    let req = Req { data: [0xFF, 0xFE, 0xFD], ..Req.post("/", "") }
+    limit_body(req, 3)?
+    assert (try limit_body(req, 2)) is .Err(.PayloadTooLarge)
+}

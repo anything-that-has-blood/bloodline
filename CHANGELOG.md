@@ -14,12 +14,19 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - `bl.cors` lets pages of other origins call the application from a browser. See [cors](https://anything-that-has-blood.github.io/bloodline/layers#cors).
 - `bl.auth.create_token` and `bl.auth.require_scope` let programs call the application for a user, with tokens that expire, have scopes and can be revoked. See [API tokens](https://anything-that-has-blood.github.io/bloodline/tokens).
 - `bl.jwt` accepts JSON Web Tokens of an identity provider or another service, signed with `EdDSA` or `HS256`, `HS384` and `HS512`. See [JSON Web Tokens](https://anything-that-has-blood.github.io/bloodline/jwt).
+- `req.form()` reads HTML forms and their files, and `req.bytes()` a body of any kind. See [Forms and uploads](https://anything-that-has-blood.github.io/bloodline/uploads).
+- `max_response` in `bl.server.Workers` sets the largest response of the worker threads.
 - `bl.Router.pattern` returns the pattern of the route for a request, such as `/tasks/{id}`, for metrics and logs.
 
 ### Changed
 
 - Requires Blood 0.0.25. No application code has to change for it.
 - `bl.auth.migrations()` has a second version, with a table for API tokens. Applications with `bl.auth` have to run their migrations before the new version starts, because `bl.auth.delete_user` uses the table.
+- A request body that is not valid UTF-8 now reaches the application in `req.data`, unless its content type indicates text. Before, every such request was a `400`.
+
+### Fixed
+
+- With `serve_workers_on`, a response of more than 16 MiB closed the connection without an answer. It is now a `500`, and the limit can be raised.
 
 ## 0.5.2 - 2026-12-27
 

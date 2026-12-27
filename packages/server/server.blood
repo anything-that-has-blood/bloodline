@@ -22,12 +22,29 @@ priv layer ProbedAdapter(path: str): http.App needs { bl.Web, bl.Log, Leaving } 
     fn handle(mut req: http.Request) -> http.Response { probe(path, req) ?? answer(req) }
 }
 
-priv fn answer(req: http.Request) -> http.Response needs { bl.Web, bl.Log } {
+priv fn answer(req: http.Request) -> http.Response needs { bl.Web, bl.Log } { write_response(respond(req)) }
+
+priv fn respond(req: http.Request) -> bl.Resp needs { bl.Web, bl.Log } {
+    if read_request(req) is .Some(whole) { bl.Web.respond(whole) } else { refuse_body(read_head(req)) }
+}
+
+/// A body that is not text goes to the app as `data`. If its type says that it is text, it is broken, and there is no
+/// request: an app that reads `body` would take it for an empty one.
+priv fn read_request(req: http.Request) -> Option<bl.Req> {
     let head = read_head(req)
-    write_response(match (try std.text.from_utf8_slice(req.body_bytes())) {
-        .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
-        .Err(_) => refuse_body(head)
-    })
+    match (try std.text.from_utf8_slice(req.body_bytes())) {
+        .Ok(body) => .Some(bl.Req { body, ..head })
+        .Err(_) => if says_text(head) { .None } else { .Some(bl.Req { data: std.slice.to_vec(req.body_bytes()), ..head }) }
+    }
+}
+
+priv fn says_text(head: bl.Req) -> bool {
+    let sent = head.header("content-type") ?? ""
+    let kind = sent[0..std.text.find_byte_in(sent, 0, sent.len(), ';')].trim()
+    let size = kind.len()
+    size == 0 || (size >= 5 && std.bytes.eq_ignore_ascii_case(kind, 0, 5, "text/"))
+        || (size >= 4 && (std.bytes.eq_ignore_ascii_case(kind, size - 4, size, "json") || std.bytes.eq_ignore_ascii_case(kind, size - 3, size, "xml")))
+        || std.text.eq_ignore_ascii_case(kind, "application/x-www-form-urlencoded")
 }
 
 /// Listens on `127.0.0.1:port` until SIGINT or SIGTERM, then finishes requests in flight.
@@ -64,7 +81,7 @@ priv fn pack(a: [u8; 4]) -> u32 {
     (a[0].to_u32() << 24) | (a[1].to_u32() << 16) | (a[2].to_u32() << 8) | a[3].to_u32()
 }
 
-/// Answers a request whose body is not text. The application never sees it, so its log line and
+/// Answers a request whose body is not the text that it should be. The application never sees it, so its log line and
 /// secure headers are added here.
 priv fn refuse_body(head: bl.Req) -> bl.Resp needs { bl.Log } {
     bl.access_log(bl.Req { trace_id: "untraced", ..head.clone() }) { req =>

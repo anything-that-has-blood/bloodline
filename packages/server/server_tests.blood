@@ -156,3 +156,20 @@ test "serve fails when the port is taken, and stops watching signals" {
         assert std.sys.Signals.Test.open_count() == 0
     }
 }
+
+priv layer SizeWeb: bl.Web {
+    fn respond(req: bl.Req) -> bl.Resp { bl.Resp.bytes(200, std.slice.to_vec(req.bytes()), "image/png") }
+}
+
+test "a body that is not text reaches the app byte for byte, unless its type says text" {
+    provide { bl.Log.Off, SizeWeb, Adapter } {
+        let sent = b"\x89PNG\0\xff\r\n"
+        for kind in ["image/png", "multipart/form-data; boundary=x", "x"] {
+            let res = http.call_req(http.TestReq.post("/").header("content-type", kind).body_bytes(sent))
+            assert res.status == 200 && std.bytes.eq(res.body, sent)
+        }
+        for kind in ["application/json", "application/problem+JSON; a=b", "Text/plain; charset=latin1", "image/svg+xml", "application/x-www-form-urlencoded", ""] {
+            assert http.call_req(http.TestReq.post("/").header("content-type", kind).body_bytes(sent)).status == 400
+        }
+    }
+}

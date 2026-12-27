@@ -25,6 +25,8 @@ pub struct Workers {
     /// while all threads are busy. Their handlers must not block. A path has to be exact: one with a
     /// `{param}` could also match a request that your router gives to another, blocking route.
     pub inline: Vec<str> = []
+    /// The largest body of a response, in bytes. A longer one is a 500.
+    pub max_response: u64 = 16_777_216
 }
 
 /// Listens on an IPv4 address until SIGINT or SIGTERM, and runs every request on a worker thread,
@@ -40,10 +42,10 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
     // not have it blocked would end the process instead of letting it drain.
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
-    provide { http.SseHub.None, http.PipeLane.None, WorkerAdapter(workers.queue_timeout_ms) } {
+    provide { http.SseHub.None, http.PipeLane.None, WorkerAdapter(workers.queue_timeout_ms, workers.max_response) } {
         let most = http.WorkerPool.max_workers()
         if workers.threads > most { fail std.sys.io(.Invalid, "${workers.threads} worker threads, but this machine allows $most") }
-        let config = http.WorkerConfig { workers: workers.threads, offload: http.OffloadOptions { max_in_flight: workers.max_in_flight } }
+        let config = http.WorkerConfig { workers: workers.threads, offload: http.OffloadOptions { max_in_flight: workers.max_in_flight }, max_response_bytes: workers.max_response + HEAD_ROOM }
         let pool = http.WorkerPool.new(config) ?? fail std.sys.io(.Invalid, "worker threads")
         defer pool.release()
         let place = process()
@@ -54,7 +56,7 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
             let running = fork { pool.run() }
             defer pool.close()
             let result: Option<std.sys.IoError> = try {
-                provide { LeavingCell, http.WorkerLane.FromPool(pool), WorkerRoutes(limits.body, path_of(readiness), workers.inline.clone()) } {
+                provide { LeavingCell, http.WorkerLane.FromPool(pool), WorkerRoutes(limits.body, path_of(readiness), workers.inline.clone(), workers.max_response) } {
                     run_server(move server, signals, readiness, place)?
                 }
                 .None
@@ -70,6 +72,9 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
     }
 }
 
+/// `http` counts the headers of a response too, and closes the connection without an answer if it is too long.
+priv const HEAD_ROOM: u64 = 65_536
+
 priv const METHODS: [http.Method; 9] = [.Get, .Head, .Post, .Put, .Delete, .Patch, .Options, .Trace, .Query]
 
 /// Whether `http` takes this as a path to compare as it is, without a pattern in it.
@@ -81,7 +86,7 @@ priv fn exact(path: str) -> bool {
 priv const INLINE_ID: u32 = 1_000
 
 /// Sends every request to the workers, except the health check and the inline paths.
-priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>): http.Exchange needs { Worker, bl.Log, Leaving } {
+priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>, max_response: u64): http.Exchange needs { Worker, bl.Log, Leaving } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let id: u32 = 0
         if ready is .Some(path) {
@@ -110,7 +115,7 @@ priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>): ht
     /// An inline path, the health check, or a path that the pattern above does not match, such as one with a `..`
     /// segment. The last must not reach the app here, where it would block the event loop.
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if meta.route_id > INLINE_ID && meta.route_id != http.NO_ROUTE { return http.Outcome.Reply(work(req)) }
+        if meta.route_id > INLINE_ID && meta.route_id != http.NO_ROUTE { return http.Outcome.Reply(work(req, max_response)) }
         if ready is .Some(path) { if probe(path, req) is .Some(res) { return http.Outcome.Reply(res.clone()) } }
         http.Outcome.Reply(write_response(bl.access_log(bl.Req { trace_id: "untraced", ..read_head(req) }) { r =>
             bl.secure_headers(r) { _ => bl.Fail.NotFound.to_resp() }
@@ -118,20 +123,17 @@ priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>): ht
     }
 }
 
-priv layer WorkerAdapter(queue_timeout_ms: u64): http.WorkerHandler needs { Worker, std.sys.Clock } {
+priv layer WorkerAdapter(queue_timeout_ms: u64, max_response: u64): http.WorkerHandler needs { Worker, std.sys.Clock } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if now_ms().saturating_sub(meta.start_ns / 1_000_000) > queue_timeout_ms {
             return http.Outcome.Reply(http.Response.empty(503).with_added_header("retry-after", "1"))
         }
-        http.Outcome.Reply(work(req))
+        http.Outcome.Reply(work(req, max_response))
     }
 }
 
-priv fn work(req: http.Request) -> http.Response needs { Worker } {
-    let head = read_head(req)
-    let resp = match (try std.text.from_utf8_slice(req.body_bytes())) {
-        .Ok(body) => Worker.respond(bl.Req { body, ..head })
-        .Err(_) => bl.secure_headers(head) { _ => bl.Fail.BadRequest.to_resp() }
-    }
+priv fn work(req: http.Request, max_response: u64) -> http.Response needs { Worker } {
+    let resp = if read_request(req) is .Some(whole) { Worker.respond(whole) } else { bl.secure_headers(read_head(req)) { _ => bl.Fail.BadRequest.to_resp() } }
+    if resp.data.len() > max_response || resp.body.len() > max_response { return write_response(bl.Fail.Internal.to_resp()) }
     if resp.topic == "" && resp.later == "" { write_response(resp) } else { http.Response.empty(501) }
 }

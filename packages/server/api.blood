@@ -65,11 +65,12 @@ priv fn to_wire(req: bl.Req) -> std.bytes.Bytes {
             out.push_str("\r\n")
         }
     }
-    if req.body != "" {
-        out.push_str("content-length: ${req.body.len()}\r\n")
+    let body = req.bytes()
+    if body.len() > 0 {
+        out.push_str("content-length: ${body.len()}\r\n")
     }
     out.push_str("\r\n")
-    out.push_str(req.body)
+    out.push_bytes(body)
     out
 }
 

@@ -7,7 +7,7 @@ namespace bl
 
 /// 413 when the body is larger than `max_bytes`.
 pub fn limit_body(req: Req, max_bytes: u64) fails { Fail } {
-    if req.body.len() > max_bytes {
+    if req.bytes().len() > max_bytes {
         fail .PayloadTooLarge
     }
 }

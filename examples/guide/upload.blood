@@ -1,0 +1,70 @@
+namespace upload
+
+// docs: upload-app
+priv const FOLDER: str = "uploads"
+priv const LARGEST: u64 = 20 * 1024 * 1024
+
+pub layer App: bl.Web needs { std.sys.Fs } {
+    fn respond(req: bl.Req) -> bl.Resp { bl.secure_headers(req) { req => bl.recover(try handle(req)) } }
+}
+
+priv fn handle(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    match (req.method, req.path) {
+        ("GET", "/") => bl.Resp.html(200, PAGE.clone())
+        ("POST", "/photos") => add_photo(req)?
+        _ => {
+            let name = std.text.strip_prefix(req.path, "/photos/") ?? fail .NotFound
+            bl.serve_file(FOLDER, name, req)?
+        }
+    }
+}
+
+priv fn add_photo(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    bl.limit_body(req, LARGEST)?
+    let form = req.form()?
+    let photo = form.file("photo")?
+    let ending = match photo.detect() {
+        "image/png" => "png"
+        "image/jpeg" => "jpg"
+        _ => fail bl.invalid("photo", "must be a PNG or JPEG image")
+    }
+    // A name of our own. The name from the client is only for showing it.
+    let name = "${std.enc.hex_32(std.crypto.sha256(photo.data))}.$ending"
+    std.sys.Fs.write_atomic("$FOLDER/$name", photo.data) catch { _ => fail .Internal }
+    bl.Resp.text(201, "/photos/$name")
+}
+
+priv const PAGE: str = r#"<!doctype html>
+<form action="/photos" method="post" enctype="multipart/form-data">
+  <input type="file" name="photo" accept="image/png,image/jpeg">
+  <button>Upload</button>
+</form>
+"#
+// docs: end
+
+// docs: upload-serve
+pub layer Each: bl.server.Worker needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        provide { bl.Log.Stderr, App } { bl.access_log(req) { r => bl.Web.respond(r) } }
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(FOLDER)? { std.sys.Fs.create_dir(FOLDER)? }
+    // A little more than the file, for the rest of the form.
+    let limits = bl.server.Limits { body: LARGEST + 64 * 1024 }
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, Each } {
+        bl.server.serve_workers_on([127, 0, 0, 1], 8080, bl.server.Workers { threads: 4, max_response: LARGEST }, limits)?
+    }
+}
+// docs: end
+
+// docs: upload-test
+test "only images are accepted" {
+    provide { std.sys.MemFs, App } {
+        let form = "--x\r\ncontent-disposition: form-data; name=\"photo\"; filename=\"cat.png\"\r\n\r\n<script>\r\n--x--"
+        let req = bl.Req.post("/photos", form).with_header("content-type", "multipart/form-data; boundary=x")
+        assert bl.Web.respond(req).status == 422
+    }
+}
+// docs: end

@@ -27,6 +27,7 @@ priv layer DeskWorker: Worker needs { Desk } {
         match req.path {
             "/slow" => { nap(400); bl.Resp.text(200, "slow") }
             "/live" => bl.Resp.live("topic")
+            "/large" => bl.Resp.text(200, "x".repeat(std.num.parse_u64(req.query("size") ?? "") ?? 0))
             _ => bl.Resp.text(200, "${req.method} ${req.path} q=${req.query("q") ?? ""} body=${req.body}")
         }
     }
@@ -179,5 +180,18 @@ test "serve_workers_on refuses settings that cannot work" {
             assert served.is_none()
         }
         assert std.sys.Signals.Test.open_count() == 0
+    }
+}
+
+test "a response over the limit is a 500 and not a closed connection" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
+        let default = serving(Workers {}) { port =>
+            let most = get(port, "/large?size=16777216")
+            let more = get(port, "/large?size=16777217")
+            if most.starts_with("HTTP/1.1 200") && most.len() > 16_777_216 { more[0..12].clone() } else { "the largest one failed" }
+        }?
+        assert default == "HTTP/1.1 500"
+        let raised = serving(Workers { max_response: 20_000_000 }) { port => get(port, "/large?size=20000000")[0..12].clone() }?
+        assert raised == "HTTP/1.1 200"
     }
 }

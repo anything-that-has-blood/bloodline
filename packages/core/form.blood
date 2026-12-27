@@ -1,0 +1,179 @@
+/// What a page sent with `<form>` or `FormData`, with its files.
+namespace bl
+
+pub struct Form {
+    /// Name and value pairs. A name repeats when several boxes with it are ticked.
+    pub fields: Vec<(str, str)> = []
+    pub files: Vec<Upload> = []
+}
+
+/// A file of a form. Everything about it is what the client claims.
+pub struct Upload {
+    /// The name of the form's field.
+    pub field: str
+    /// The file's name on the user's machine, without folders. Show it, but do not store the file under it.
+    pub name: str
+    /// Its type as the client sees it. [[Upload.detect]] looks at the bytes instead.
+    pub content_type: str
+    pub data: Vec<u8>
+}
+
+/// More parts than any form has. Each costs memory of its own, however small it is.
+priv const MOST_PARTS: u64 = 1_000
+priv const LONGEST_PART_HEAD: u64 = 8_192
+
+/// The body as bytes, whether it is text or not.
+pub fn Req.bytes(req: Req) -> [u8] from { req } {
+    if req.data.len() > 0 { return req.data }
+    req.body
+}
+
+/// The fields and files of a form. 415 when the body is not a form, and 400 when it is broken.
+pub fn Req.form(req: Req) -> Form fails { Fail } {
+    require_content_type(req, ["application/x-www-form-urlencoded", "multipart/form-data"])?
+    let sent = req.header("content-type") ?? ""
+    if sent.trim().len() >= 19 && std.bytes.eq_ignore_ascii_case(sent, 0, 19, "multipart/form-data") {
+        return multipart(req.bytes(), parameter(sent, "boundary") ?? fail .BadRequest)?
+    }
+    let form = Form {}
+    for pair in std.text.split_views(req.body, "&") {
+        if pair == "" { continue }
+        if form.fields.len() >= MOST_PARTS { fail .PayloadTooLarge }
+        let end = std.text.find_byte_in(pair, 0, pair.len(), '=')
+        form.fields.push((form_decode(pair[0..end]), form_decode(after(pair, end))))
+    }
+    form
+}
+
+/// The first value with this name.
+pub fn Form.field(form: Form, name: str) -> Option<str> {
+    find_field(form.fields, name)
+}
+
+/// The first file of this field. 422 that names the field when the user chose none.
+pub fn Form.file(form: Form, field: str) -> view Upload from { form } fails { Fail } {
+    for i in 0..form.files.len() {
+        if form.files[i].field == field { return form.files[i] }
+    }
+    fail invalid(field, "required")
+}
+
+/// 403 unless the form has its session's token in the field `csrf_token`. It does for a form what `require_csrf` does
+/// for a request with a header, which a form cannot send without a script.
+pub fn Form.require_csrf(form: Form, req: Req) fails { Fail } {
+    let .Some(session) = req.session else { fail .Forbidden }
+    if !std.crypto.ct_eq(form.field("csrf_token") ?? "", csrf_token(session)) { fail .Forbidden }
+}
+
+/// The type of a common kind of image or a PDF by its first bytes, or `""`. Compare it with the types that you accept.
+/// It says nothing about whether the rest of the file is in order.
+pub fn Upload.detect(file: Upload) -> str {
+    let d: [u8] = file.data
+    if starts(d, 0, [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A]) { return "image/png" }
+    if starts(d, 0, [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
+    if starts(d, 0, "GIF87a") || starts(d, 0, "GIF89a") { return "image/gif" }
+    if starts(d, 0, "RIFF") && starts(d, 8, "WEBP") { return "image/webp" }
+    if starts(d, 0, "%PDF-") { return "application/pdf" }
+    ""
+}
+
+priv fn starts(data: [u8], at: u64, with: [u8]) -> bool {
+    data.len() >= at + with.len() && std.bytes.eq(data[at..at + with.len()], with)
+}
+
+priv fn find_field(fields: Vec<(str, str)>, name: str) -> Option<str> {
+    for pair in fields { if pair.0 == name { return .Some(pair.1.clone()) } }
+    .None
+}
+
+/// RFC 7578. Each part is `--boundary`, header lines, an empty line and the content, and the last is followed by
+/// `--boundary--`.
+priv fn multipart(body: [u8], boundary: str) -> Form fails { Fail } {
+    if boundary == "" || boundary.len() > 70 { fail .BadRequest }
+    let mark = "\r\n--$boundary"
+    let first = mark[2..]
+    let form = Form {}
+    // Text before the first part is allowed, and means nothing.
+    let at: u64 = 0
+    if !starts(body, 0, first) {
+        at = std.bytes.find(body, 0, body.len(), mark)
+        if at == body.len() { fail .BadRequest }
+        at += 2
+    }
+    at += first.len()
+    while !starts(body, at, "--") {
+        if !starts(body, at, "\r\n") { fail .BadRequest }
+        if form.fields.len() + form.files.len() >= MOST_PARTS { fail .PayloadTooLarge }
+        // From the line break on, so that a part without any header line is seen as one.
+        let most = std.num.min(body.len(), at + LONGEST_PART_HEAD)
+        let head_end = std.bytes.find(body, at, most, "\r\n\r\n")
+        if head_end == most { fail .BadRequest }
+        let head = std.text.from_utf8_slice(body[at..head_end]) catch { _ => fail .BadRequest }
+        let start = head_end + 4
+        // The content may be empty, and then its first line break is the one of the mark.
+        let end = std.bytes.find(body, start, body.len(), mark)
+        if end == body.len() { fail .BadRequest }
+        add_part(mut form, head, body[start..end])?
+        at = end + mark.len()
+    }
+    form
+}
+
+priv fn add_part(mut form: Form, head: str, content: [u8]) fails { Fail } {
+    let about = part_header(head, "content-disposition") ?? fail .BadRequest
+    let field = parameter(about, "name") ?? fail .BadRequest
+    let .Some(name) = parameter(about, "filename") else {
+        let value = std.text.from_utf8_slice(content) catch { _ => fail .BadRequest }
+        form.fields.push((field, value))
+        return
+    }
+    // What a browser sends for a file field that the user left empty.
+    if name == "" && content.len() == 0 { return }
+    let content_type = part_header(head, "content-type") ?? "application/octet-stream"
+    form.files.push(Upload { field, name: base_name(name), content_type, data: std.slice.to_vec(content) })
+}
+
+priv fn part_header(head: str, name: str) -> Option<str> {
+    for line in std.text.split_views(head, "\r\n") {
+        let end = std.text.find_byte_in(line, 0, line.len(), ':')
+        if end < line.len() && std.text.eq_ignore_ascii_case(line[0..end].trim(), name) { return .Some(line[end + 1..].trim().clone()) }
+    }
+    .None
+}
+
+/// A parameter of a header such as `form-data; name="photo"; filename="a;b.png"`.
+priv fn parameter(line: str, name: str) -> Option<str> {
+    let at = std.text.find_byte_in(line, 0, line.len(), ';')
+    while at < line.len() {
+        let equals = std.text.find_byte_in(line, at + 1, line.len(), '=')
+        if equals == line.len() { return .None }
+        let key = line[at + 1..equals].trim()
+        let from = equals + 1
+        let value: str = ""
+        if from < line.len() && line.byte(from) == '"' {
+            let end = from + 1
+            while end < line.len() && line.byte(end) != '"' {
+                // Browsers write a quote as %22, and curl as \".
+                end += if line.byte(end) == '\\' && end + 1 < line.len() && line.byte(end + 1) == '"' { 2 } else { 1 }
+            }
+            if end >= line.len() { return .None }
+            value = line[from + 1..end].clone().replace("\\\"", "\"").replace("%22", "\"").clone()
+            at = std.text.find_byte_in(line, end, line.len(), ';')
+        } else {
+            at = std.text.find_byte_in(line, from, line.len(), ';')
+            value = line[from..at].trim().clone()
+        }
+        if std.text.eq_ignore_ascii_case(key, name) { return .Some(value) }
+    }
+    .None
+}
+
+/// Only the last part of a path, without control characters, so that it cannot point outside of a folder.
+priv fn base_name(sent: str) -> str {
+    let from: u64 = 0
+    for i in 0..sent.len() { if sent.byte(i) == '/' || sent.byte(i) == '\\' { from = i + 1 } }
+    let out: str = ""
+    for c in sent[from..].chars() { if c >= 32 && c != 127 { std.text.push_scalar(mut out, c) } }
+    let name = out.trim()
+    if name == "" || name == "." || name == ".." { "file" } else { name.clone() }
+}

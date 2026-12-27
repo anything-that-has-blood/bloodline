@@ -36,12 +36,8 @@ priv layer LiveAdapter(limits: Limits, ready: Option<str>): http.Exchange needs 
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if ready is .Some(path) { if probe(path, req) is .Some(res) { return http.Outcome.Reply(res.clone()) } }
-        let head = read_head(req)
-        let bodiless = head.method == "HEAD"
-        let resp = match (try std.text.from_utf8_slice(req.body_bytes())) {
-            .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
-            .Err(_) => refuse_body(head)
-        }
+        let bodiless = req.method() is .Head
+        let resp = respond(req)
         if resp.topic == "" && resp.later == "" { return http.Outcome.Reply(write_response(resp)) }
         if bodiless { return http.Outcome.Reply(http.Response.empty(resp.status)) }
         if resp.later != "" {
