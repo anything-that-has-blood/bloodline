@@ -1,7 +1,7 @@
 /// Lets requests through that have a JSON Web Token from your identity provider, on Blood's `jwt`.
 Package {
     name: "bl.jwt"
-    version: "0.5.2"
+    version: "0.6.0"
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }

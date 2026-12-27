@@ -1,6 +1,21 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.5 to 0.6
+
+Version 0.6 adds [request profiling](profiling), [metrics](metrics), [tracing](tracing), [CORS](layers#cors), [API tokens](tokens), [JSON Web Tokens](jwt), and [forms and uploads](uploads).
+
+Install Blood 0.0.25 as described in [Getting started](start#installing-blood), change `tag` to `"v0.6.0"` for all Bloodline packages, and run `blood pkg lock`.
+
+### Migrate the Login Tables
+
+Applications that use `bl.auth` need a new table. `bl.db.migrate([bl.auth.migrations()])` creates it. Run it before the new version starts, because `bl.auth.delete_user` uses the table. Existing accounts and sessions do not change.
+
+### Changes in Behavior
+
+- **Binary request bodies**: a body that is not valid UTF-8 now reaches your application in `req.data`, and `req.body` is empty. Before, the response was always a `400`. Bodies whose content type is missing or indicates text are still rejected.
+- **Large responses**: with `serve_workers_on`, a response of more than 16 MiB is now a `500` instead of a closed connection. Set [`max_response`](workers#response-size) to raise the limit.
+
 ## From 0.4 to 0.5
 
 Version 0.5 adds a [login without accounts](login#without-accounts) to `bl.auth`, for applications that have accounts and sessions of their own. No code has to change.

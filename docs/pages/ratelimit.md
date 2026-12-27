@@ -12,7 +12,7 @@ Dep {
     name: "bl.ratelimit"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.5.2"
+        tag: "v0.6.0"
         path: "packages/ratelimit"
     }
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
