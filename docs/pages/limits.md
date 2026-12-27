@@ -9,7 +9,7 @@ lead: Known limitations, missing features and performance measurements.
 
 ## Missing Features
 
-- **Request timeouts**: nothing interrupts a handler that takes too long. A [deadline](resilience#deadlines) limits its waits for the database, and nothing else.
+- **Interrupting a handler**: a [request timeout](workers#request-timeouts) answers the client, but the handler keeps running on its thread. A [deadline](resilience#deadlines) ends its waits for the network. `serve`, `serve_live_on` and `serve_later_on` have no request timeouts.
 - **Concurrent handlers by default**: `serve` runs one handler at a time, so a handler that blocks also blocks all other requests. Use [worker threads](workers) for those.
 - **Streaming uploads**: a request body is kept in memory until the handler returns. See [the limits of uploads](uploads#limits).
 - **WebSockets and streaming**: responses are sent as a whole, except for [server-sent events](live) and [deferred responses](later).

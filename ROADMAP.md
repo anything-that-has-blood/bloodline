@@ -88,7 +88,7 @@ All packages live in this repository and are released together under one version
 With Blood's own command, and nothing else to install first:
 
 ```sh
-blood pkg add github:anything-that-has-blood/bloodline@v0.9.0 --path packages/auth --name bl.auth --caps ...
+blood pkg add github:anything-that-has-blood/bloodline@v0.10.0 --path packages/auth --name bl.auth --caps ...
 ```
 
 Blood fetches that package and the ones it needs, and nothing more. Tried on 2026-12-26 with version 0.2.0: `bl` alone is one package, and `bl.server` adds Blood's HTTP packages but no database code.
@@ -323,7 +323,7 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - **Rate limits** (done in memory: `bl.ratelimit`). Open: counts that several processes share.
 - **CORS** (done: `bl.cors`).
 - **JSON Web Tokens** (done: `bl.jwt`), with `EdDSA` and `HS256`/`384`/`512`. RS256, ES256 and keys from a JWKS address need RSA and P-256 in Blood first.
-- **Middleware**: compression, body limits per route, request timeouts, idempotency keys.
+- **Middleware**: body limits per route and request timeouts (done: `bl.server.RouteLimit`, `Workers.timeout_ms`). Open: compression, idempotency keys.
 - **Cache**: `bl.cache` in memory or the database. When many requests miss the same key, one of them does the work.
 - **OpenAPI** from the annotations, and a page to try the API.
 - **Uploads** (done: `req.form()`, `req.bytes()`), kept in memory. Open: streaming large ones to disk or S3.

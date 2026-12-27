@@ -1,0 +1,109 @@
+namespace bl.server
+
+/// Keeps what was logged, for a test with threads.
+priv shareable service Lines { fn all() -> str }
+
+priv layer LinesMem: Lines, bl.Log {
+    let kept: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    fn write(level: std.log.Level, text: str, _fields: [std.log.Field], _at: bl.Span) {
+        std.sync.Mutex.with(kept) { mut all => all = "$all${level} $text\n" }
+    }
+    fn all() -> str { std.sync.Mutex.with(kept) { mut all => all.clone() } }
+}
+
+priv fn post(port: u16, path: str, size: u64) -> str needs { std.sys.Net } {
+    send(port, std.bytes.of_str("POST $path HTTP/1.1\r\nHost: a\r\nContent-Length: $size\r\nConnection: close\r\n\r\n${"a".repeat(size)}"))[9..12].clone()
+}
+
+priv fn chunked(port: u16, path: str, size: u64) -> str needs { std.sys.Net } {
+    let ten = "a\r\naaaaaaaaaa\r\n"
+    send(port, std.bytes.of_str("POST $path HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n${ten.repeat(size / 10)}0\r\n\r\n"))[9..12].clone()
+}
+
+test "a route can take a larger or a smaller body than the others" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let limits = Limits { body: 64, routes: [
+            RouteLimit { path: "/upload", body: .Some(3_000_000) },
+            RouteLimit { path: "/notes/{id}/file", body: .Some(200) },
+            RouteLimit { path: "/files/*path", body: .Some(200) },
+            RouteLimit { path: "/tiny", body: .Some(8) },
+            RouteLimit { path: "/quick", body: .Some(8) },
+        ] }
+        let said = serving(Workers { inline: ["/quick"] }, limits) { port =>
+            let large = "${post(port, "/upload", 3_000_000)} ${post(port, "/upload", 3_000_001)} ${chunked(port, "/upload", 100_000)}"
+            let pattern = "${post(port, "/notes/7/file", 200)} ${post(port, "/notes/7/file", 201)} ${post(port, "/files/a/b", 200)}"
+            let small = "${post(port, "/tiny", 8)} ${post(port, "/tiny", 9)} ${chunked(port, "/tiny", 10)} ${post(port, "/quick", 9)}"
+            let others = "${post(port, "/notes/7", 65)} ${post(port, "/notes/7", 64)} ${chunked(port, "/x", 70)}"
+            // The path is there for all methods.
+            let read = get(port, "/upload").contains("GET /upload")
+            "$large, $pattern, $small, $others, $read"
+        }?
+        assert said == "200 413 200, 200 413 200, 200 413 413 413, 413 200 413, true"
+    }
+}
+
+test "a body that is too large is refused before it is sent" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers {}, Limits { routes: [RouteLimit { path: "/tiny", body: .Some(8) }] }) { port =>
+            // Nothing follows the headers, so only a server that does not wait for the body can answer.
+            send(port, b"POST /tiny HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\n")[9..12].clone()
+        }?
+        assert said == "413"
+        assert Desk.most() == 0
+    }
+}
+
+test "a request that takes too long is a 503, and its thread is free again after the handler" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, LinesMem } {
+        // `/slow` takes 400 ms.
+        let said = serving(Workers { threads: 1, timeout_ms: 100 }, Limits {}) { port =>
+            let _ = get(port, "/warm")
+            let before = now_ms()
+            let late = send(port, b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n")
+            let took = now_ms() - before
+            nap(400)
+            let after = get(port, "/after")
+            let closes = std.text.lower(late).contains("connection: close") && late.contains("service_unavailable")
+            "${late[9..12]} $closes ${took >= 100 && took < 390} ${late.contains("slow")} ${after[9..12]}"
+        }?
+        assert said == "503 true true false 200"
+        assert Lines.all().contains("timed out: GET /slow")
+    }
+}
+
+test "a late response never answers the next request on the connection" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers { timeout_ms: 100 }, Limits {}) { port =>
+            // The second one is sent at once, and would be read after the first is answered.
+            let both = send(port, b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\nGET /next HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+            "${both[9..12]} ${both.contains("slow")} ${both.contains("/next")} ${both.contains("200 OK")}"
+        }?
+        assert said == "503 false false false"
+    }
+}
+
+test "a route can have a timeout of its own, or none" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let none = serving(Workers { timeout_ms: 100 }, Limits { routes: [RouteLimit { path: "/slow", timeout_ms: .Some(0) }] }) { port => get(port, "/slow")[9..12].clone() }?
+        assert none == "200"
+        let own = serving(Workers {}, Limits { routes: [RouteLimit { path: "/other" }, RouteLimit { path: "/slow", timeout_ms: .Some(100) }] }) { port =>
+            "${get(port, "/slow")[9..12]} ${get(port, "/other")[9..12]}"
+        }?
+        assert own == "503 200"
+    }
+}
+
+test "requests that wait for a thread time out too, and are not run" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers { threads: 1, timeout_ms: 150 }, Limits { routes: [RouteLimit { path: "/slow", timeout_ms: .Some(0) }] }) { port =>
+            scope {
+                let _ = get(port, "/warm")
+                let slow = fork { get(port, "/slow") }
+                nap(50)
+                let waits = get(port, "/waits")
+                "${waits[9..12]} ${std.tasks.Task.join_ok(move slow)[9..12]}"
+            }
+        }?
+        assert said == "503 200"
+    }
+}

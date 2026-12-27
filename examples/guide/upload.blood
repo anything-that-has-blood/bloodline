@@ -20,7 +20,6 @@ priv fn handle(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
 }
 
 priv fn add_photo(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
-    bl.limit_body(req, LARGEST)?
     let form = req.form()?
     let photo = form.file("photo")?
     let ending = match photo.detect() {
@@ -51,8 +50,8 @@ pub layer Each: bl.server.Worker needs { std.sys.Fs, std.sys.Clock, std.sys.Stdi
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(FOLDER)? { std.sys.Fs.create_dir(FOLDER)? }
-    // A little more than the file, for the rest of the form.
-    let limits = bl.server.Limits { body: LARGEST + 64 * 1024 }
+    // Only this path accepts more than 1 MiB.
+    let limits = bl.server.Limits { routes: [bl.server.RouteLimit { path: "/photos", body: .Some(LARGEST) }] }
     provide { bl.Log.Stderr, std.tasks.PoolTasks, Each } {
         bl.server.serve_workers_on([127, 0, 0, 1], 8080, bl.server.Workers { threads: 4, max_response: LARGEST }, limits)?
     }

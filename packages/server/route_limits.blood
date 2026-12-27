@@ -1,0 +1,59 @@
+/// Limits for single paths: how large a body may be, and how long a worker thread may take to answer.
+namespace bl.server
+
+/// Different limits for one path, with all methods:
+///
+///   bl.server.Limits { routes: [bl.server.RouteLimit { path: "/upload", body: .Some(52_428_800), timeout_ms: .Some(60_000) }] }
+pub struct RouteLimit {
+    /// A pattern as in your router, such as `/notes/{id}/file`. `/files/*path` matches everything below `/files/`.
+    pub path: str
+    /// The largest request body, in bytes. `None` is `Limits.body`.
+    pub body: Option<u64> = .None
+    /// How long a request may take, in milliseconds, or 0 for no limit. `None` is `Workers.timeout_ms`.
+    /// Only `serve_workers_on` has timeouts.
+    pub timeout_ms: Option<u64> = .None
+}
+
+/// The ids of the routes with limits of their own start here, above those of the inline ones. Each has one for every method.
+priv const LIMIT_ID: u32 = 1_000_000
+
+priv fn has_own_limits(id: u32) -> bool { id >= LIMIT_ID && id != http.NO_ROUTE }
+
+/// Registers `limits.routes`, except for the paths of `taken`.
+priv fn add_limits(mut b: http.RouterBuilder, limits: Limits, taken: [str], on_worker: bool) fails { http.RouteConflict } {
+    let id = LIMIT_ID
+    for route in limits.routes {
+        let most = route.body ?? limits.body
+        let plan: http.BodyPlan = if on_worker { .Worker { max_bytes: .Some(most) } } else { .Buffer { max_bytes: .Some(most) } }
+        let skipped = taken.any({ path => path == route.path })
+        // All methods, because `http` picks the path first and would refuse the missing ones.
+        for method in METHODS {
+            if !skipped { b.add_with_plan(method, route.path, id, plan)? }
+            id += 1
+        }
+    }
+}
+
+/// The largest body of any route. `http` refuses a longer one, whatever the route allows.
+priv fn largest_body(limits: Limits) -> u64 {
+    let most = limits.body
+    for route in limits.routes { most = std.num.max(most, route.body ?? 0) }
+    most
+}
+
+priv fn body_limit(path: str, limits: Limits) -> u64 {
+    for route in limits.routes { if route.path == path { return route.body ?? limits.body } }
+    limits.body
+}
+
+/// For every route with limits of its own, how long a request may take. The last one is for all others.
+priv fn timeouts(workers: Workers, limits: Limits) -> Vec<u64> {
+    let all: Vec<u64> = Vec.new()
+    for route in limits.routes { all.push(route.timeout_ms ?? workers.timeout_ms) }
+    all.push(workers.timeout_ms)
+    all
+}
+
+priv fn timeout_of(id: u32, timeouts: [u64]) -> u64 {
+    if has_own_limits(id) { timeouts[((id - LIMIT_ID) / METHODS.len().to_u32()).to_u64()] } else { timeouts[timeouts.len() - 1] }
+}

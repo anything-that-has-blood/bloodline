@@ -1,6 +1,12 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.9 to 0.10
+
+Version 0.10 adds [request timeouts](workers#request-timeouts) and [limits per route](operations#limits-per-route). Change `tag` to `"v0.10.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change: timeouts are off until you set `Workers.timeout_ms`.
+
+- If you raised `Limits.body` for uploads, set it for their path in `Limits.routes` instead, and lower it for all others.
+
 ## From 0.8 to 0.9
 
 Version 0.9 adds trace ids, fields and formats to [`bl.Log`](logging). Change `tag` to `"v0.9.0"` for all Bloodline packages, and run `blood pkg lock`. Calls of `bl.Log.line`, `warn` and the others stay as they are, and so does the access log.

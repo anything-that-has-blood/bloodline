@@ -10,6 +10,8 @@ namespace bl.server
 pub struct Limits {
     /// The largest request body, in bytes. Longer ones are a 413.
     pub body: u64 = 1_048_576
+    /// Different limits for single paths, such as a larger body for uploads.
+    pub routes: Vec<RouteLimit> = []
     /// How many connections can be open at once, live ones included.
     pub connections: u64 = 1000
     /// How long an open response stays quiet before a sign of life, which keeps proxies from closing it.
@@ -32,12 +34,22 @@ pub layer Sender: bl.Live needs { http.SseHub } {
 priv const PATIENCE_TICK_MS: u64 = 1_000
 
 priv layer LiveAdapter(limits: Limits, ready: Option<str>): http.Exchange needs { bl.Web, bl.Log, bl.Later, http.SseHub, Leaving } {
-    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+    /// The app does the routing. These only have limits of their own.
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        if limits.routes.len() == 0 { return }
+        add_limits(mut b, limits, [], false)?
+        let id: u32 = 0
+        for method in METHODS {
+            id += 1
+            b.add_with_plan(method, "/*path", id, http.BodyPlan.Buffer { max_bytes: .Some(limits.body) })?
+        }
+    }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if ready is .Some(path) { if probe(path, req) is .Some(res) { return http.Outcome.Reply(res.clone()) } }
         let bodiless = req.method() is .Head
-        let resp = respond(req)
+        // A path that no pattern matches, such as one with a `..` segment, has only the largest limit of all routes.
+        let resp = if meta.route_id == http.NO_ROUTE && req.body_bytes().len() > limits.body { refuse_unread(read_head(req), .PayloadTooLarge) } else { respond(req) }
         if resp.topic == "" && resp.later == "" { return http.Outcome.Reply(write_response(resp)) }
         if bodiless { return http.Outcome.Reply(http.Response.empty(resp.status)) }
         if resp.later != "" {
@@ -101,7 +113,7 @@ pub fn serve_later_on(address: [u8; 4], port: u16, limits: Limits, readiness: Op
 }
 
 priv fn server_config(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> http.ServerConfig {
-    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms, max_conns: limits.connections, drain_ms, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
+    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms, max_conns: limits.connections, drain_ms, config: http.Config { max_body: largest_body(limits), read_progress_ms: limits.progress_ms } }
 }
 
 priv fn bind(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> (http.BoundServer, http.ServerHandle) needs { bl.Log, std.sys.Net } fails { std.sys.IoError } {

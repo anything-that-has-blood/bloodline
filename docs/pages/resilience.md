@@ -35,7 +35,7 @@ When the deadline passes, the query fails with `sql.Error.Timeout`, and the pool
 - PostgreSQL continues to run a query after its client disconnects. Set `statement_timeout` in the database to stop it there as well.
 - SQLite does not use the network. Use its `busy_ms` option to limit the wait for a lock.
 
-> A deadline only ends waits for the network. Nothing interrupts a handler that takes too long for another reason, see [Limitations](limits#missing-features).
+> A deadline only ends waits for the network. To answer the client when a handler takes too long for another reason, set a [request timeout](workers#request-timeouts).
 
 ## Circuit Breaker
 

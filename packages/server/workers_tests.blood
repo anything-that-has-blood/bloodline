@@ -60,19 +60,19 @@ priv fn get(port: u16, path: str) -> str needs { std.sys.Net } {
 }
 
 /// Serves until `body` returns, then stops the server with a real SIGTERM.
-priv fn serving(workers: Workers, body: u16 -> str from {}) -> str needs { Worker, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process } fails { std.sys.IoError } {
+priv fn serving(workers: Workers, limits: Limits, body: u16 -> str from {}) -> str needs { Worker, bl.Log, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process } fails { std.sys.IoError } {
     let port = free_port()?
     // Before the client's thread starts, so that Linux does not deliver the signal to it.
     let hold = std.sys.Signals.open([std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move hold) ?? () }
-    provide { bl.Log.Off, std.sys.Env.Empty } {
+    provide { std.sys.Env.Empty } {
         scope {
             let client = fork {
                 let said = body(port)
                 std.sys.Process.kill(std.sys.Process.pid().to_u64(), 15) ?? ()
                 said
             }
-            let served: Option<()> = try serve_workers_on([127, 0, 0, 1], port, workers, Limits { body: 64 })
+            let served: Option<()> = try serve_workers_on([127, 0, 0, 1], port, workers, limits)
             let said = std.tasks.Task.join_ok(move client)
             if served is .None { "the server failed" } else { said }
         }
@@ -80,8 +80,8 @@ priv fn serving(workers: Workers, body: u16 -> str from {}) -> str needs { Worke
 }
 
 test "a worker gets the method, path, query and body, and the connection stays open" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
-        let said = serving(Workers {}) { port =>
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers {}, Limits { body: 64 }) { port =>
             send(port, b"POST /a/b?q=x%20y HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhelloQUERY /q HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\nmilkDELETE /c HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
         }?
         assert said.contains("POST /a/b q=x y body=hello")
@@ -91,8 +91,8 @@ test "a worker gets the method, path, query and body, and the connection stays o
 }
 
 test "slow requests run at the same time, and a quick one does not wait for them" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
-        let said = serving(Workers { threads: 4 }) { port =>
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers { threads: 4 }, Limits { body: 64 }) { port =>
             scope {
                 let _ = get(port, "/warm")
                 let one = fork { get(port, "/slow") }
@@ -115,8 +115,8 @@ test "slow requests run at the same time, and a quick one does not wait for them
 }
 
 test "requests over the limit, and those that wait too long, are a 503" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
-        let said = serving(Workers { threads: 1, max_in_flight: 2, queue_timeout_ms: 100 }) { port =>
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers { threads: 1, max_in_flight: 2, queue_timeout_ms: 100 }, Limits { body: 64 }) { port =>
             scope {
                 let _ = get(port, "/warm")
                 let first = fork { get(port, "/slow") }
@@ -135,8 +135,8 @@ test "requests over the limit, and those that wait too long, are a 503" {
 }
 
 test "inline paths are answered while all threads are busy, and only for GET and HEAD" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
-        let said = serving(Workers { threads: 1, max_in_flight: 1, inline: ["/quick", "/live"] }) { port =>
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers { threads: 1, max_in_flight: 1, inline: ["/quick", "/live"] }, Limits { body: 64 }) { port =>
             scope {
                 let _ = get(port, "/warm")
                 let slow = fork { get(port, "/slow") }
@@ -160,8 +160,8 @@ test "inline paths are answered while all threads are busy, and only for GET and
 }
 
 test "what a worker cannot serve is refused" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
-        let said = serving(Workers {}) { port =>
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers {}, Limits { body: 64 }) { port =>
             let live = get(port, "/live")
             let odd = get(port, "/a%2Fb")
             let up = get(port, "/a/../b")
@@ -184,14 +184,14 @@ test "serve_workers_on refuses settings that cannot work" {
 }
 
 test "a response over the limit is a 500 and not a closed connection" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
-        let default = serving(Workers {}) { port =>
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let default = serving(Workers {}, Limits { body: 64 }) { port =>
             let most = get(port, "/large?size=16777216")
             let more = get(port, "/large?size=16777217")
             if most.starts_with("HTTP/1.1 200") && most.len() > 16_777_216 { more[0..12].clone() } else { "the largest one failed" }
         }?
         assert default == "HTTP/1.1 500"
-        let raised = serving(Workers { max_response: 20_000_000 }) { port => get(port, "/large?size=20000000")[0..12].clone() }?
+        let raised = serving(Workers { max_response: 20_000_000 }, Limits { body: 64 }) { port => get(port, "/large?size=20000000")[0..12].clone() }?
         assert raised == "HTTP/1.1 200"
     }
 }

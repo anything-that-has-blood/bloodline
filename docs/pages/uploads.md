@@ -12,7 +12,7 @@ This application accepts a photo, stores it and serves it:
 ```blood upload-app
 ```
 
-The server accepts bodies up to 1 MiB unless you configure a higher limit, so start it with [`bl.server.Limits`](operations#configurable-limits):
+The server accepts bodies up to 1 MiB unless you configure a higher limit, so raise it for the path of the upload with a [`bl.server.RouteLimit`](operations#limits-per-route):
 
 ```blood upload-serve
 ```
@@ -74,6 +74,7 @@ A test can send a form as text. `std.sys.MemFs` replaces the disk:
 
 ## Limits
 
-- `bl.limit_body(req, bytes)?` limits a single route. The limit of the server applies first, to every route.
+- A [`RouteLimit`](operations#limits-per-route) applies to the whole body, which is a little larger than the files in it. A larger body is refused before it is received.
+- With `serve`, whose limit is fixed, `bl.limit_body(req, bytes)?` sets a lower one in a handler. It runs after the body was received.
 - A form can have at most 1,000 parts.
 - The whole body is kept in memory, and `form()` copies the files. Plan with about three times the size of the uploads that run at the same time. For files of more than about 100 MB, let the browser upload to an object storage such as S3 directly.

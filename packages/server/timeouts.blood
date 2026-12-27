@@ -1,0 +1,100 @@
+/// Answers requests whose handler takes too long, while it keeps running on its thread.
+namespace bl.server
+
+/// How often the event loop looks for requests that are overdue.
+priv const TIMEOUT_TICK_MS: u64 = 100
+
+/// A request that a worker has, or that waits for one.
+priv struct Pending {
+    conn: http.ConnId
+    asked: str
+    due_ns: u64
+    after_ms: u64
+    answered: bool
+}
+
+priv struct Timed {
+    /// By `ConnId.raw`.
+    pending: Map<u64, Pending>
+    /// Nothing is overdue before this.
+    next_ns: u64
+}
+
+/// The `http.WorkerLane` around it, with a 503 for a request that is not done after its timeout.
+///
+/// A connection keeps its `ConnId` for all of its requests, so a result that comes late would answer the next one.
+/// Therefore `WorkerRoutes.on_send` closes the connection after the 503, and until the late result is here, nothing more is accepted on it.
+priv layer TimedLane(timeouts: Vec<u64>): http.WorkerLane needs { http.SseHub, http.WorkerLane, bl.Log, std.sys.Clock } {
+    // Only the event loop uses it.
+    let state: std.sync.Mutex<Timed> = std.sync.Mutex.new(none_pending())
+
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(reactor_id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(reactor_id, move wake) }
+    fn release_reactor(reactor_id: u64) { http.WorkerLane.release_reactor(reactor_id) }
+    fn in_flight() -> u64 { http.WorkerLane.in_flight() }
+
+    fn try_submit(reactor_id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        if std.sync.Mutex.with<Timed, bool>(state, { mut t => t.pending.contains(conn.raw()) }) {
+            let running = http.WorkerLane.in_flight()
+            return .Err((http.Overloaded { in_flight: running, max_in_flight: running, retry_after_secs: .Some(1) }, move req))
+        }
+        let after_ms = timeout_of(meta.route_id, timeouts)
+        if after_ms == 0 { return http.WorkerLane.try_submit(reactor_id, conn, meta, move req, move body) }
+        let head = read_head(req)
+        let one = Pending { conn, asked: "${head.method} ${head.path}", due_ns: due_ns(meta, after_ms), after_ms, answered: false }
+        let sent = http.WorkerLane.try_submit(reactor_id, conn, meta, move req, move body)
+        if sent is .Ok(_) { std.sync.Mutex.with<Timed, ()>(state, { mut t => t.start(one) }) }
+        sent
+    }
+
+    fn drain_into(reactor_id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let before = out.len()
+        let count = http.WorkerLane.drain_into(reactor_id, mut out)
+        let done: Vec<u64> = Vec.new()
+        for i in before..out.len() { done.push(out[i].conn.raw()) }
+        let now = std.sys.Clock.now()
+        let late = std.sync.Mutex.with<Timed, Vec<Pending>>(state, { mut t =>
+            // `http` discards a late result itself, because its request has been answered.
+            for id in done { let _ = t.pending.remove(id) }
+            t.overdue(now)
+        })
+        for one in late {
+            bl.Log.error("timed out: ${one.asked}", [.Uint("timeout_ms", one.after_ms)])
+            out.push(http.OffloadResult { conn: one.conn, value: http.Outcome.Reply(timed_out()) })
+        }
+        count + late.len()
+    }
+}
+
+priv fn due_ns(meta: http.RequestMeta, timeout_ms: u64) -> u64 {
+    std.u64.saturating_add(meta.start_ns, std.u64.saturating_mul(timeout_ms, 1_000_000))
+}
+
+priv fn none_pending() -> Timed { Timed { pending: Map.new(), next_ns: std.u64.MAX } }
+
+priv fn Timed.start(mut t: Timed, one: Pending) {
+    if one.due_ns < t.next_ns { t.next_ns = one.due_ns }
+    t.pending.insert(one.conn.raw(), one.clone())
+}
+
+/// The requests to answer now. Each is returned once.
+priv fn Timed.overdue(mut t: Timed, now: u64) -> Vec<Pending> {
+    let late: Vec<Pending> = Vec.new()
+    if now < t.next_ns { return late }
+    t.next_ns = std.u64.MAX
+    let all = t.pending.values()
+    for one in move all {
+        if one.answered { continue }
+        if one.due_ns <= now {
+            t.pending.insert(one.conn.raw(), Pending { answered: true, ..one.clone() })
+            late.push(one)
+        } else if one.due_ns < t.next_ns { t.next_ns = one.due_ns }
+    }
+    late
+}
+
+priv fn timed_out() -> http.Response {
+    write_response(bl.secure_headers(bl.Req.get("/")) { _ => bl.Fail.ServiceUnavailable.to_resp() })
+}

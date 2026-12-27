@@ -66,3 +66,25 @@ test "nobody hears what is sent without a server" {
         assert bl.Live.listeners("room") == 0
     }
 }
+
+test "a route of a live server can have a body limit of its own" {
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, std.tasks.PoolTasks, std.sys.Random.Fixed, bl.Log.Off
+    } {
+        provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 2 }), Sender, RoomWeb } {
+            let port = free_port()?
+            scope {
+                let client = fork {
+                    let _ = get(port, "/")
+                    let own = "${post(port, "/say", 1000)} ${post(port, "/say", 1001)}"
+                    let others = "${post(port, "/x", 64)} ${post(port, "/x", 65)} ${post(port, "/a/../b", 65)}"
+                    let _ = get(port, "/bye")
+                    "$own, $others"
+                }
+                let served: Option<()> = try serve_live_on([127, 0, 0, 1], port, Limits { body: 64, routes: [RouteLimit { path: "/say", body: .Some(1000) }] })
+                assert served.is_some()
+                assert std.tasks.Task.join_ok(move client) == "200 413, 404 413 413"
+            }
+        }
+    }
+}

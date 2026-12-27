@@ -65,7 +65,21 @@ bl.server.Workers { threads: 16, max_in_flight: 512, queue_timeout_ms: 2_000 }
 
 Rejected requests do not reach your application, so they do not appear in the access log.
 
-> There is no timeout for a handler that is already running. Limit how long it can wait for the network with a [deadline](resilience#deadlines).
+## Request Timeouts
+
+`timeout_ms` limits how long a request can take, including the time that it waits for a thread. It is off by default. After the timeout, the client receives a `503` and the connection is closed:
+
+```text
+bl.server.Workers { threads: 16, timeout_ms: 10_000 }
+```
+
+Set `timeout_ms` of a [`RouteLimit`](operations#limits-per-route) for paths that need more or less time than the others, such as reports and uploads. `0` disables the timeout for a path.
+
+- **The handler is not interrupted.** Blood cannot stop a thread, so the handler keeps its thread until it returns, and its response is discarded. Changes that it makes to the database remain. If all threads are blocked, further requests time out in the queue.
+- Combine the timeout with a [deadline](resilience#deadlines) that ends a little earlier. The deadline ends the waits for the network, so the handler returns and the thread is free again.
+- The server looks for overdue requests every 100 ms, so a response can be late by that time.
+- Every timeout writes `ERROR timed out: GET /report timeout_ms=10000` to the [log](logging). A handler that returns later writes its line in the access log as well, with its own status and duration.
+- Inline paths have no timeout, because they run on the event loop.
 
 ## Response Size
 

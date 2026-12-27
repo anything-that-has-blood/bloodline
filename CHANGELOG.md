@@ -4,6 +4,13 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.10.0 - 2026-12-27
+
+### Added
+
+- `serve_workers_on` has request timeouts. With `Workers.timeout_ms`, a client gets a `503` when its request takes too long. The handler itself is not interrupted. See [Worker threads](https://anything-that-has-blood.github.io/bloodline/workers#request-timeouts).
+- `Limits.routes` sets a body limit and a timeout for single paths, for example a larger body for uploads only. A body that is too large is refused before it is sent. See [Limits per route](https://anything-that-has-blood.github.io/bloodline/operations#limits-per-route).
+
 ## 0.9.0 - 2026-12-27
 
 ### Added

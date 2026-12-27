@@ -21,6 +21,10 @@ pub struct Workers {
     pub max_in_flight: u64 = 256
     /// How long a request may wait for a thread before it is a 503, in milliseconds.
     pub queue_timeout_ms: u64 = 5_000
+    /// How long a request may take, waiting for a thread included, before it is a 503, in milliseconds. 0 is no limit.
+    /// The handler is not interrupted: it keeps its thread until it returns, and its response is discarded.
+    /// `RouteLimit.timeout_ms` changes it for one path. Inline paths have no timeout.
+    pub timeout_ms: u64 = 0
     /// Paths whose GET and HEAD requests run on the event loop instead, which is faster and works
     /// while all threads are busy. Their handlers must not block. A path has to be exact: one with a
     /// `{param}` could also match a request that your router gives to another, blocking route.
@@ -42,21 +46,23 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
     // not have it blocked would end the process instead of letting it drain.
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
-    provide { http.SseHub.None, http.PipeLane.None, WorkerAdapter(workers.queue_timeout_ms, workers.max_response) } {
+    provide { http.SseHub.None, http.PipeLane.None, WorkerAdapter(workers.queue_timeout_ms, workers.max_response, timeouts(workers, limits)) } {
         let most = http.WorkerPool.max_workers()
         if workers.threads > most { fail std.sys.io(.Invalid, "${workers.threads} worker threads, but this machine allows $most") }
         let config = http.WorkerConfig { workers: workers.threads, offload: http.OffloadOptions { max_in_flight: workers.max_in_flight }, max_response_bytes: workers.max_response + HEAD_ROOM }
         let pool = http.WorkerPool.new(config) ?? fail std.sys.io(.Invalid, "worker threads")
         defer pool.release()
         let place = process()
-        let (server, handle) = bind(address, port, limits, 5_000, tick_for(readiness, place), place)?
+        let timed = timeouts(workers, limits)
+        let tick: Option<u64> = if timed.any({ ms => ms > 0 }) { .Some(std.num.min(tick_for(readiness, place) ?? TIMEOUT_TICK_MS, TIMEOUT_TICK_MS)) } else { tick_for(readiness, place) }
+        let (server, handle) = bind(address, port, limits, 5_000, tick, place)?
         defer handle.release()
         bl.Log.line(ready_line(address, handle.port(), place))
         let failed: Option<std.sys.IoError> = scope {
             let running = fork { pool.run() }
             defer pool.close()
             let result: Option<std.sys.IoError> = try {
-                provide { LeavingCell, http.WorkerLane.FromPool(pool), WorkerRoutes(limits.body, path_of(readiness), workers.inline.clone(), workers.max_response) } {
+                provide { LeavingCell, http.WorkerLane.FromPool(pool), TimedLane(timed), WorkerRoutes(limits, path_of(readiness), workers.inline.clone(), workers.max_response, timed.clone()) } {
                     run_server(move server, signals, readiness, place)?
                 }
                 .None
@@ -86,7 +92,7 @@ priv fn exact(path: str) -> bool {
 priv const INLINE_ID: u32 = 1_000
 
 /// Sends every request to the workers, except the health check and the inline paths.
-priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>, max_response: u64): http.Exchange needs { Worker, bl.Log, Leaving } {
+priv layer WorkerRoutes(limits: Limits, ready: Option<str>, inline: Vec<str>, max_response: u64, timeouts: Vec<u64>): http.Exchange needs { Worker, bl.Log, Leaving, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let id: u32 = 0
         if ready is .Some(path) {
@@ -98,24 +104,34 @@ priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>, max
         }
         for method in METHODS {
             id += 1 // each route needs an id of its own
-            b.add_with_plan(method, "/*path", id, http.BodyPlan.Worker { max_bytes: .Some(max_body) })?
+            b.add_with_plan(method, "/*path", id, http.BodyPlan.Worker { max_bytes: .Some(limits.body) })?
         }
         id = INLINE_ID
         for path in inline {
             if ready is .Some(taken) { if taken == path { continue } }
             // All methods, because `http` picks the path first and would refuse the missing ones.
+            let most = body_limit(path, limits)
             for method in METHODS {
                 id += 1
-                let plan: http.BodyPlan = if method == .Get || method == .Head { .Buffer { max_bytes: .Some(max_body) } } else { .Worker { max_bytes: .Some(max_body) } }
+                let plan: http.BodyPlan = if method == .Get || method == .Head { .Buffer { max_bytes: .Some(most) } } else { .Worker { max_bytes: .Some(most) } }
                 b.add_with_plan(method, path, id, plan)?
             }
         }
+        let taken = inline.clone()
+        if ready is .Some(path) { taken.push(path.clone()) }
+        add_limits(mut b, limits, taken, true)?
+    }
+
+    /// Whatever is sent after the timeout is the 503 of `TimedLane`, after which the connection must not be used again.
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let timeout = timeout_of(meta.route_id, timeouts)
+        if timeout > 0 && std.sys.Clock.now() >= due_ns(meta, timeout) { head = head.clone().with_added_header("connection", "close") ?? head }
     }
 
     /// An inline path, the health check, or a path that the pattern above does not match, such as one with a `..`
     /// segment. The last must not reach the app here, where it would block the event loop.
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if meta.route_id > INLINE_ID && meta.route_id != http.NO_ROUTE { return http.Outcome.Reply(work(req, max_response)) }
+        if meta.route_id > INLINE_ID && meta.route_id < LIMIT_ID { return http.Outcome.Reply(work(req, max_response)) }
         if ready is .Some(path) { if probe(path, req) is .Some(res) { return http.Outcome.Reply(res.clone()) } }
         http.Outcome.Reply(write_response(bl.access_log(bl.Req { trace_id: "untraced", ..read_head(req) }) { r =>
             bl.secure_headers(r) { _ => bl.Fail.NotFound.to_resp() }
@@ -123,9 +139,12 @@ priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>, max
     }
 }
 
-priv layer WorkerAdapter(queue_timeout_ms: u64, max_response: u64): http.WorkerHandler needs { Worker, std.sys.Clock } {
+priv layer WorkerAdapter(queue_timeout_ms: u64, max_response: u64, timeouts: Vec<u64>): http.WorkerHandler needs { Worker, std.sys.Clock } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if now_ms().saturating_sub(meta.start_ns / 1_000_000) > queue_timeout_ms {
+        let waited = now_ms().saturating_sub(meta.start_ns / 1_000_000)
+        let timeout = timeout_of(meta.route_id, timeouts)
+        // After the timeout, the client has its answer already.
+        if waited > queue_timeout_ms || (timeout > 0 && waited >= timeout) {
             return http.Outcome.Reply(http.Response.empty(503).with_added_header("retry-after", "1"))
         }
         http.Outcome.Reply(work(req, max_response))

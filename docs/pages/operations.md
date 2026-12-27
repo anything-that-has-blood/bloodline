@@ -75,12 +75,37 @@ Linux can deliver a signal to any thread that does not block it. Without `gracef
 | `heartbeat_ms` | `20000` | idle time after which a heartbeat is sent, to keep proxies from closing the connection |
 | `progress_ms` | `15000` | maximum time without new data while a request is still incomplete |
 | `waiting` | 4 MiB | maximum size of the events that are queued for one listener, in bytes |
+| `routes` | none | [limits per route](operations#limits-per-route) |
 
 ```text
 bl.server.Limits { body: 4_194_304, connections: 5_000 }
 ```
 
 With `serve_workers_on`, [load shedding](workers#load-shedding) limits the requests in flight as well.
+
+### Limits per Route
+
+`routes` replaces limits for single paths. Keep `body` small, and raise it only where clients upload something:
+
+```text
+bl.server.Limits {
+    body: 65_536,
+    routes: [
+        bl.server.RouteLimit { path: "/photos", body: .Some(20_971_520), timeout_ms: .Some(60_000) },
+        bl.server.RouteLimit { path: "/webhooks/{sender}", body: .Some(16_384) },
+    ],
+}
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `path` | required | a pattern with the same parameters as in your router. `/files/*path` matches everything below `/files/` |
+| `body` | `Limits.body` | maximum size of a request body, in bytes |
+| `timeout_ms` | `Workers.timeout_ms` | [request timeout](workers#request-timeouts), only for `serve_workers_on`. `0` disables it |
+
+- A request with a larger `Content-Length` receives a `413` as soon as its headers arrive, before the body is sent. A chunked body is refused when it exceeds the limit.
+- The limits apply to all methods of a path. They do not register a route: your router still decides which paths and methods exist.
+- A percent-encoded spelling of a path has the limits of all other paths. If a lower limit protects something, check the size in the handler too, with `bl.limit_body`.
 
 ### Invalid UTF-8
 
