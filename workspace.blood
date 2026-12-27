@@ -1,5 +1,5 @@
 Workspace {
-    members: ["packages/core", "packages/server", "packages/settings", "packages/db", "packages/auth", "packages/ratelimit", "packages/mcp", "packages/jobs", "packages/profile", "packages/metrics", "examples/tasks", "examples/login", "examples/guide", "examples/api", "tests/processes", "tests/db", "tests/auth", "tests/jobs", "tests/profile", "tests/soak", "docs", "tools/docs", "tools/speed"]
+    members: ["packages/core", "packages/server", "packages/settings", "packages/db", "packages/auth", "packages/ratelimit", "packages/mcp", "packages/jobs", "packages/profile", "packages/metrics", "packages/tracing", "packages/jwt", "examples/tasks", "examples/login", "examples/guide", "examples/api", "tests/processes", "tests/db", "tests/auth", "tests/jobs", "tests/profile", "tests/soak", "docs", "tools/docs", "tools/speed"]
     grants: [
         // The HTTP stack: TLS root certificates and sockets.
         Grant { via: ["http", "tls"], caps: [.Fs] }

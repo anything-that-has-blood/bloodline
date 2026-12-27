@@ -1,0 +1,71 @@
+namespace bl
+
+priv const APP: str = "https://app.example.com"
+
+priv fn from(origin: str) -> Req { Req.get("/tasks").with_header("origin", origin) }
+
+priv fn preflight(origin: str) -> Req {
+    Req.new("OPTIONS", "/tasks").with_header("origin", origin).with_header("access-control-request-method", "DELETE")
+}
+
+priv fn send(req: Req, rules: Cors) -> Resp { cors(req, rules) { req => Resp.text(200, "from the app, ${req.method}") } }
+
+priv fn allows(resp: Resp) -> str { resp.header("access-control-allow-origin") ?? "" }
+
+test "bl.cors allows the listed origins and no others" {
+    let rules = Cors { origins: [APP] }
+    let good = send(from(APP), rules)
+    assert good.body == "from the app, GET"
+    assert allows(good) == APP
+    assert good.header("vary") == .Some("origin")
+    assert good.header("access-control-allow-credentials") is .None
+    for origin in ["https://app.example.com.evil.com", "https://evil.com", "http://app.example.com", "https://app.example.com:8443", "null", "*"] {
+        let resp = send(from(origin), rules)
+        assert allows(resp) == ""
+        assert resp.header("vary") == .Some("origin")
+    }
+    assert allows(send(Req.get("/tasks"), rules)) == ""
+}
+
+test "bl.cors answers a preflight request without the application" {
+    let resp = send(preflight(APP), Cors { origins: [APP], max_age_s: 60 })
+    assert resp.status == 204
+    assert resp.body == ""
+    assert allows(resp) == APP
+    assert (resp.header("access-control-allow-methods") ?? "").contains("DELETE")
+    assert (resp.header("access-control-allow-headers") ?? "").contains("authorization")
+    assert resp.header("access-control-max-age") == .Some("60")
+    let refused = send(preflight("https://evil.com"), Cors { origins: [APP] })
+    assert refused.status == 204
+    assert allows(refused) == ""
+    assert refused.header("access-control-allow-methods") is .None
+}
+
+test "bl.cors passes on other OPTIONS requests" {
+    assert send(Req.new("OPTIONS", "/tasks"), Cors { origins: [APP] }).body == "from the app, OPTIONS"
+}
+
+test "bl.cors never allows credentials for every origin" {
+    let rules = Cors { origins: ["*", APP], credentials: true }
+    let stranger = send(from("https://evil.com"), rules)
+    assert allows(stranger) == "*"
+    assert stranger.header("access-control-allow-credentials") is .None
+    let known = send(from(APP), rules)
+    assert allows(known) == APP
+    assert known.header("access-control-allow-credentials") == .Some("true")
+}
+
+test "bl.cors keeps the header vary of the application" {
+    let resp = cors(from(APP), Cors { origins: [APP], expose: ["x-trace-id"] }) { _ => Resp.text(200, "").with_header("vary", "accept") }
+    assert [pair.1.clone() for pair in resp.headers if pair.0 == "vary"] == ["accept", "origin"]
+    assert resp.header("access-control-expose-headers") == .Some("x-trace-id")
+}
+
+test "bl.cors gives every origin the same response if all are allowed" {
+    let rules = Cors { origins: ["*", APP] }
+    for origin in [APP, "https://other.com"] {
+        let resp = send(from(origin), rules)
+        assert allows(resp) == "*"
+        assert resp.header("vary") is .None
+    }
+}

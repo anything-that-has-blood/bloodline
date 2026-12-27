@@ -10,11 +10,16 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 
 - `bl.profile` records a single request when it has a header with your key, and shows in a flame graph which functions took the time. The viewer is part of the package, and recordings also open in speedscope. See [Request profiling](https://anything-that-has-blood.github.io/bloodline/profiling).
 - `bl.metrics` counts and times requests and queries, and exposes them with your own metrics on a page for Prometheus. See [Metrics](https://anything-that-has-blood.github.io/bloodline/metrics).
+- `bl.tracing` records requests, their queries and their jobs as traces, and sends them to any collector that supports OpenTelemetry. See [Tracing](https://anything-that-has-blood.github.io/bloodline/tracing).
+- `bl.cors` lets pages of other origins call the application from a browser. See [cors](https://anything-that-has-blood.github.io/bloodline/layers#cors).
+- `bl.auth.create_token` and `bl.auth.require_scope` let programs call the application for a user, with tokens that expire, have scopes and can be revoked. See [API tokens](https://anything-that-has-blood.github.io/bloodline/tokens).
+- `bl.jwt` accepts JSON Web Tokens of an identity provider or another service, signed with `EdDSA` or `HS256`, `HS384` and `HS512`. See [JSON Web Tokens](https://anything-that-has-blood.github.io/bloodline/jwt).
 - `bl.Router.pattern` returns the pattern of the route for a request, such as `/tasks/{id}`, for metrics and logs.
 
 ### Changed
 
 - Requires Blood 0.0.25. No application code has to change for it.
+- `bl.auth.migrations()` has a second version, with a table for API tokens. Applications with `bl.auth` have to run their migrations before the new version starts, because `bl.auth.delete_user` uses the table.
 
 ## 0.5.2 - 2026-12-27
 

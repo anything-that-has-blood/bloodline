@@ -7,7 +7,7 @@ struct Count { n: i64 }
 pub fn count(q: str) -> i64 needs { sql.Db } fails { sql.Error } { sql.query_one<Count>("SELECT count(*) AS n FROM $q", [])?.n }
 
 pub fn empty() needs { sql.Db } fails { sql.Error } {
-    for table in ["sessions", "attempts", "identities", "users"] { let _ = sql.exec("DELETE FROM bl_auth_$table", [])? }
+    for table in ["tokens", "sessions", "attempts", "identities", "users"] { let _ = sql.exec("DELETE FROM bl_auth_$table", [])? }
 }
 
 priv const ADA: str = "sub=1&email=ada@example.com"
@@ -304,5 +304,6 @@ pub fn every() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { std.json.
         empty()?; sessions()?
         empty()?; accounts()?
         empty()?; routes()?
+        empty()?; api_tokens()?
     }
 }

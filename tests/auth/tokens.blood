@@ -1,0 +1,69 @@
+/// Tokens for programs, and everything that must not work with them.
+namespace authtrial
+
+priv fn status_of(move result: Result<bl.auth.User, bl.Fail>) -> u16 {
+    match move result { .Ok(_) => 200, .Err(e) => e.status() }
+}
+
+priv fn with_token(token: str) -> bl.Req { bl.Req.post("/tasks", "").with_header("authorization", "Bearer $token") }
+
+pub fn api_tokens() needs { bl.Web, bl.auth.Auth, sql.Db, std.sys.Clock, std.sys.Random } fails { std.json.Bad, sql.Error, bl.Fail } {
+    let b = Browser {}
+    assert b.log_in("google", ADA).status == 303
+    let ada: bl.auth.User = std.json.decode(b.get("/me").body)?
+    let made = bl.auth.create_token(ada.id, " deploy script ", ["tasks:read", "tasks:write"], 30)?
+    assert made.token.starts_with("bl_") && made.token.len() == 46
+
+    // It works for what it is for, and says who it belongs to.
+    assert bl.auth.require_scope(with_token(made.token), "tasks:write")? == ada
+    assert bl.auth.require_scope(bl.Req.get("/").with_header("authorization", "bearer ${made.token}"), "tasks:read")? == ada
+    for other in ["tasks", "", "tasks:read tasks:write"] { assert status_of(try bl.auth.require_scope(with_token(made.token), other)) == 403 }
+
+    // It is no login: routes for people refuse it.
+    assert bl.Web.respond(bl.Req.get("/me").with_header("authorization", "Bearer ${made.token}")).status == 401
+
+    for wrong in ["", "bl_", made.id.clone(), made.token[3..].clone(), "${made.token}x", "bl_${made.id}", made.token.replace("bl_", "BL_")] {
+        assert status_of(try bl.auth.require_scope(with_token(wrong), "tasks:read")) == 401
+    }
+
+    // The database only has a hash, and the list does not have the secret.
+    assert sql.query_one<Count>("SELECT count(*) AS n FROM bl_auth_tokens WHERE id = ? OR id = ?", [sql.text(made.token), sql.text(made.token[3..].clone())])?.n == 0
+    let list = bl.auth.tokens(ada.id)?
+    assert list.len() == 1 && list[0].name == "deploy script" && list[0].scopes == "tasks:read tasks:write" && list[0].seen_s > 0
+
+    // A session passes too, but not without the CSRF token when it changes something.
+    let session = bl.auth.Auth.session(bl.Req.get("/").with_header("cookie", "$SESSION=${b.cookie(SESSION)}"))?
+    let read = bl.Req { session, ..bl.Req.get("/") }
+    assert bl.auth.require_scope(read, "anything")? == ada
+    assert bl.auth.require_scope(read.clone().with_header("authorization", "Basic cHJveHk6eA=="), "anything")? == ada
+    assert status_of(try bl.auth.require_scope(bl.Req { method: "POST", ..read.clone() }, "anything")) == 403
+    // A wrong token is not made good by a session.
+    assert status_of(try bl.auth.require_scope(read.clone().with_header("authorization", "Bearer bl_x"), "anything")) == 401
+    assert status_of(try bl.auth.require_scope(bl.Req.get("/"), "tasks:read")) == 401
+    for odd in ["", " ", "Bearer", "bearer ", "Bearer  ", "abcdefé x", "Bearer é"] {
+        assert status_of(try bl.auth.require_scope(bl.Req.get("/").with_header("authorization", odd), "tasks:read")) == 401
+    }
+
+    // Nobody else can end it, and after its end it is worth nothing.
+    let other = Browser {}
+    assert other.log_in("google", "sub=2&email=bob@example.com").status == 303
+    let bob: bl.auth.User = std.json.decode(other.get("/me").body)?
+    assert (try bl.auth.revoke_token(bob.id, made.id)) is .Err(.NotFound)
+    let _ = sql.exec("UPDATE bl_auth_tokens SET expires_s = 1", [])?
+    assert status_of(try bl.auth.require_scope(with_token(made.token), "tasks:read")) == 401
+    assert bl.auth.tokens(ada.id)?.is_empty()
+    let second = bl.auth.create_token(ada.id, "second", ["a"], 1)?
+    bl.auth.revoke_token(ada.id, second.id)?
+    assert status_of(try bl.auth.require_scope(with_token(second.token), "a")) == 401
+
+    // A token needs a name, a scope and an end.
+    for days in [0i64, -1i64, 3_651i64] { assert (try bl.auth.create_token(ada.id, "x", ["a"], days)) is .Err(_) }
+    assert (try bl.auth.create_token(ada.id, " ", ["a"], 1)) is .Err(_)
+    assert (try bl.auth.create_token(ada.id, "x", [], 1)) is .Err(_)
+    assert (try bl.auth.create_token(ada.id, "x", ["a b"], 1)) is .Err(_)
+
+    // They go with the account.
+    let third = bl.auth.create_token(ada.id, "third", ["a"], 1)?
+    bl.auth.delete_user(ada.id)?
+    assert status_of(try bl.auth.require_scope(with_token(third.token), "a")) == 401
+}

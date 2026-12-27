@@ -1,4 +1,5 @@
 | Metrics page | Protected: `bl.metrics.show` needs a token, and without one in the settings there is no page. Labels are route patterns and a fixed set of words, so clients cannot fill the memory. |
+| Traces | Protected: the header `traceparent` of a client is ignored unless the app trusts all of its clients. No query strings, headers or parameters are recorded. |
 | Profiles of requests | Protected: `bl.profile` is off without a key of at least 16 characters, compares it in constant time, and shows a recording only with it. Ids that are not from the package never become a path. A recording has no query, headers or values. |
 # Roadmap
 
@@ -320,15 +321,17 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 ## Stage 6: the rest of a backend
 
 - **Rate limits** (done in memory: `bl.ratelimit`). Open: counts that several processes share.
-- **Middleware**: CORS, compression, body limits per route, request timeouts, idempotency keys, bearer tokens and JWT.
+- **CORS** (done: `bl.cors`).
+- **JSON Web Tokens** (done: `bl.jwt`), with `EdDSA` and `HS256`/`384`/`512`. RS256, ES256 and keys from a JWKS address need RSA and P-256 in Blood first.
+- **Middleware**: compression, body limits per route, request timeouts, idempotency keys.
 - **Cache**: `bl.cache` in memory or the database. When many requests miss the same key, one of them does the work.
 - **OpenAPI** from the annotations, and a page to try the API.
 - **Uploads** and binary bodies, streamed to disk or S3.
 - **WebSockets**, over `bl.bus`.
 - **Metrics** (done: `bl.metrics`): requests, queries and own metrics on a page for Prometheus, with the names of OpenTelemetry.
-- **Tracing** (next): traces that cover the request, its queries and its jobs, sent in the format of OpenTelemetry with Blood's `otel`.
+- **Tracing** (done: `bl.tracing`): requests, queries, own steps and jobs as traces in the format of OpenTelemetry, on Blood's `otel`.
 - **Profile one request** (done: `bl.profile`). A request with a secret header is recorded by a second thread that samples its call stack, about every 0.25 ms, on Linux and macOS. The viewer is part of the package at `/_profile`, and the files open in [speedscope](https://www.speedscope.app). `std.perf.PerfSampler` could not be used: it only starts with a program and needs hardware counters. Later, if it is missed: SQL statements on the time axis, and recording every request that is slower than a limit.
-- **More ways to log in**, when somebody needs them: passkeys, more providers, API tokens for scripts. No passwords: they bring resets, leaks and guessing attacks, and Google, GitHub and email links cover most apps.
+- **More ways to log in**, when somebody needs them: passkeys, more providers. API tokens for scripts are done (`bl.auth.create_token`). No passwords: they bring resets, leaks and guessing attacks, and Google, GitHub and email links cover most apps.
 
 ## Stage 7: good to use every day
 
@@ -362,6 +365,8 @@ What protects an app today, and what is still open. Every change to a package is
 | Session theft | Protected: `HttpOnly`, `Secure` and `__Host-` cookies, a new session at each login, only SHA-256 hashes of session and login secrets in the database. |
 | Login flaws | Protected in tests: PKCE, `state`, `nonce`, issuer, audience and expiry checks, no account takeover through an email address. **Open:** review by somebody other than the author, and a login with a real GitHub account. |
 | Request forgery from the server | Protected for login: the provider client uses HTTPS only, follows no redirects and refuses private addresses. |
+| Calls from pages of other origins | Protected: browsers refuse them unless `bl.cors` lists the origin. `null` is never allowed, `"*"` never with cookies, and origins are compared as a whole. |
+| Stolen or forged API tokens | Protected in tests: 256 random bits, only hashes in the database, an end date, scopes, and only routes that call `require_scope` accept them. For JSON Web Tokens the key decides the algorithm, and issuer, audience and expiry are required. **Open:** a JSON Web Token cannot be revoked before it expires. |
 | Clickjacking | Protected: `x-frame-options: DENY` from `secure_headers`. |
 | Path traversal | Protected in `bl.files`, with tests. Paths are not percent-decoded. |
 | Forged client address | Protected: the rate limit reads the last line of the proxy header only, and only when told which header to trust. |

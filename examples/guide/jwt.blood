@@ -1,0 +1,34 @@
+namespace guide.jwt
+
+// docs: jwt
+/// The claims of the identity provider that this app uses.
+@derive(std.Json)
+struct Caller { sub: str, scope: str }
+
+pub layer App(key: jwt.VerifyingKey): bl.Web needs { std.sys.Clock } {
+    fn respond(req: bl.Req) -> bl.Resp { bl.recover(try handle(req, key)) }
+}
+
+priv fn handle(req: bl.Req, key: jwt.VerifyingKey) -> bl.Resp needs { std.sys.Clock } fails { bl.Fail } {
+    let rules = bl.jwt.Rules { issuer: "https://id.example.com", audience: "tasks" }
+    let caller = bl.jwt.require_as<Caller>(req, key, rules)?
+    if !caller.scope.split(" ").contains("tasks:read") { fail .Forbidden }
+    bl.Resp.text(200, "tasks of ${caller.sub}")
+}
+// docs: end
+
+@derive(std.Json)
+struct Signed { iss: str, aud: str, exp: i64, sub: str, scope: str }
+
+test "the scope of a token decides" {
+    let signing = jwt.SigningKey.ed25519_from_array([7u8; 32])
+    let key = signing.verifying_key()?
+    provide { std.sys.Clock.Live, App(key) } {
+        let exp = std.sys.Clock.wall().ns / 1_000_000_000 + 60
+        for (scope, status) in [("tasks:read tasks:write", 200u16), ("tasks", 403u16)] {
+            let token = jwt.sign_typed(jwt.Header.new(.EdDSA), Signed { iss: "https://id.example.com", aud: "tasks", exp, sub: "ada", scope: scope.clone() }, signing)?
+            assert bl.Web.respond(bl.Req.get("/").with_header("authorization", "Bearer $token")).status == status
+        }
+        assert bl.Web.respond(bl.Req.get("/")).status == 401
+    }
+}

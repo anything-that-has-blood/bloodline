@@ -1,0 +1,25 @@
+namespace login.tokens
+
+@derive(std.Json)
+struct Asked { name: str }
+
+// docs: tokens
+priv fn handle(req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
+    match (req.method, req.path) {
+        // For people: a token does not pass require_user.
+        ("POST", "/tokens") => {
+            let user = bl.auth.require_user(req)?
+            bl.require_csrf(req)?
+            let asked: Asked = req.json()?
+            let made = bl.auth.create_token(user.id, asked.name, ["tasks:read"], 90)?
+            bl.Resp.json(201, made)
+        }
+        // For programs and people.
+        ("GET", "/tasks") => {
+            let user = bl.auth.require_scope(req, "tasks:read")?
+            bl.Resp.text(200, "tasks of ${user.name}")
+        }
+        _ => fail .NotFound
+    }
+}
+// docs: end

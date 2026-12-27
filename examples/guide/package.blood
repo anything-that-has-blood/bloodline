@@ -16,6 +16,10 @@ Package {
         Dep { name: "bl.profile", source: .Path { path: "../../packages/profile" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "bl.metrics", source: .Path { path: "../../packages/metrics" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "metrics", source: .Blood }
+        Dep { name: "bl.tracing", source: .Path { path: "../../packages/tracing" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bl.jwt", source: .Path { path: "../../packages/jwt" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "jwt", source: .Blood }
         Dep { name: "bl.mcp", source: .Path { path: "../../packages/mcp" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "mcp", source: .Blood }
         Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }

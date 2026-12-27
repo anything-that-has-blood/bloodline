@@ -1,0 +1,12 @@
+/// Traces of requests, queries and jobs in the format of OpenTelemetry, on Blood's `otel`.
+Package {
+    name: "bl.tracing"
+    version: "0.5.2"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}

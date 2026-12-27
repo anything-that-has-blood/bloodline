@@ -1,0 +1,28 @@
+namespace guide.cors
+
+// docs: cors
+priv const BROWSERS: bl.Cors = bl.Cors {
+    origins: ["https://app.example.com", "http://localhost:5173"]
+}
+
+pub layer App: bl.Web needs { bl.Log } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            bl.cors(req, BROWSERS) { req => bl.recover(try handle(req)) }
+        }
+    }
+}
+// docs: end
+
+priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    if req.path != "/tasks" { fail .NotFound }
+    bl.Resp.text(200, "tasks")
+}
+
+test "a failure can be read by the page too" {
+    provide { bl.Log.Off, App } {
+        let resp = bl.Web.respond(bl.Req.get("/nope").with_header("origin", "http://localhost:5173"))
+        assert resp.status == 404
+        assert resp.header("access-control-allow-origin") == .Some("http://localhost:5173")
+    }
+}

@@ -1,0 +1,85 @@
+namespace bl.jwt
+
+priv const ISSUER: str = "https://id.example.com"
+
+priv fn rules() -> Rules { Rules { issuer: ISSUER, audience: "tasks" } }
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Claims that pass, for the tests to break one at a time.
+priv fn good() -> jwt.Claims needs { std.sys.Clock } {
+    jwt.Claims { iss: .Some(ISSUER), aud: .Some(.Single("tasks")), sub: .Some("ada"), exp: .Some(seconds() + 60) }
+}
+
+priv fn sent(token: str) -> bl.Req { bl.Req.get("/").with_header("authorization", "Bearer $token") }
+
+priv fn status_of(req: bl.Req, key: jwt.VerifyingKey) -> u16 needs { std.sys.Clock } {
+    match try require(req, key, rules()) { .Ok(_) => 200, .Err(e) => e.status() }
+}
+
+priv fn seed(byte: u8) -> [u8; 32] { [byte; 32] }
+
+@derive(std.Json)
+struct Mine { sub: str, scope: str, iss: str, aud: str, exp: i64 }
+
+test "bl.jwt.a good token gives its claims" {
+    provide { std.sys.Clock.Live } {
+        let key = jwt.SigningKey.ed25519_from_array(seed(7))
+        let public = key.verifying_key()?
+        let token = jwt.sign(jwt.Header.new(.EdDSA), good(), key)?
+        assert require(sent(token), public, rules())?.sub == .Some("ada")
+        assert status_of(bl.Req.get("/").with_header("authorization", "bearer $token"), public) == 200
+
+        let typed = jwt.sign_typed(jwt.Header.new(.EdDSA), Mine { sub: "ada", scope: "read", iss: ISSUER, aud: "tasks", exp: seconds() + 60 }, key)?
+        assert require_as<Mine>(sent(typed), public, rules())?.scope == "read"
+        // A claim of the type is missing.
+        assert (try require_as<Mine>(sent(token), public, rules())) is .Err(.Unauthorized)
+    }
+}
+
+test "bl.jwt.claims that are wrong or missing are refused" {
+    provide { std.sys.Clock.Live } {
+        let key = jwt.SigningKey.hs256(seed(7))?
+        let public = jwt.VerifyingKey.hs256(seed(7))?
+        let now = seconds()
+        let bad: Vec<jwt.Claims> = [
+            jwt.Claims { iss: .Some("https://evil.example.com"), ..good() },
+            jwt.Claims { iss: .None, ..good() },
+            jwt.Claims { aud: .Some(.Single("billing")), ..good() },
+            jwt.Claims { aud: .None, ..good() },
+            jwt.Claims { exp: .None, ..good() },
+            jwt.Claims { exp: .Some(now - 31), ..good() },
+            jwt.Claims { nbf: .Some(now + 60), ..good() },
+        ]
+        for claims in bad { assert status_of(sent(jwt.sign(jwt.Header.new(.HS256), claims, key)?), public) == 401 }
+        // Within the leeway.
+        assert status_of(sent(jwt.sign(jwt.Header.new(.HS256), jwt.Claims { exp: .Some(now - 5), ..good() }, key)?), public) == 200
+
+        let token = jwt.sign(jwt.Header.new(.HS256), good(), key)?
+        for wrong in [Rules { issuer: "", ..rules() }, Rules { audience: "", ..rules() }, Rules { kind: .Some("at+jwt"), ..rules() }] {
+            assert (try require(sent(token), public, wrong)) is .Err(.Unauthorized)
+        }
+    }
+}
+
+test "bl.jwt.forged tokens are refused" {
+    provide { std.sys.Clock.Live } {
+        let key = jwt.SigningKey.ed25519_from_array(seed(7))
+        let public = key.verifying_key()?
+        let token = jwt.sign(jwt.Header.new(.EdDSA), good(), key)?
+        let parts = token.split(".")
+        // {"alg":"none"}
+        assert status_of(sent("eyJhbGciOiJub25lIn0.${parts[1]}."), public) == 401
+        assert status_of(sent("${parts[0]}.${parts[1]}."), public) == 401
+        // The payload of another token with this signature.
+        let other = jwt.sign(jwt.Header.new(.EdDSA), jwt.Claims { sub: .Some("eve"), ..good() }, key)?.split(".")
+        assert status_of(sent("${parts[0]}.${other[1]}.${parts[2]}"), public) == 401
+        // Another key, and another algorithm.
+        assert status_of(sent(jwt.sign(jwt.Header.new(.EdDSA), good(), jwt.SigningKey.ed25519_from_array(seed(8)))?), public) == 401
+        assert status_of(sent(jwt.sign(jwt.Header.new(.HS256), good(), jwt.SigningKey.hs256(seed(7))?)?), public) == 401
+
+        for odd in ["", "Bearer", "Bearer ", token.clone(), "Basic $token", "Bearer x.y.z", "Bearer \u{e9}", "Bearer $token $token"] {
+            assert status_of(bl.Req.get("/").with_header("authorization", odd), public) == 401
+        }
+        assert status_of(bl.Req.get("/"), public) == 401
+    }
+}

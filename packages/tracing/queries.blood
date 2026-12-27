@@ -1,0 +1,46 @@
+/// Records the statements of a request.
+namespace bl.tracing
+
+/// Wraps any `sql.Db` for one request, and records each statement as a step of `parent`. The text of the statement is
+/// recorded, and its parameters are not.
+pub layer Queries(parent: bl.Span): sql.Db needs { sql.Db, Tracer } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let span = begin(parent, s)
+        let result = try sql.Db.run(tx, kind, s, params, stmt_id)
+        end(move span, result.is_ok())
+        result?
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        let span = begin(parent, if ops.len() > 0 { ops[0].sql.clone() } else { "" })
+        let result = try sql.Db.run_batch(tx, ops)
+        end(move span, result.is_ok())
+        result?
+    }
+
+    fn exec_script(s: str) fails { sql.Error } {
+        let span = begin(parent, s)
+        let result = try sql.Db.exec_script(s)
+        end(move span, result.is_ok())
+        result?
+    }
+    ..
+}
+
+priv fn begin(parent: bl.Span, statement: str) -> Option<otel.Span> needs { Tracer } {
+    let context = context_of(parent)
+    if context.is_none() { return .None }
+    let text = statement.trim().clone()
+    let operation = std.text.upper(text[0..std.text.find_byte_in(text, 0, text.len(), ' ')])
+    let span = Tracer.start(operation, .Client, context)
+    span.set_str("db.operation.name", operation)
+    span.set_str("db.query.text", text)
+    .Some(span)
+}
+
+priv fn end(move span: Option<otel.Span>, ok: bool) needs { Tracer } {
+    if move span is .Some(s) {
+        if !ok { s.set_status(.Error) }
+        Tracer.finish(move s)
+    }
+}

@@ -39,7 +39,7 @@ You can reply to any event with `.Failed` and a `jsonrpc.RpcError`, or with `.Un
 
 ## Security
 
-- **Authentication** is the responsibility of your application. Check a bearer token before you call `respond`.
+- **Authentication** is the responsibility of your application. Check an [API token](tokens) or a [JSON Web Token](jwt) before you call `respond`.
 - **Browser requests** are rejected with a `403` unless their origin is in `origins`. This prevents other websites from calling a server that runs on the user's own machine. Agents outside of a browser do not send an `Origin` header. `"*"` allows every origin, which is only safe if every request requires a token. `respond` does not add CORS headers.
 
 ## Long-Running Tools

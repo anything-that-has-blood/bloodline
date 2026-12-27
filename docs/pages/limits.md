@@ -16,7 +16,6 @@ lead: Known limitations, missing features and performance measurements.
 - **HTTP/2 and HTTPS**: the server speaks HTTP/1.1. Use a reverse proxy for both.
 - **Configurable limits for `serve`**: its [limits](operations#server-limits) are fixed. `serve_live_on`, `serve_later_on` and `serve_workers_on` accept [`bl.server.Limits`](operations#configurable-limits).
 - **Wildcard routes**: a parameter always matches a single segment.
-- **CORS**: there is no built-in layer for the `access-control-*` headers. You can [write one](layers#writing-a-layer).
 - **Session cleanup**: files of [expired sessions](sessions#expiration) remain on disk until their cookie is used again.
 
 ## Performance

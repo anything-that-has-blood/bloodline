@@ -1,0 +1,46 @@
+/// Lets pages of other origins call the application from a browser.
+namespace bl
+
+/// Who may call, and how. The browser enforces this, and nothing else does: it is no protection against other clients.
+pub struct Cors {
+    /// Origins as the browser writes them, such as `https://app.example.com`: no path, no slash at the end, and the port
+    /// unless it is the usual one. `"*"` allows every origin, but never with credentials.
+    pub origins: Vec<str>
+    pub methods: Vec<str> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "QUERY"]
+    /// The headers that a request may have, in addition to the ones that browsers always allow.
+    pub headers: Vec<str> = ["authorization", "content-type", "x-csrf-token"]
+    /// The headers of a response that a script may read, in addition to the usual ones.
+    pub expose: Vec<str> = []
+    /// Whether requests may carry cookies.
+    pub credentials: bool = false
+    /// How long a browser may remember the answer to a preflight request.
+    pub max_age_s: u64 = 600
+}
+
+/// Answers preflight requests, and marks the responses that a page of another origin may read. Put it outside of
+/// `recover` and of everything that checks a login: a preflight request never carries one.
+pub fn cors(req: Req, rules: Cors, next: Req -> Resp from { next }) -> Resp {
+    let any = rules.origins.contains("*")
+    let origin = req.header("origin") ?? ""
+    // Sandboxed pages and local files all have the origin `null`, so it says nothing about who is calling.
+    let allowed = origin != "" && origin != "null" && (any || rules.origins.contains(origin))
+    let preflight = req.method == "OPTIONS" && origin != "" && req.header("access-control-request-method").is_some()
+
+    let resp = if preflight { Resp.empty(204) } else { next(req) }
+    // With credentials, the origin has to be named, and then caches must not give the response for one to another.
+    let named = !any || rules.credentials
+    if named { resp = resp.with_added_header("vary", "origin") }
+    if !allowed { return resp }
+
+    let listed = named && rules.origins.contains(origin)
+    resp = resp.with_header("access-control-allow-origin", if listed { origin } else { "*" })
+    if rules.credentials && listed { resp = resp.with_header("access-control-allow-credentials", "true") }
+    if !preflight {
+        if rules.expose.len() == 0 { return resp }
+        return resp.with_header("access-control-expose-headers", std.text.join(rules.expose, ", "))
+    }
+    resp
+        .with_header("access-control-allow-methods", std.text.join(rules.methods, ", "))
+        .with_header("access-control-allow-headers", std.text.join(rules.headers, ", "))
+        .with_header("access-control-max-age", "${rules.max_age_s}")
+}

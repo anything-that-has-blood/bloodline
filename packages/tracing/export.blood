@@ -1,0 +1,51 @@
+/// Sends the recorded spans to a collector.
+namespace bl.tracing
+
+/// How often to look whether there is something to send, or whether to stop.
+priv const PAUSE_MS: i64 = 200
+
+/// Runs `body`, and sends the spans in `batch` from a thread next to it, every 5 seconds or when many are waiting.
+/// When `body` returns, the last ones are sent. Provide `std.tasks.PoolTasks` for the thread, and put
+/// `bl.server.graceful` around it, so that SIGTERM reaches the server.
+@inline
+pub fn with_export<R>(batch: otel.SharedBatchProcessor, config: otel.OtlpHttpConfig, body: () -> R from { body } fails E) -> R
+    needs { bl.Log, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { E } {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    scope {
+        let sending = fork { send_until(stop, batch, config) }
+        defer {
+            stop.store(true, std.sync.Ordering.Release)
+            std.tasks.Task.join_ok(move sending)
+        }
+        body()?
+    }
+}
+
+priv fn send_until(stop: std.sync.Atomic<bool>, batch: otel.SharedBatchProcessor, config: otel.OtlpHttpConfig)
+    needs { bl.Log, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    let exporter = otel.OtlpHttpExporter.new(config.clone())
+    let lost: u64 = 0
+    let reason = ""
+    let reported: u64 = 0
+    // The address comes from the settings and never from a request. It is usually on this machine, without TLS.
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        loop {
+            let last = stop.load(std.sync.Ordering.Acquire)
+            let now = std.sys.Clock.now()
+            // A collector that hangs must not hold up the end of the program.
+            if last { exporter = otel.OtlpHttpExporter.new(otel.OtlpHttpConfig { timeout_ms: std.num.min<u64>(config.timeout_ms, 3_000), max_retries: 0, ..config.clone() }) }
+            if last || batch.should_flush(now / 1_000_000) {
+                let waiting = batch.len()
+                if (try exporter.flush_shared_all(batch)) is .Err(e) { lost += waiting; reason = std.text.show(e) }
+                // At most one line in a minute, because a collector that is away stays away for a while.
+                if lost > 0 && (last || reported == 0 || now - reported > 60_000_000_000) {
+                    bl.Log.line("tracing: $lost spans could not be sent to ${config.endpoint}: $reason")
+                    lost = 0
+                    reported = now
+                }
+            }
+            if last { break }
+            std.sys.Clock.sleep(std.time.millis(PAUSE_MS))
+        }
+    }
+}

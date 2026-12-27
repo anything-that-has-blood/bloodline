@@ -1,4 +1,6 @@
 | `packages/metrics/` | counts and times requests and queries, for Prometheus |
+| `packages/tracing/` | records requests, queries and jobs as traces for OpenTelemetry |
+| `packages/jwt/` | accepts JSON Web Tokens of an identity provider or another service |
 | `packages/profile/` | records where the time of one request goes, and shows it as a flame graph |
 # Bloodline
 
@@ -81,7 +83,7 @@ sh scripts/check.sh    # run the checks CI runs (`tests` or `builds` runs one ha
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp packages/jobs packages/profile packages/metrics \
+bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp packages/jobs packages/profile packages/metrics packages/tracing packages/jwt \
     --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 

@@ -1,0 +1,89 @@
+namespace bl.tracing
+
+priv const PARENT: str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
+priv fn named(spans: Vec<otel.SpanData>, name: str) -> otel.SpanData {
+    let found = [span.clone() for span in spans if span.name == name]
+    assert found.len() == 1
+    found[0].clone()
+}
+
+priv fn failing(fails_now: bool) fails { bl.Fail } { if fails_now { fail .NotFound } }
+
+test "bl.tracing.a request and its steps are one trace" {
+    let batch = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
+    defer otel.SharedBatchProcessor.release(move batch)
+    provide { std.sys.Clock.Live, std.sys.Random.Live, Live(batch, Options {}) } {
+        let resp = requests(bl.Req.get("/tasks/7?key=secret"), "/tasks/{id}") { req =>
+            step(req.span(), "work") { work =>
+                step(work, "inner") { _ => () }
+            }
+            let _ = try step(req.span(), "broken") { _ => failing(true)? }
+            bl.Resp.text(503, req.trace_id.clone())
+        }
+        let spans = batch.drain_all()
+        assert spans.len() == 4
+        let top = named(spans, "GET /tasks/{id}")
+        assert top.parent_span_id is .None
+        assert top.status.code == .Error
+        assert resp.body == top.context.span.trace_id.to_hex()
+        assert resp.header("x-trace-id") == .Some(resp.body)
+        let work = named(spans, "work")
+        assert work.parent_span_id == .Some(top.context.span.span_id)
+        assert work.status.code == .Unset
+        assert named(spans, "broken").status.code == .Error
+        let inner = named(spans, "inner")
+        assert inner.parent_span_id == .Some(work.context.span.span_id)
+        for span in spans {
+            assert span.context.span.trace_id == top.context.span.trace_id
+            for a in span.attributes { if a.value is .Str(text) { assert !text.contains("secret") } }
+        }
+    }
+}
+
+test "bl.tracing.nothing in a request that is not sampled is recorded" {
+    let batch = otel.SharedBatchProcessor.new(otel.Resource.empty())
+    defer otel.SharedBatchProcessor.release(move batch)
+    provide { std.sys.Clock.Live, std.sys.Random.Live, Live(batch, Options { sample: 0.0 }) } {
+        let resp = requests(bl.Req.get("/"), "") { req =>
+            assert header_of(req.span()) == ""
+            step(req.span(), "work") { span => assert span.id == "" }
+            resume(header_of(req.span()), "job") { _ => () }
+            bl.Resp.empty(204)
+        }
+        assert (resp.header("x-trace-id") ?? "").len() == 32
+        assert batch.is_empty()
+    }
+}
+
+test "bl.tracing.the trace of a client is only continued when it is trusted" {
+    for trust in [true, false] {
+        let batch = otel.SharedBatchProcessor.new(otel.Resource.empty())
+        defer otel.SharedBatchProcessor.release(move batch)
+        provide { std.sys.Clock.Live, std.sys.Random.Live, Live(batch, Options { trust_parent: trust }) } {
+            let resp = requests(bl.Req.get("/").with_header("traceparent", PARENT), "/") { _ => bl.Resp.empty(204) }
+            assert (resp.header("x-trace-id") == .Some("0af7651916cd43dd8448eb211c80319c")) == trust
+        }
+    }
+}
+
+test "bl.tracing.a job continues the trace of its request" {
+    let batch = otel.SharedBatchProcessor.new(otel.Resource.empty())
+    defer otel.SharedBatchProcessor.release(move batch)
+    provide { std.sys.Clock.Live, std.sys.Random.Live, Live(batch, Options {}) } {
+        resume(PARENT, "send mail") { span => assert header_of(span).starts_with("00-0af7651916cd43dd8448eb211c80319c-") }
+        resume("not a header", "other") { span => assert span.id == "" }
+        root("nightly") { span => assert span.id.len() == 16 }
+        let spans = batch.drain_all()
+        assert spans.len() == 2
+        assert named(spans, "send mail").parent_span_id == std.log.SpanId.from_hex("b7ad6b7169203331")
+        assert named(spans, "nightly").parent_span_id is .None
+    }
+}
+
+test "bl.tracing.requests have an id without a tracer" {
+    provide { std.sys.Random.Live, Off } {
+        let resp = requests(bl.Req.get("/"), "/") { req => step(req.span(), "work") { _ => bl.Resp.empty(204) } }
+        assert (resp.header("x-trace-id") ?? "").len() == 32
+    }
+}

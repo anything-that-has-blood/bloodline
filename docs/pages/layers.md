@@ -43,6 +43,28 @@ Adds these headers, unless the handler has already set them:
 
 Loads the [session](sessions) that the cookie refers to. Needs `bl.Sessions`.
 
+### cors
+
+Lets pages of other origins call your application from a browser. It answers preflight requests itself, and adds the `access-control-*` headers to the response, also to a failure:
+
+```blood cors
+```
+
+Put it outside of `recover` and of every guard that requires a login, because a preflight request never carries one. The fields of `bl.Cors`:
+
+| Field | Default | Effect |
+|---|---|---|
+| `origins` | none | The allowed origins, written exactly as the browser sends them: scheme, host and port, without a path. `"*"` allows all. |
+| `methods` | all that the router supports | The allowed methods. |
+| `headers` | `authorization`, `content-type`, `x-csrf-token` | The allowed request headers. |
+| `expose` | none | Response headers that scripts can read, such as `x-trace-id`. |
+| `credentials` | `false` | Whether requests can carry cookies. Only applies to origins that are listed, never to `"*"`. |
+| `max_age_s` | `600` | How long browsers remember the answer to a preflight request. |
+
+The session cookies of Bloodline are `SameSite=Lax`, so browsers send them from `app.example.com` to `api.example.com`, but not from another site. Pages of other sites have to authenticate with an [API token](tokens) or a [JSON Web Token](jwt).
+
+> CORS is enforced by browsers, and only for pages of other origins. It does not replace authentication.
+
 ### recover
 
 Converts a `bl.Fail` to its [JSON response](handlers#failing).

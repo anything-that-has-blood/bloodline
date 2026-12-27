@@ -111,6 +111,8 @@ The `POST` routes require the [CSRF token](sessions#csrf-protection) of the sess
 - `bl.auth.require_role(req, "admin")?` also fails with a `403` if the user has a different role. Assign one with `bl.auth.set_role(user.id, "admin")?`.
 - `bl.auth.to_login(config, req)` redirects a browser to the login page, and back to the requested page afterwards.
 
+These are for people. For scripts and other programs, use [API tokens](tokens).
+
 A `User` has the fields `id`, `name`, `email`, `picture` and `role`. They are copied from the provider when the account is created, and do not change when the user edits their profile there. Refer to users by `id` in your own tables.
 
 > `email` is empty if the provider has not verified the address. Do not treat it as an identifier.
@@ -128,7 +130,7 @@ To add a second provider, a logged-in user submits a form to `/auth/connect/<pro
 
 - `bl.auth.providers(config)` lists the configured providers, and `bl.auth.connections(user.id)?` those of an account.
 - `bl.auth.disconnect(user.id, "github")?` removes one. Removing the last fails with a `409`.
-- `bl.auth.find_user(id)?` loads an account, and `bl.auth.delete_user(id)?` deletes it with its connections and sessions.
+- `bl.auth.find_user(id)?` loads an account, and `bl.auth.delete_user(id)?` deletes it with its connections, sessions and API tokens.
 
 ## Restricting Sign-Up
 
