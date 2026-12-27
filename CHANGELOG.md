@@ -1,0 +1,90 @@
+# Changelog
+
+What changed in each version of Bloodline. To move an application to a newer version, follow [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading).
+
+Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
+
+## Unreleased
+
+### Added
+
+- `bl.db.PerThread` gives each worker thread a value of its own, such as a connection pool. See [A pool for each thread](https://anything-that-has-blood.github.io/bloodline/database#a-pool-for-each-thread).
+
+### Fixed
+
+- Memory no longer grows with worker threads and PostgreSQL, if you give each thread its own pool. The cause is a bug in Blood, [#8824](https://github.com/anomalyco/blood/issues/8824), and an application that shares one pool between its threads still has it.
+
+## 0.5.1 - 2026-12-27
+
+### Added
+
+- `bl.jobs.with_workers` runs job workers on threads [next to the web server](https://anything-that-has-blood.github.io/bloodline/jobs#inside-the-web-server). On shutdown they finish the job that is running and return the others to the queue.
+- `bl.server.graceful` keeps shutdown graceful for applications that [start threads before the server](https://anything-that-has-blood.github.io/bloodline/operations#threads-of-your-own).
+
+### Fixed
+
+- On Linux, an application that serves from `bl.db.share` could end immediately on `SIGTERM` and lose requests in flight. This affects 0.4.0 and 0.5.0. Wrap `bl.db.share` in `bl.server.graceful`: the update alone does not change it.
+
+### Known Issues
+
+- With worker threads and PostgreSQL, memory grows slowly when queries return about 50 rows. Restarting the process frees it. The cause is a bug in Blood, [#8824](https://github.com/anomalyco/blood/issues/8824).
+
+## 0.5.0 - 2026-12-26
+
+### Added
+
+- Login without accounts in `bl.auth`: `begin`, `login_url` and `identify` only do the login at the provider, for applications that have [accounts and sessions of their own](https://anything-that-has-blood.github.io/bloodline/login#without-accounts).
+- `bl.auth.Person` can be encoded as JSON.
+
+## 0.4.0 - 2026-12-26
+
+### Added
+
+- `bl.auth`: login with Google, GitHub and OpenID Connect, with accounts and sessions in your own database.
+- `bl.db`: deadlines, a circuit breaker, safe retries, migrations, warnings for slow statements, and `bl.db.share` for SQLite on worker threads.
+- `bl.jobs`: background jobs in your own database, with retries, priorities, delays, unique keys and recurring jobs.
+- `bl.ratelimit`: limits on how often a visitor can do something.
+- `bl.mcp`: tools, prompts and resources for AI agents.
+- `bl.Later` and `bl.server.serve_later_on` answer a request when a job is done.
+- `bl.server.Workers.inline` keeps exact paths on the event loop.
+- The `QUERY` method in the router, the guards and the TypeScript client.
+- `bl.escape_html` for values that go into a page.
+
+### Changed
+
+- Every live response starts with an event named `bl-open`, and has the header `content-encoding: identity` unless you set another one.
+- `bl.server.Workers` is no longer `Copy`.
+
+## 0.3.0 - 2026-12-26
+
+### Added
+
+- `bl.settings`: typed settings from the environment and `.env` files.
+- `bl.server.processes` runs and supervises several server processes on one port.
+- `bl.server.serve_workers_on` runs handlers on worker threads.
+- Live updates: responses that stay open and stream events.
+- `bl.server.Readiness` tells load balancers that a shutdown has started.
+
+### Changed
+
+- Requires Blood 0.0.23.
+- The packages moved to `packages/core` and `packages/server`.
+- `bl.server` needs the `.Env` capability.
+- Names generated for annotated APIs moved to `Http`, for example `TasksApi.Http.App`.
+- Routing uses a tree. Matching among 100 routes takes about 0.15 µs, down from 1.5 µs.
+
+### Removed
+
+- `req.headers`. Use `req.header(name)`, `with_header` or `req.raw_headers`.
+
+### Fixed
+
+- Installing `bl.server` no longer makes `blood check` fail in the application.
+- Files that are not text, such as images and fonts, are served unchanged.
+
+## 0.2.0 - 2026-12-25
+
+### Changed
+
+- New API: handlers return a `Resp` and can `fail`, and every name is in the `bl` namespace. [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-1-to-0-2) lists the old and new names.
+- The packages can be installed from GitHub.

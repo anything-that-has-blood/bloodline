@@ -115,7 +115,7 @@ jobs:
           git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" badges
 
   # A version without a tag is released once everything passes. To make a release, change the version
-  # of all packages and add a section to docs/pages/upgrading.md, which becomes the notes.
+  # of all packages and rename "Unreleased" in CHANGELOG.md, whose section becomes the notes.
   release:
     needs: [check, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

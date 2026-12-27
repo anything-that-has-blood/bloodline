@@ -42,7 +42,7 @@ test "greets by name" {
 
 This is [examples/guide/hello.blood](examples/guide/hello.blood), which the test run compiles and tests. To write your own app, follow [Getting started](https://anything-that-has-blood.github.io/bloodline/start).
 
-Read the documentation at **https://anything-that-has-blood.github.io/bloodline/**.
+Read the documentation at **https://anything-that-has-blood.github.io/bloodline/**. [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
 
 ## Examples
 

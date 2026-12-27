@@ -11,6 +11,7 @@ part=${1:-all}
 blood pkg fetch # a fresh clone has none of the locked packages yet
 
 if [ "$part" != builds ]; then
+    sh scripts/release.sh notes > /dev/null # each version needs a section in CHANGELOG.md
     blood check
     # Only the framework: warnings in the examples and the docs server make a full lint exit with 1.
     blood lint packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp packages/jobs

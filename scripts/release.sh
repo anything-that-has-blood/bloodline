@@ -10,10 +10,9 @@ for package in packages/*/package.blood; do
     grep -q "^ *version: \"$version\"$" "$package" || { echo "$package does not have version $version" >&2; exit 1; }
 done
 
-# The section of the documentation that leads to this version, with links that work outside of it.
-site=https://anything-that-has-blood.github.io/bloodline
-notes=$(awk -v to=" to ${version%.*}" '/^## /{ on = substr($0, length($0) - length(to) + 1) == to; next } on' docs/pages/upgrading.md |
-    sed -E "s#\]\(([a-z]+[)\#])#](${site}/\1#g")
+# The section of this version in the changelog.
+notes=$(awk -v head="## $version - " '/^## /{ on = index($0, head) == 1; next } on' CHANGELOG.md)
+[ -n "$notes" ] || { echo "CHANGELOG.md has no section \"## $version - <date>\"" >&2; exit 1; }
 if [ "${1:-}" = notes ]; then echo "$notes"; exit; fi
 
 # Asks for the tag alone: a failure of the network must not look like a missing tag.

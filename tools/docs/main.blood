@@ -1,6 +1,6 @@
 /// docsite [prefix]
 ///
-/// Builds the documentation: `docs/pages/*.md` becomes `docs/site/`. Run it in the root of the
+/// Builds the documentation: `docs/pages/*.md` and `CHANGELOG.md` become `docs/site/`. Run it in the root of the
 /// repository. Pass a prefix, such as `/bloodline`, if the site is not at the root of its host.
 namespace docsite
 
@@ -9,13 +9,16 @@ priv const SITE: str = "docs/site"
 
 priv struct Group { name: str, pages: Vec<str> }
 
+/// Links to the documentation in `CHANGELOG.md`, which also has to work outside of it.
+priv const HOME: str = "https://anything-that-has-blood.github.io/bloodline/"
+
 /// The navigation, which is also the order of the pages.
 priv fn groups() -> Vec<Group> {
     [
         Group { name: "Fundamentals", pages: ["overview", "start", "api", "routing", "handlers", "layers"] }
         Group { name: "Guides", pages: ["sessions", "login", "files", "live", "later", "jobs", "supervise", "ratelimit", "mcp", "typescript", "testing"] }
         Group { name: "Database", pages: ["database", "migrations", "resilience", "diagnostics"] }
-        Group { name: "Deployment", pages: ["settings", "processes", "workers", "operations", "limits", "upgrading"] }
+        Group { name: "Deployment", pages: ["settings", "processes", "workers", "operations", "limits", "upgrading", "changelog"] }
         Group { name: "Examples", pages: ["tasks"] }
     ]
 }
@@ -23,6 +26,7 @@ priv fn groups() -> Vec<Group> {
 priv struct Source { slug: str, title: str, lead: str, text: str }
 
 priv fn load(slug: str) -> Source needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed } {
+    if slug == "changelog" { return changelog(std.sys.Fs.read_text("CHANGELOG.md")?)? }
     let file = std.sys.Fs.read_text("docs/pages/$slug.md")?
     let parts = std.text.split_once(file, "\n\n") ?? fail Problem { why: "$slug.md is only a head" }
     let title = ""
@@ -33,6 +37,14 @@ priv fn load(slug: str) -> Source needs { std.sys.Fs } fails { Problem, std.sys.
     }
     if title.is_empty() || lead.is_empty() { fail Problem { why: "$slug.md needs a title and a lead" } }
     Source { slug: slug.clone(), title, lead, text: parts.after.clone() }
+}
+
+/// `CHANGELOG.md` as a page. Its first paragraph is the lead.
+priv fn changelog(file: str) -> Source fails { Problem } {
+    let head = std.text.split_once(file, "\n\n") ?? fail Problem { why: "CHANGELOG.md is only a title" }
+    let parts = std.text.split_once(head.after.replace("]($HOME", "]("), "\n\n") ?? fail Problem { why: "CHANGELOG.md has no text" }
+    if !head.before.starts_with("# ") { fail Problem { why: "CHANGELOG.md has no title" } }
+    Source { slug: "changelog", title: head.before[2..].clone(), lead: parts.before.clone(), text: parts.after.clone() }
 }
 
 /// The marked pieces of one example.

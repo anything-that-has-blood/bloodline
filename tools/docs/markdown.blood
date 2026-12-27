@@ -182,6 +182,9 @@ pub fn render(mut book: Book, text: str) -> Rendered needs { std.sys.Fs } fails 
         } else if line.starts_with("### ") {
             let title = line[4..].clone()
             let anchor = slugify(title)
+            // The same title can come back in another section, and an id must not.
+            let nth: u64 = 1
+            while anchors.contains(anchor) { nth += 1; anchor = "${slugify(title)}-$nth" }
             out.push("<h3 id=\"$anchor\">${inline(mut book, title)}</h3>")
             anchors.push(anchor)
             i += 1

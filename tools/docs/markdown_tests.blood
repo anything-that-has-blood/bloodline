@@ -91,3 +91,18 @@ test "the template takes each value once" {
     assert fill("<{{a}}|{{b}}>", [("a", "{{b}}"), ("b", "2")])? == "<{{b}}|2>"
     assert (try fill("{{c}}", [])) is .Err(_)
 }
+
+test "the changelog becomes a page with links that are checked" {
+    let page = changelog("# Changelog\n\nWhat changed.\n\n## 1.0\n\n- [a](${HOME}start#x) and [b](https://example.com)")?
+    assert page.title == "Changelog"
+    assert page.lead == "What changed."
+    assert page.text == "## 1.0\n\n- [a](start#x) and [b](https://example.com)"
+    assert (try changelog("## 1.0\n\na\n\nb")) is .Err(_)
+}
+
+test "a title that comes back gets an anchor of its own" {
+    let book = Book { regions: Map.new(), used: std.Set.new(), links: [] }
+    provide { std.sys.MemFs } {
+        assert render(mut book, "## 2\n\n### Added\n\n## 1\n\n### Added\n\n### Added")?.anchors == ["added", "added-2", "added-3"]
+    }
+}
