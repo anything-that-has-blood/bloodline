@@ -1,0 +1,48 @@
+/// Runs workers next to a server, in the same process.
+namespace bl.jobs
+
+/// Tells workers to stop. A cancelled task cannot use its database any more, so a worker that was
+/// cancelled could not record that its job is done. This only asks.
+pub struct Stop { priv flag: std.sync.Atomic<bool> }
+
+pub fn Stop.new() -> Stop { Stop { flag: std.sync.Atomic.new(false) } }
+
+pub fn Stop.ask(stop: Stop) { stop.flag.store(true, .SeqCst) }
+
+pub fn Stop.asked(stop: Stop) -> bool { stop.flag.load(.SeqCst) || std.tasks.scope_cancelled() }
+
+/// What one worker thread runs. Implement it as a layer that holds what threads can share, such as
+/// a connection pool, provides the database, and calls [[work_until]]:
+///
+///   pub layer MailWorker(pool: sql.pg.Pool): bl.jobs.Worker needs { std.sys.Net, ... } {
+///       fn work(stop: bl.jobs.Stop) {
+///           provide { sql.pg.Pooled(pool) } { bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions {}, []) { job => deliver(job) } }
+///       }
+///   }
+pub shareable service Worker {
+    fn work(stop: Stop)
+}
+
+/// Runs `body`, usually a server, next to `count` threads that each run [[Worker]]. When `body`
+/// ends or fails, each worker finishes the job it is running, puts back the ones it has not
+/// started, and stops. Provide `std.tasks.PoolTasks` for the threads.
+@inline
+pub fn with_workers<R>(count: u64, body: () -> R from { body } fails E) -> R needs { Worker, std.tasks.Tasks } fails { E } {
+    let stop = Stop.new()
+    scope {
+        let running = fork { run_workers(count, stop) }
+        defer {
+            Stop.ask(stop)
+            std.tasks.Task.join_ok(move running)
+        }
+        body()?
+    }
+}
+
+priv fn run_workers(count: u64, stop: Stop) needs { Worker, std.tasks.Tasks } {
+    scope {
+        let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..count { workers.push(fork { Worker.work(stop) }) }
+        for worker in move workers { std.tasks.Task.join_ok(move worker) }
+    }
+}

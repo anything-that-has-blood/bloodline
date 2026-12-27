@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs jobs on SQLite and on a PostgreSQL of its own while workers are killed at random, and checks that every job ran.
+# Before that, it checks that a server with workers in its process stops without losing or holding a job.
 #   scripts/jobs.sh <the built jobstrial.main> [jobs] [seconds between kills] [port]
 set -eu
 app=$1 count=${2:-20000} pause=${3:-0.3} port=${4:-5495}
@@ -34,12 +35,36 @@ trial() {
     wait 2>/dev/null || true
     local said; said=$("$app" "$db" report)
     case "$said" in
-        "different=$count runs="*" waiting=0 failed=0") ;;
+        "different=$count runs="*" waiting=0 failed=0 held=0") ;;
         *) echo "FAILED: $name: $said"; exit 1 ;;
     esac
     local runs=${said#*runs=}; runs=${runs%% *}
     echo "ok: $name ran $count jobs, $((runs - count)) of them twice, while $kills workers were killed, in $((SECONDS - start)) s"
 }
 
+# A server with two workers in its process gets SIGTERM while they run jobs of 0.4 seconds each. The two
+# jobs that run have to finish, and no other job may be left borrowed.
+stops() {
+    local name=$1 db=$2 http=5311 pid code=0 said ran left
+    while (exec 3<>"/dev/tcp/127.0.0.1/$http") 2>/dev/null; do http=$((http + 1)); done
+    "$app" "$db" slow 40
+    "$app" "$db" serve "$http" 2>"$tmp/serve.log" & pid=$!; pids=("$pid")
+    for _ in $(seq 100); do curl -s -m 1 "http://127.0.0.1:$http/" >"$tmp/answer" && break; sleep 0.05; done
+    [ "$(cat "$tmp/answer")" = hello ] || { echo "FAILED: $name: no answer next to the workers"; cat "$tmp/serve.log"; exit 1; }
+    sleep 1
+    kill -TERM "$pid"
+    for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+    kill -0 "$pid" 2>/dev/null && { echo "FAILED: $name: the server still runs 5 seconds after SIGTERM"; exit 1; }
+    wait "$pid" || code=$?
+    [ "$code" -eq 0 ] || { echo "FAILED: $name: SIGTERM ended the server with $code"; cat "$tmp/serve.log"; exit 1; }
+    said=$("$app" "$db" report)
+    ran=${said#*runs=}; ran=${ran%% *}; left=${said#*waiting=}; left=${left%% *}
+    [ "$ran" -ge 3 ] && [ "$said" = "different=$ran runs=$ran waiting=$((40 - ran)) failed=0 held=0" ] || { echo "FAILED: $name: after SIGTERM: $said"; exit 1; }
+    echo "ok: $name server stopped after $ran jobs and put the other $left back"
+}
+
+stops SQLite "$tmp/stop.db"
+"$bin/createdb" -h 127.0.0.1 -p "$port" -U postgres stop
+stops PostgreSQL "postgres://postgres@127.0.0.1:$port/stop?sslmode=disable"
 trial SQLite "$tmp/jobs.db"
 trial PostgreSQL "postgres://postgres@127.0.0.1:$port/postgres?sslmode=disable"

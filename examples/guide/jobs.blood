@@ -58,6 +58,42 @@ pub fn work(url: str) needs { std.sys.Host, Mailer } fails { sql.Error, schedule
 }
 // docs: end
 
+/// Stands in for a client of a mail service.
+priv layer LogMailer: Mailer needs { std.sys.Stdio } {
+    fn send(to: str, subject: str) -> Result<(), str> {
+        std.sys.Stdio.eprintln("$to: $subject")
+        .Ok(())
+    }
+}
+
+priv layer App: bl.Web {
+    fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.text(200, "ok") }
+}
+
+// docs: jobs-worker
+pub layer MailWorker(pool: sql.pg.Pool): bl.jobs.Worker needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
+} {
+    fn work(stop: bl.jobs.Stop) {
+        provide { sql.pg.Pooled(pool), LogMailer } {
+            bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions {}, []) { job => deliver(job) }
+        }
+    }
+}
+// docs: end
+
+// docs: jobs-serve
+pub fn main() needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.RouteConflict } {
+    let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
+    let pool = sql.pg.Pool.open_url(url)?
+    defer sql.pg.Pool.close(move pool)
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, sql.pg.Pooled(pool), MailWorker(pool), App } {
+        let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
+        bl.jobs.with_workers(2) { bl.server.serve(8080)? }
+    }
+}
+// docs: end
+
 /// Keeps what was sent in a table, and fails while it is told to.
 priv service Outbox {
     fn sent() -> Vec<str>

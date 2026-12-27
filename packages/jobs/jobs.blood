@@ -135,12 +135,21 @@ priv fn short(reason: str) -> str {
 /// it borrowed. A job whose handler returns `.Err` is tried again later, and is set aside as
 /// failed after its last attempt.
 pub fn run_once<J: Job + std.Json>(options: WorkOptions, handle: J -> Result<(), str> from { handle }) -> u64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    run_batch<J>(Stop.new(), options, handle)?
+}
+
+priv fn run_batch<J: Job + std.Json>(stop: Stop, options: WorkOptions, handle: J -> Result<(), str> from { handle }) -> u64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let now = now_ms()
     let lease = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail .Internal })
     let taken = take(Job.queue<J>(), lease, now, options)?
     // The database returns them in no particular order.
     taken.sort_by { a, b => if a.priority != b.priority { b.priority.cmp(a.priority) } else if a.run_at_ms != b.run_at_ms { a.run_at_ms.cmp(b.run_at_ms) } else { a.id.cmp(b.id) } }
-    for t in taken {
+    for at in 0..taken.len() {
+        let t = taken[at]
+        if stop.asked() {
+            give_back(taken[at..], lease)?
+            return at
+        }
         // If the jobs before this one took a quarter of the loan, it starts again. If it is gone,
         // another worker has the job.
         let late = now_ms() - now > options.lease_ms / 4
@@ -165,14 +174,40 @@ pub fn run_once<J: Job + std.Json>(options: WorkOptions, handle: J -> Result<(),
     taken.len()
 }
 
-/// Adds the recurring jobs in `crons` when they are due, and runs jobs until the task is cancelled. When the queue is empty or the database does not
-/// answer, it waits for `options.poll_ms`.
+/// Puts back jobs that were borrowed but not started, so that they do not wait for the end of the loan.
+priv fn give_back(rest: [Taken], lease: str) needs { sql.Db } fails { sql.Error } {
+    for t in rest {
+        let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = 0, attempts = attempts - 1 WHERE id = ? AND lease_id = ?", [sql.text(t.id), sql.text(lease)])?
+    }
+}
+
+/// How long a worker sleeps before it looks again whether it has to stop.
+priv const NAP_MS: i64 = 100
+
+priv fn wait(stop: Stop, ms: i64) needs { std.sys.Clock } {
+    let left = ms
+    while left > 0 && !stop.asked() {
+        let nap = std.num.min(left, NAP_MS)
+        std.sys.Clock.sleep(std.time.millis(nap))
+        left -= nap
+    }
+}
+
+/// Adds the recurring jobs in `crons` when they are due, and runs jobs until the task is
+/// cancelled. When the queue is empty or the database does not answer, it waits for
+/// `options.poll_ms`.
 pub fn work<J: Job + std.Json>(options: WorkOptions, crons: [Cron<J>], handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    work_until<J>(Stop.new(), options, crons, handle)
+}
+
+/// Like [[work]], until `stop` is asked. The job that runs at that time is finished, and borrowed
+/// jobs that have not started are put back. Call it in a [[Worker]].
+pub fn work_until<J: Job + std.Json>(stop: Stop, options: WorkOptions, crons: [Cron<J>], handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } {
     loop {
-        if std.tasks.scope_cancelled() { break }
+        if stop.asked() { break }
         let _ = (try add_due<J>(crons)).ok()
-        let done: Result<u64, sql.Error> = try run_once<J>(options, handle)
-        if !(done is .Ok(n) && n > 0) { std.sys.Clock.sleep(std.time.millis(options.poll_ms)) }
+        let done: Result<u64, sql.Error> = try run_batch<J>(stop, options, handle)
+        if !(done is .Ok(n) && n > 0) { wait(stop, options.poll_ms) }
     }
 }
 

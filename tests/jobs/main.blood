@@ -1,12 +1,14 @@
 /// jobstrial <database> fill <count>     adds that many jobs
 /// jobstrial <database> work             runs jobs until none is left
+/// jobstrial <database> slow <count>     adds that many jobs that take 0.4 seconds each
+/// jobstrial <database> serve <port>     serves HTTP, with two workers in the same process
 /// jobstrial <database> report           prints how many different jobs ran, how many runs there were, and what is left
 ///
 /// <database> is a PostgreSQL address or the path of an SQLite file.
 namespace jobstrial
 
 @derive(std.Json)
-priv enum Trial { Count { n: i64 } }
+priv enum Trial { Count { n: i64 }, Slow { n: i64 } }
 
 impl bl.jobs.Job for Trial { fn queue() -> str { "trial" } }
 
@@ -24,16 +26,24 @@ priv fn tables() -> bl.db.Migrations {
     }
 }
 
-priv fn fill(count: i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+priv fn fill(count: i64, slow: bool) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
     let n: i64 = 0
     while n < count {
         let end = std.num.min(n + 500, count)
         sql.tx_write() { mut t =>
             provide { sql.InTx(t.id()) } {
-                while n < end { let _ = bl.jobs.push(Trial.Count { n })?; n += 1 }
+                while n < end { let _ = bl.jobs.push(if slow { Trial.Slow { n } } else { Trial.Count { n } })?; n += 1 }
             }
         }?
+    }
+}
+
+priv fn record(job: Trial) -> Result<(), str> needs { sql.Db } {
+    let n = match job { .Count { n } => n, .Slow { n } => { nap(400); n } }
+    match (try sql.exec("INSERT INTO trial_runs (n) VALUES (?)", [sql.int(n)])) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(std.text.show(e))
     }
 }
 
@@ -41,14 +51,7 @@ priv fn fill(count: i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails {
 priv fn work() needs { sql.Db, std.sys.Clock, std.sys.Random } {
     let options = bl.jobs.WorkOptions { batch: 20, lease_ms: 2_000 }
     loop {
-        let ran: Result<u64, sql.Error> = try bl.jobs.run_once<Trial>(options) { job =>
-            match job {
-                .Count { n } => match (try sql.exec("INSERT INTO trial_runs (n) VALUES (?)", [sql.int(n)])) {
-                    .Ok(_) => .Ok(())
-                    .Err(e) => .Err(std.text.show(e))
-                }
-            }
-        }
+        let ran: Result<u64, sql.Error> = try bl.jobs.run_once<Trial>(options) { job => record(job) }
         match ran {
             .Ok(count) => if count > 0 { continue }
             // Another process is writing. Counting the queue now would only add to the wait.
@@ -63,25 +66,66 @@ priv fn report() -> str needs { sql.Db } fails { sql.Error } {
     let different = sql.scalar<i64>("SELECT count(DISTINCT n) FROM trial_runs", [])?
     let runs = sql.scalar<i64>("SELECT count(*) FROM trial_runs", [])?
     let failed = bl.jobs.failed<Trial>(1_000_000)?.len()
-    "different=$different runs=$runs waiting=${bl.jobs.waiting<Trial>()?} failed=$failed"
+    let held = sql.scalar<i64>("SELECT count(*) FROM bl_jobs WHERE lease_until_ms > 0 OR attempts > 0", [])?
+    "different=$different runs=$runs waiting=${bl.jobs.waiting<Trial>()?} failed=$failed held=$held"
 }
 
 priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, sql.Error } {
     match args[1] {
-        "fill" => fill(std.num.parse_i64(args[2]) ?? 0)?
+        "fill" => fill(std.num.parse_i64(args[2]) ?? 0, false)?
+        "slow" => fill(std.num.parse_i64(args[2]) ?? 0, true)?
         "work" => work()
         "report" => say(report()?)
         _ => fail std.sys.io(.Invalid, args[1])
     }
 }
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+priv layer Hello: bl.Web {
+    fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.text(200, "hello") }
+}
+
+/// The default loan of 5 minutes, so that a job which is not put back is still held at the end.
+priv fn work_beside(stop: bl.jobs.Stop) needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    bl.jobs.work_until<Trial>(stop, bl.jobs.WorkOptions { poll_ms: 200 }, []) { job => record(job) }
+}
+
+priv layer OnPostgres(pool: sql.pg.Pool): bl.jobs.Worker needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    fn work(stop: bl.jobs.Stop) { provide { sql.pg.Pooled(pool) } { work_beside(stop) } }
+}
+
+priv layer OnShared(shared: bl.db.Shared): bl.jobs.Worker needs { std.sys.Clock, std.sys.Random } {
+    fn work(stop: bl.jobs.Stop) { provide { bl.db.FromShared(shared) } { work_beside(stop) } }
+}
+
+priv fn serve(args: [str]) needs { std.sys.Host, bl.jobs.Worker, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    let port = std.num.parse_u16(args[2]) ?? 0
+    provide { bl.Log.Stderr, Hello } {
+        bl.jobs.with_workers(2) { bl.server.serve(port)? }
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
     let args = std.os.args()
+    let serves = args[1] == "serve"
     if args[0].starts_with("postgres") {
         let pool = sql.pg.Pool.open_url(args[0])?
         defer sql.pg.Pool.close(move pool)
+        if serves {
+            provide { std.tasks.PoolTasks, OnPostgres(pool) } { serve(args)? }
+            return
+        }
         provide { sql.pg.Pooled(pool) } { run(args)? }
-    } else {
-        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { run(args)? }
+        return
+    }
+    provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } {
+        if serves {
+            provide { std.tasks.PoolTasks } {
+                bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+                    provide { OnShared(shared) } { serve(args)? }
+                }
+            }
+            return
+        }
+        run(args)?
     }
 }

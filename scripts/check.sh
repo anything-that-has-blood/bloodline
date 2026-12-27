@@ -23,7 +23,7 @@ if [ "$part" != tests ]; then
     # groups with a store each were no faster on a CI machine. CI keeps the store between runs.
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
-    for entry in hello.main settings.main processes.main workers.main database.main crashy.main dbtrial.main authtrial.main jobstrial.main login.main soak.main api.main tasks.main docs.main docsite.main speed.main; do
+    for entry in hello.main settings.main processes.main workers.main database.main crashy.main dbtrial.main authtrial.main jobstrial.main jobs.main login.main soak.main api.main tasks.main docs.main docsite.main speed.main; do
         blood build "$entry" -o "$out/${entry%.main}"
     done
 

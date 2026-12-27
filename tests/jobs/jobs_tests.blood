@@ -195,3 +195,79 @@ test "bl.jobs.a changed expression replaces the time that was planned" {
         assert (try bl.jobs.cron("tidy", "61 * * * *", Mail.Reminder { id: 1 })) is .Err(_)
     }
 }
+
+test "bl.jobs.a worker that has to stop finishes its job and puts the others back" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+        let result: std.sync.Atomic<i64> = std.sync.Atomic.new(-1)
+        let started = std.sync.WaitFlag.new()
+        let stop = bl.jobs.Stop.new()
+        scope {
+            let worker = fork {
+                let _: Result<(), sql.Error> = try {
+                    provide { sql.sqlite.Memory } {
+                        let _ = bl.db.migrate([bl.jobs.migrations()])?
+                        for id in [1i64, 2, 3] { let _ = bl.jobs.push(Mail.Reminder { id })? }
+                        let seen: i64 = 0
+                        bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions {}, []) { _job =>
+                            seen += 1
+                            started.notify_all()
+                            // The first job runs until the worker is told to stop.
+                            while !stop.asked() { std.sys.Clock.sleep(std.time.millis(1)) }
+                            .Ok(())
+                        }
+                        let held = sql.scalar<i64>("SELECT count(*) FROM bl_jobs WHERE lease_until_ms > 0 OR attempts > 0", [])?
+                        // One that ran, two that wait, none that is borrowed or lost an attempt.
+                        result.store(seen * 100 + bl.jobs.waiting<Mail>()? * 10 + held, .SeqCst)
+                    }
+                }
+            }
+            let _ = started.wait_timeout(5_000_000_000)
+            stop.ask()
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert result.load(.SeqCst) == 120
+    }
+}
+
+priv shareable service Count {
+    fn add()
+    fn get() -> u64
+}
+
+priv layer Counted: Count {
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn add() { let _ = n.fetch_add(1, .SeqCst) }
+    fn get() -> u64 { n.load(.SeqCst) }
+}
+
+/// Counts that it started and, once it is told to stop, that it ended.
+priv layer Patient: bl.jobs.Worker needs { Count, std.sys.Clock } {
+    fn work(stop: bl.jobs.Stop) {
+        Count.add()
+        while !stop.asked() { std.sys.Clock.sleep(std.time.millis(1)) }
+        Count.add()
+    }
+}
+
+priv fn started(want: u64) needs { Count, std.sys.Clock } {
+    while Count.get() < want { std.sys.Clock.sleep(std.time.millis(1)) }
+}
+
+priv fn failing() -> bool needs { bl.jobs.Worker, Count, std.sys.Clock, std.tasks.Tasks } fails { sql.Error } {
+    bl.jobs.with_workers(2) {
+        started(2)
+        if Count.get() > 0 { fail sql.Error.Connection }
+        true
+    }
+}
+
+test "bl.jobs.workers stop when the server next to them ends or fails" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, Counted, Patient } {
+        assert bl.jobs.with_workers<u64>(3) { started(3); 7 } == 7
+        assert Count.get() == 6
+    }
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, Counted, Patient } {
+        assert (try failing()) is .Err(_)
+        assert Count.get() == 4
+    }
+}

@@ -106,7 +106,7 @@ Elixir gets this right with two small agreements: a plug is a function around a 
 | a layer for `provide` | `bl.auth.Live(config)` | application config |
 | a function around the request, which can answer its own routes | `bl.auth.routes(req) { req => ... }` | a plug |
 | its tables | `bl.auth.migrations()` | Ecto migrations |
-| its background work, for the supervisor | `bl.jobs.worker()` | a child spec |
+| its background work, next to the server | `bl.jobs.with_workers(2) { ... }` | a child spec |
 | a health check for `/readyz` | `bl.db.health()` | |
 | its settings, checked at startup | `bl.auth.config(url, providers)` | runtime config |
 | a pretend version for tests | `bl.auth.Fake` | the Ecto sandbox |
@@ -283,7 +283,7 @@ bl.jobs.push_with(Mail.Reminder { user }, bl.jobs.PushOptions { delay_ms: 3 * 86
 - **Priorities, delays and cron** (done). Only one process starts each cron run. **Limits per queue** (to do).
 - **Several workers at once** (done): `FOR UPDATE SKIP LOCKED` on PostgreSQL. SQLite allows one writer, so workers take small batches in turn. Blood's SQLite reads the whole table for an `UPDATE` with a subquery, and sorts the whole queue for an `ORDER BY` next to other conditions. So there the jobs are read from an index that has them in starting order, and marked in the same transaction. With a million jobs in the queue this raised one worker from 50 to 6,500 jobs per second.
 - **Email links** (to do) are the first real use: `bl.auth.email` sends a link that works once and for 15 minutes. Only a hash of it is stored. The link opens a page with a button, because mail scanners open links by themselves. Asking for one gives the same answer whether or not the address has an account, and is rate limited. Blood has no SMTP client, so mail goes out through the HTTP API of a service such as Resend or Postmark, from the `bl.mail` package, which tests replace.
-- **Run them** as processes of their own (done: `bl.jobs.work`), or inside the web server for a small app (to do: a helper that starts workers next to `serve`).
+- **Run them** as processes of their own (done: `bl.jobs.work`), or on threads inside the web server for a small app (done: `bl.jobs.with_workers`). When the server stops, a worker finishes its job and puts back those it has not started. This needs a signal of its own: a cancelled task cannot use its database any more, so the finished job could not be removed and would run twice. `scripts/jobs.sh` checks it on both databases.
 
 **Done when** workers are killed at random while a million jobs run, on both databases, and every job has finished at least once. Not reached yet: with 100,000 jobs on each database every job ran, while 459 workers were killed on SQLite and 123 on PostgreSQL. The run with a million jobs is still to do. On SQLite, the other workers wait for the lock of the file after a writer was killed, so that run needs a longer pause between kills.
 

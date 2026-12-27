@@ -49,6 +49,8 @@ A handler receives the job and returns `.Ok(())`, or `.Err` with the reason. The
 ```blood jobs-work
 ```
 
+This runs the jobs in a process of their own. A small application can run them [inside the web server](jobs#inside-the-web-server) instead.
+
 ## Delivery
 
 A worker leases a job for `lease_ms`, 5 minutes by default, and deletes it after the handler returns `.Ok`. If the worker crashes before that, the job stays in the table, and another worker runs it when the lease expires.
@@ -85,6 +87,33 @@ A queue holds jobs of one type. If a worker reads a stored job that does not mat
 On PostgreSQL, workers lease jobs with `FOR UPDATE SKIP LOCKED`, so they do not wait for each other. SQLite allows one writer at a time, so its workers take turns, and more workers do not add throughput. If a worker process is killed during a write, the others can wait up to `busy_ms` for the file lock.
 
 On an M4 Pro, one worker on SQLite ran 6,500 small jobs per second with a million jobs in the queue. Four workers on PostgreSQL ran 10,000 per second, with `fsync` off.
+
+## Inside the Web Server
+
+`bl.jobs.with_workers` runs workers on threads next to a server, so that an application with few jobs needs only one process. Implement `bl.jobs.Worker` as a layer that provides what a job needs, and call `bl.jobs.work_until` in it:
+
+```blood jobs-worker
+```
+
+Pass the number of workers, and start the server in the body:
+
+```blood jobs-serve
+```
+
+The layer runs on other threads, so it can only hold services and values that are `shareable`, as with [worker threads](workers#sharing-state-between-requests). For SQLite, open the database with [`bl.db.share`](database#sqlite) and provide `bl.db.FromShared(shared)` in the layer.
+
+- Each worker uses one connection while it queries the database. Add the number of workers to the size of the [connection pool](database#connection-limits).
+- With [multiple processes](processes), every server process starts this number of workers.
+- A handler that computes for a long time takes processor time from requests. Run such jobs in a process of their own.
+- A trap in a handler terminates the server process, as a trap in a request does.
+
+### Shutdown
+
+When the server stops, for example on `SIGTERM`, each worker finishes the job it is running. The jobs that it has leased but not started return to the queue at once and do not lose an attempt.
+
+`with_workers` returns when all workers have stopped, so a long job delays the exit. If the process is killed first, the job runs again when its lease expires. `bl.server.processes` kills a process after 10 seconds by default. Increase its [`stop_ms`](processes#graceful-shutdown) if a handler can take longer.
+
+To stop workers from code of your own, pass a `bl.jobs.Stop` to `work_until` and call `ask` on it. `bl.jobs.work` stops when its task is cancelled, but a cancelled task can no longer use the database: the job that was running cannot be recorded as finished, and runs again when its lease expires.
 
 ## Recurring Jobs
 
