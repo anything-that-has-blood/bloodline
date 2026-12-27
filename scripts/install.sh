@@ -41,6 +41,7 @@ Package {
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", $(from_repo mcp), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.jobs", $(from_repo jobs), caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "bl.profile", $(from_repo profile), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true, allow_callbacks: ["bl_profile_on_signal", "bl_profile_sample"] }
         Dep { name: "mcp", source: .Blood }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -62,7 +63,7 @@ struct Settings {
     port: u16 = 8080,
 }
 
-pub layer App: bl.Web { fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.text(200, "ok") } }
+pub layer App: bl.Web needs { bl.profile.Profiler } { fn respond(req: bl.Req) -> bl.Resp { bl.profile.requests(req) { _ => bl.Resp.text(200, "ok") } } }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, config.Error } {
     let settings = bl.settings.load<Settings>()?
@@ -73,7 +74,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     assert bl.jobs.migrations().owner == "bl_jobs"
     let tools = mcp.Catalog.new() catch { _ => return }
     let _ = try bl.mcp.respond(bl.Req.get("/"), bl.mcp.Server { name: "app", version: "1" }, move tools) { _ => .Unknown }
-    provide { bl.Log.Stderr, App } { bl.server.serve(settings.port)? }
+    provide { bl.Log.Stderr, bl.profile.System, bl.profile.Live(bl.profile.Options {}), App } { bl.server.serve(settings.port)? }
 }
 END
 cd "$tmp/app"

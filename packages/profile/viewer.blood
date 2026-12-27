@@ -1,0 +1,468 @@
+/// The page that shows recordings. The policy of `bl.secure_headers` refuses inline code, so its style and script are
+/// answers of their own.
+namespace bl.profile
+
+priv const PAGE: str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profiles</title>
+<link rel="stylesheet" href="/_profile/view.css">
+<script src="/_profile/view.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Profiles</h1>
+  <form id="record" hidden>
+    <label for="path">Record GET</label>
+    <input id="path" name="path" value="/" autocomplete="off" spellcheck="false">
+    <button>Record</button>
+  </form>
+  <button id="forget" type="button" hidden>Forget key</button>
+</header>
+<p id="message" role="status"></p>
+<form id="unlock" hidden>
+  <label for="key">Profile key</label>
+  <input id="key" type="password" autocomplete="off" required>
+  <button>Open</button>
+  <p>The value of <code>Options.key</code>. It stays in this tab.</p>
+</form>
+<main id="main" hidden>
+  <nav aria-label="Recordings"><ul id="list"></ul></nav>
+  <section id="open" hidden aria-labelledby="name">
+    <div class="title">
+      <h2 id="name"></h2>
+      <p id="about"></p>
+      <button id="download" type="button">Download for speedscope</button>
+    </div>
+    <p id="nosymbols" hidden>This program was built without <code>--symbols</code>, so most functions have no name.</p>
+    <div class="tools">
+      <div role="group" aria-label="View">
+        <button type="button" data-view="time" aria-pressed="true">Time order</button>
+        <button type="button" data-view="merged" aria-pressed="false">Merged</button>
+        <button type="button" data-view="table" aria-pressed="false">Functions</button>
+      </div>
+      <label><input id="own" type="checkbox"> Only app code</label>
+      <input id="search" type="search" placeholder="Find a function" aria-label="Find a function">
+      <button id="reset" type="button">Reset zoom</button>
+      <span id="found" role="status"></span>
+    </div>
+    <div id="chart">
+      <canvas id="canvas" tabindex="0" role="img" aria-label="Flame graph. The Functions view has the same times as a table."></canvas>
+      <div id="tip" hidden></div>
+      <ul class="legend"><li class="app">App</li><li class="lib">Bloodline and packages</li><li class="std">Standard library</li><li class="sys">System, or without a name</li></ul>
+      <p class="help">Click a function to zoom in, Escape to zoom out. Drag or use the arrow keys to move, + and - to zoom.</p>
+    </div>
+    <table id="table" hidden>
+      <thead><tr><th scope="col">Function</th><th scope="col"><button type="button" data-sort="self">Self</button></th><th scope="col"><button type="button" data-sort="total">Total</button></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+  <p id="empty" hidden>No recordings yet. Record a path above, or send a request with the header <code>x-bl-profile</code>.</p>
+</main>
+</body>
+</html>
+"#
+
+priv const STYLE: str = r#":root {
+  color-scheme: light dark;
+  --page: light-dark(#ffffff, #0d0d0d);
+  --panel: light-dark(#f4f4f5, #191716);
+  --line: light-dark(#e2e2e2, #302d2b);
+  --text: light-dark(#1a1a1a, #f1efec);
+  --soft: light-dark(#595959, #a6a29c);
+  --red: light-dark(#b8122c, #ff4a5e);
+  --app: light-dark(#f2a3ad, #9c2c3b);
+  --lib: light-dark(#f0cf96, #75531c);
+  --std: light-dark(#d9d9dc, #45413e);
+  --sys: light-dark(#b9cfe6, #2f4d6b);
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--text); font: 0.9375rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+h1, h2 { margin: 0; font: 650 1.0625rem/1.5 var(--mono); overflow-wrap: anywhere; }
+p { margin: 0; }
+code { font-family: var(--mono); font-size: 0.9em; }
+button, input { height: 2.25rem; padding: 0 0.75rem; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 0; }
+button { cursor: pointer; }
+button:hover, input:hover { border-color: var(--soft); }
+input[type="checkbox"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--red); }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; padding: 0.75rem 1.5rem; border-bottom: 1px solid var(--line); }
+header h1 { margin-right: auto; }
+header form { display: flex; align-items: center; gap: 0.5rem; }
+header input { width: 16rem; font-family: var(--mono); }
+#message { padding: 0.75rem 1.5rem; color: var(--red); }
+#message:empty { display: none; }
+#unlock { display: grid; gap: 0.5rem; max-width: 24rem; padding: 1.5rem; }
+#unlock p, .help, #about, #found { color: var(--soft); }
+main { display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
+nav { border-right: 1px solid var(--line); min-height: calc(100vh - 3.8rem); }
+nav ul { margin: 0; padding: 0; list-style: none; }
+nav a { display: block; padding: 0.625rem 1.5rem; color: var(--text); text-decoration: none; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+nav a:hover, nav a[aria-current] { background: var(--panel); }
+nav a[aria-current] { font-weight: 600; }
+nav small { display: block; color: var(--soft); font-size: 0.8125rem; font-weight: 400; }
+#open { padding: 1rem 1.5rem 2rem; min-width: 0; }
+#empty { padding: 1.5rem; }
+.title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.title button { margin-left: auto; }
+#nosymbols { margin-top: 0.75rem; padding: 0.625rem 0.75rem; border: 1px solid var(--red); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; margin: 1rem 0; }
+.tools [role="group"] { display: flex; }
+.tools [role="group"] button + button { border-left: 0; }
+.tools button[aria-pressed="true"] { background: var(--text); color: var(--page); border-color: var(--text); }
+.tools label { display: flex; align-items: center; gap: 0.5rem; }
+#chart { position: relative; }
+#canvas { display: block; width: 100%; cursor: pointer; touch-action: pan-y; }
+#tip { position: absolute; z-index: 1; max-width: 32rem; padding: 0.5rem 0.75rem; background: var(--page); border: 1px solid var(--soft); pointer-events: none; overflow-wrap: anywhere; }
+#tip b { display: block; font: 600 0.875rem/1.5 var(--mono); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 1rem 0 0.25rem; padding: 0; list-style: none; }
+.legend li::before { content: ""; display: inline-block; width: 0.75rem; height: 0.75rem; margin-right: 0.5rem; background: var(--app); }
+.legend .lib::before { background: var(--lib); }
+.legend .std::before { background: var(--std); }
+.legend .sys::before { background: var(--sys); }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 0.375rem 0.75rem; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+td:first-child { font-family: var(--mono); font-size: 0.875rem; }
+th button { height: auto; padding: 0; background: none; border: 0; font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
+th[aria-sort] button { color: var(--red); }
+td small { display: inline-block; width: 3.75rem; color: var(--soft); font-size: inherit; }
+@media (max-width: 52rem) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  nav { min-height: 0; max-height: 12rem; overflow: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  header form { flex: 1 1 100%; }
+  header input { flex: 1; width: auto; min-width: 0; }
+}
+"#
+
+priv const SCRIPT: str = r##"const $ = (id) => document.getElementById(id)
+const HEADER = "x-bl-profile"
+const ROW = 21
+let key = sessionStorage.getItem(HEADER) || ""
+let recording = null // { about, doc }
+let view = "time", sort = "self", query = ""
+let bars = [], depth = 0, total = 1 // what the chart shows
+let from = 0, to = 1 // the part of it that is visible
+let rects = []
+
+const time = (us) => us >= 1e6 ? (us / 1e6).toFixed(2) + " s" : us >= 1000 ? (us / 1000).toFixed(us >= 1e5 ? 0 : 2) + " ms" : us.toFixed(0) + " µs"
+const percent = (us) => (100 * us / total).toFixed(1) + "%"
+const say = (text) => { $("message").textContent = text }
+const element = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e }
+
+const kind = (name) => /^(bl|http)\./.test(name) ? "lib" : /^std\./.test(name) ? "std" : name.includes(".") ? "app" : "sys"
+
+async function get(path) {
+  const answer = await fetch(path, { headers: { [HEADER]: key }, cache: "no-store" })
+  if (answer.status === 401) { lock("This is not the key."); throw new Error("locked") }
+  if (!answer.ok) throw new Error("The server answered " + answer.status + ".")
+  return answer.json()
+}
+
+function lock(why) {
+  key = ""
+  sessionStorage.removeItem(HEADER)
+  for (const id of ["main", "record", "forget"]) $(id).hidden = true
+  $("unlock").hidden = false
+  $("key").focus()
+  say(why)
+}
+
+async function refresh() {
+  const all = await get("/_profile/list")
+  $("unlock").hidden = true
+  for (const id of ["main", "record", "forget"]) $(id).hidden = false
+  $("empty").hidden = all.length > 0
+  $("list").replaceChildren(...all.map((about) => {
+    const link = element("a", about.name)
+    link.href = "#" + about.id
+    link.append(element("small", time(about.took_us) + " · " + about.status + " · " + new Date(about.at).toLocaleString()))
+    const item = document.createElement("li")
+    item.append(link)
+    return item
+  }))
+  const id = location.hash.slice(1) || (all[0] && all[0].id)
+  if (id) await open(id, all.find((about) => about.id === id))
+}
+
+async function open(id, about) {
+  if (!about) { $("open").hidden = true; say("This recording was deleted."); return }
+  const doc = await get("/_profile/" + id + ".json")
+  recording = { about, doc }
+  say("")
+  $("open").hidden = false
+  for (const link of $("list").querySelectorAll("a")) link.hash === "#" + id ? link.setAttribute("aria-current", "true") : link.removeAttribute("aria-current")
+  $("name").textContent = about.name
+  $("about").textContent = time(about.took_us) + ", status " + about.status + ", " + about.samples + (about.samples === 1 ? " sample" : " samples")
+  $("nosymbols").hidden = about.symbols
+  document.title = about.name + " - Profiles"
+  build()
+}
+
+// The samples as stacks of names. Without the frames of others, their time belongs to the function that called them.
+function stacks() {
+  const profile = recording.doc.profiles[0]
+  const names = recording.doc.shared.frames.map((frame) => frame.name)
+  const own = $("own").checked
+  return profile.samples.map((sample, i) => ({
+    names: sample.map((frame) => names[frame]).filter((name) => !own || kind(name) === "app"),
+    weight: profile.weights[i],
+  }))
+}
+
+function build() {
+  const all = stacks()
+  total = all.reduce((sum, stack) => sum + stack.weight, 0) || 1
+  bars = view === "merged" ? merged(all) : inOrder(all)
+  depth = bars.reduce((most, bar) => Math.max(most, bar.depth + 1), 1)
+  from = 0
+  to = total
+  $("chart").hidden = view === "table"
+  $("reset").hidden = view === "table"
+  $("table").hidden = view !== "table"
+  if (view === "table") fill(all)
+  search()
+}
+
+// One bar for a call, from the first sample that has it to the last one in a row.
+function inOrder(all) {
+  const out = []
+  let open = [], at = 0
+  for (const { names, weight } of all) {
+    let same = 0
+    while (same < open.length && same < names.length && open[same].name === names[same]) same++
+    open = open.slice(0, same)
+    for (let i = same; i < names.length; i++) {
+      const bar = { name: names[i], depth: i, start: at, end: at, self: 0 }
+      out.push(bar)
+      open.push(bar)
+    }
+    at += weight
+    for (const bar of open) bar.end = at
+    if (open.length) open[open.length - 1].self += weight
+  }
+  return out
+}
+
+// One bar for all calls with the same callers, the longest first.
+function merged(all) {
+  const root = { children: new Map(), time: 0 }
+  for (const { names, weight } of all) {
+    let node = root
+    for (const name of names) {
+      if (!node.children.has(name)) node.children.set(name, { name, children: new Map(), time: 0, self: 0 })
+      node = node.children.get(name)
+      node.time += weight
+    }
+    if (node !== root) node.self += weight
+  }
+  const out = []
+  const place = (node, depth, at) => {
+    for (const child of [...node.children.values()].sort((a, b) => b.time - a.time)) {
+      out.push({ name: child.name, depth, start: at, end: at + child.time, self: child.self })
+      place(child, depth + 1, at)
+      at += child.time
+    }
+  }
+  place(root, 0, 0)
+  return out
+}
+
+// Self is the time in the function, total also the time in what it called. A recursive one counts once.
+function functions(all) {
+  const found = new Map()
+  for (const { names, weight } of all) {
+    for (const name of new Set(names)) {
+      if (!found.has(name)) found.set(name, { name, self: 0, total: 0 })
+      found.get(name).total += weight
+    }
+    if (names.length) found.get(names[names.length - 1]).self += weight
+  }
+  return [...found.values()]
+}
+
+function fill(all) {
+  const rows = functions(all).filter((f) => f.name.toLowerCase().includes(query)).sort((a, b) => b[sort] - a[sort] || b.total - a.total)
+  $("rows").replaceChildren(...rows.map((f) => {
+    const row = document.createElement("tr")
+    row.append(element("td", f.name))
+    for (const us of [f.self, f.total]) {
+      const cell = element("td", time(us))
+      cell.append(element("small", percent(us)))
+      row.append(cell)
+    }
+    return row
+  }))
+  for (const button of document.querySelectorAll("[data-sort]")) {
+    button.dataset.sort === sort ? button.parentNode.setAttribute("aria-sort", "descending") : button.parentNode.removeAttribute("aria-sort")
+  }
+}
+
+function search() {
+  query = $("search").value.trim().toLowerCase()
+  if (view === "table") fill(stacks())
+  else draw()
+  if (!query) { $("found").textContent = ""; return }
+  const hit = stacks().reduce((sum, stack) => sum + (stack.names.some((name) => name.toLowerCase().includes(query)) ? stack.weight : 0), 0)
+  $("found").textContent = hit ? time(hit) + " (" + percent(hit) + ")" : "Not found"
+}
+
+// The canvas needs the colors as they are now, light or dark.
+function color(name) {
+  const probe = document.createElement("i")
+  probe.style.color = "var(--" + name + ")"
+  document.body.append(probe)
+  const value = getComputedStyle(probe).color
+  probe.remove()
+  return value
+}
+
+function draw() {
+  if (!recording || view === "table") return
+  const canvas = $("canvas"), scale = devicePixelRatio || 1
+  const width = canvas.clientWidth, height = (depth + 1) * ROW
+  canvas.width = Math.round(width * scale)
+  canvas.height = Math.round(height * scale)
+  canvas.style.height = height + "px"
+  const paint = canvas.getContext("2d")
+  paint.scale(scale, scale)
+  const colors = Object.fromEntries(["app", "lib", "std", "sys", "text", "soft", "line", "page"].map((name) => [name, color(name)]))
+  paint.font = "12px " + getComputedStyle($("name")).fontFamily
+  paint.textBaseline = "middle"
+  const letter = paint.measureText("0").width
+  const x = (at) => (at - from) / (to - from) * width
+
+  const span = to - from
+  const step = [1, 2, 5].flatMap((n) => [0, 1, 2, 3, 4, 5, 6, 7].map((e) => n * 10 ** e)).sort((a, b) => a - b).find((n) => n / span * width > 90) || span
+  paint.fillStyle = colors.soft
+  for (let at = Math.ceil(from / step) * step; at < to; at += step) {
+    paint.fillRect(x(at), 0, 1, ROW - 2)
+    paint.fillText(time(at), x(at) + 5, ROW / 2 - 1)
+  }
+
+  rects = []
+  for (const bar of bars) {
+    if (bar.end <= from || bar.start >= to) continue
+    const left = Math.max(0, x(bar.start)), right = Math.min(width, x(bar.end))
+    const wide = Math.max(right - left - 1, 0.5), top = (bar.depth + 1) * ROW
+    paint.globalAlpha = !query || bar.name.toLowerCase().includes(query) ? 1 : 0.25
+    paint.fillStyle = colors[kind(bar.name)]
+    paint.fillRect(left, top, wide, ROW - 1)
+    rects.push({ bar, left, right: left + Math.max(wide, 2), top })
+    const room = Math.floor((wide - 8) / letter)
+    if (room >= 3) {
+      paint.fillStyle = colors.text
+      paint.fillText(bar.name.length > room ? bar.name.slice(0, room - 1) + "…" : bar.name, left + 4, top + ROW / 2)
+    }
+  }
+  paint.globalAlpha = 1
+}
+
+const barAt = (event) => {
+  const box = $("canvas").getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top
+  return rects.find((rect) => y >= rect.top && y < rect.top + ROW && x >= rect.left && x < rect.right)?.bar
+}
+
+function show(start, end) {
+  const span = Math.min(Math.max(end - start, 1), total)
+  from = Math.min(Math.max(start, 0), total - span)
+  to = from + span
+  draw()
+}
+
+function zoom(factor, share) {
+  const at = from + (to - from) * share, span = (to - from) * factor
+  show(at - span * share, at + span * (1 - share))
+}
+
+let drag = null
+$("canvas").addEventListener("pointerdown", (event) => { drag = { x: event.clientX, from, to, moved: false }; $("canvas").setPointerCapture(event.pointerId) })
+$("canvas").addEventListener("pointermove", (event) => {
+  const tip = $("tip")
+  if (drag && Math.abs(event.clientX - drag.x) > 4) drag.moved = true
+  if (drag && drag.moved) {
+    tip.hidden = true
+    const by = (event.clientX - drag.x) / $("canvas").clientWidth * (drag.to - drag.from)
+    show(drag.from - by, drag.to - by)
+    return
+  }
+  const bar = barAt(event)
+  tip.hidden = !bar
+  if (!bar) return
+  const took = bar.end - bar.start
+  tip.replaceChildren(element("b", bar.name), "Total " + time(took) + " (" + percent(took) + "), self " + time(bar.self))
+  const box = $("chart").getBoundingClientRect()
+  tip.style.left = Math.max(0, Math.min(event.clientX - box.left + 12, box.width - tip.offsetWidth)) + "px"
+  tip.style.top = event.clientY - box.top + 18 + "px"
+})
+$("canvas").addEventListener("pointerup", (event) => {
+  const bar = drag && !drag.moved && barAt(event)
+  drag = null
+  if (bar) show(bar.start, bar.end)
+})
+$("canvas").addEventListener("pointercancel", () => { drag = null })
+$("canvas").addEventListener("pointerleave", () => { $("tip").hidden = true })
+$("canvas").addEventListener("wheel", (event) => {
+  if (!event.ctrlKey && !event.metaKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return // the page scrolls
+  event.preventDefault()
+  const width = $("canvas").clientWidth
+  if (event.ctrlKey || event.metaKey) zoom(Math.exp(event.deltaY / 200), (event.clientX - $("canvas").getBoundingClientRect().left) / width)
+  else { const by = event.deltaX / width * (to - from); show(from + by, to + by) }
+}, { passive: false })
+$("canvas").addEventListener("keydown", (event) => {
+  const by = (to - from) / 10
+  const act = { ArrowLeft: () => show(from - by, to - by), ArrowRight: () => show(from + by, to + by), "+": () => zoom(0.7, 0.5), "=": () => zoom(0.7, 0.5), "-": () => zoom(1 / 0.7, 0.5) }[event.key]
+  if (act) { event.preventDefault(); act() }
+})
+addEventListener("keydown", (event) => { if (event.key === "Escape" && recording) show(0, total) })
+$("reset").addEventListener("click", () => show(0, total))
+
+for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => {
+  view = button.dataset.view
+  for (const other of document.querySelectorAll("[data-view]")) other.setAttribute("aria-pressed", String(other === button))
+  build()
+})
+for (const button of document.querySelectorAll("[data-sort]")) button.addEventListener("click", () => { sort = button.dataset.sort; fill(stacks()) })
+$("own").addEventListener("change", build)
+$("search").addEventListener("input", search)
+$("download").addEventListener("click", () => {
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(recording.doc)], { type: "application/json" }))
+  link.download = recording.about.id + ".speedscope.json"
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+})
+new ResizeObserver(draw).observe($("chart"))
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw)
+
+const failed = (error) => { if (error.message !== "locked") say(error.message) }
+$("unlock").addEventListener("submit", (event) => {
+  event.preventDefault()
+  key = $("key").value
+  $("key").value = ""
+  sessionStorage.setItem(HEADER, key)
+  say("")
+  refresh().catch(failed)
+})
+$("forget").addEventListener("click", () => lock(""))
+$("record").addEventListener("submit", async (event) => {
+  event.preventDefault()
+  const path = $("path").value
+  if (!path.startsWith("/") || path.startsWith("//")) { say("The path must begin with one /."); return }
+  say("")
+  try {
+    const answer = await fetch(path, { headers: { [HEADER]: key }, cache: "no-store" })
+    await answer.arrayBuffer()
+    const id = answer.headers.get(HEADER)
+    if (id === "busy") say("Another request is being recorded. Try again.")
+    else if (!id || id === "failed") say("Nothing was recorded. The log of the server may say why.")
+    else { history.replaceState(null, "", "#" + id); await refresh() }
+  } catch (error) { failed(error) }
+})
+addEventListener("hashchange", () => refresh().catch(failed))
+key ? refresh().catch(failed) : lock("")
+"##

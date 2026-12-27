@@ -1,0 +1,289 @@
+/// Takes samples of one thread from another: where it is, and which functions called that one.
+///
+/// On macOS the thread is suspended for a moment. On Linux it gets a signal, and copies its own registers and stack in
+/// the handler. Both only copy while the thread stands still, and follow the frame pointers afterwards.
+/// Nothing here allocates or takes a lock before the thread runs again: it could hold the one they wait for.
+///
+/// The two threads and the handler share one block of memory, whose address is a number here:
+/// Blood has no type for memory that a signal handler writes to.
+namespace bl.profile
+
+pub shareable extern service Memory {
+    fn alloc(count: u64, size: u64) -> u64 = "calloc";
+    fn free(at: u64) = "free";
+    fn copy(to: u64, from: u64, n: u64) -> u64 = "memcpy";
+    fn load(@ptr mut to: [u64], from: u64, n: u64) -> u64 = "memcpy";
+    fn load_bytes(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy";
+    fn store(to: u64, @ptr from: [u64], n: u64) -> u64 = "memcpy";
+    /// With 0 as the byte and in the first place of `x`, the address of `x`.
+    fn address(@ptr mut x: [u64], byte: i32, n: u64) -> u64 = "memchr";
+    fn length(text: u64) -> u64 = "strlen";
+    fn symbol(at: u64, out: u64) -> i32 = "dladdr";
+}
+
+pub shareable extern service Threads {
+    fn create(id: u64, attributes: u64, start: std.ffi.CFn<fn(u64) -> u64>, arg: u64) -> i32 = "pthread_create";
+    fn join(id: u64, result: u64) -> i32 = "pthread_join";
+    fn pause(us: u32) -> i32 = "usleep";
+}
+
+@target(os = "macos")
+pub shareable extern service Mach {
+    fn this_thread() -> u32 = "mach_thread_self";
+    fn suspend(thread: u32) -> i32 = "thread_suspend";
+    fn resume(thread: u32) -> i32 = "thread_resume";
+    fn state(thread: u32, flavor: i32, out: u64, count: u64) -> i32 = "thread_get_state";
+    fn timebase(out: u64) -> i32 = "mach_timebase_info";
+    fn policy(thread: u32, flavor: i32, values: u64, count: u32) -> i32 = "thread_policy_set";
+    fn executable(out: u64, size: u64) -> i32 = "_NSGetExecutablePath";
+}
+
+@target(os = "linux")
+pub shareable extern service Signals {
+    fn action(signal: i32, new: u64, old: u64) -> i32 = "sigaction";
+    fn call(number: i64, ...a: i64, b: i64, c: i64, d: u64) -> i64 = "syscall";
+    fn sem_init(sem: u64, shared: i32, value: u32) -> i32 = "sem_init";
+    fn sem_wait(sem: u64) -> i32 = "sem_wait";
+    fn this_thread() -> i32 = "gettid";
+    fn this_process() -> i32 = "getpid";
+}
+
+/// All that the handler calls. Each of these is safe in one.
+pub shareable extern service InHandler {
+    fn copy(to: u64, from: u64, n: u64) -> u64 = "memcpy";
+    fn load(@ptr mut to: [u64], from: u64, n: u64) -> u64 = "memcpy";
+    @target(os = "linux") fn post(sem: u64) -> i32 = "sem_post";
+}
+
+/// The addresses of the functions below that the system calls. The first is also a symbol whose place in the file is
+/// known, so it tells where the program was loaded.
+pub shareable extern service Entries {
+    @c_symbol("bl_profile_on_signal")
+    fn on_signal() -> std.ffi.CFn<fn(i32, u64, u64)>;
+    @c_symbol("bl_profile_sample")
+    fn sample() -> std.ffi.CFn<fn(u64) -> u64>;
+}
+
+/// What this package needs from the operating system. Provide it in `main`, before `Live`.
+pub bundle System = { Memory, Threads, Mach, Signals, InHandler, Entries }
+
+/// The deepest stack that is copied. Of a deeper one, the outermost callers are missing.
+priv const STACK: u64 = 262_144
+/// The room for samples, in words. The system only gives memory for what is written.
+priv const ROOM: u64 = 2_097_152
+/// The most functions in one sample.
+priv const DEEPEST: u64 = 512
+priv const SIGPROF: i32 = 27
+
+// The block of memory, in bytes from its start.
+priv const END: u64 = 0 // where the part of the stack ends that belongs to the request
+priv const SEM: u64 = 8 // posted when the thread has copied itself
+priv const STOP: u64 = 40 // 1 when the request is over
+priv const THREAD: u64 = 48
+priv const PROCESS: u64 = 56
+priv const START: u64 = 64
+priv const INTERVAL: u64 = 72
+priv const LIMIT: u64 = 80 // the most samples
+priv const USED: u64 = 88 // how many words of `SAMPLES` are written
+priv const SAMPLER: u64 = 96 // the thread that samples
+priv const INFO: u64 = 128 // what comes with the signal
+priv const REGISTERS: u64 = 256
+priv const REGISTER_BYTES: u64 = 512
+priv const COUNT: u64 = 768
+priv const COPY: u64 = 1024 // the copy of the stack
+/// For each sample its time, the number of its addresses, and these.
+priv const SAMPLES: u64 = 263_168
+
+/// Where the program counter, the frame pointer and the stack pointer are in the registers, in bytes.
+@derive(Copy)
+priv struct Layout { pc: u64, fp: u64, sp: u64 }
+
+priv fn layout() -> Layout {
+    if !std.os.linux() { return Layout { pc: 256, fp: 232, sp: 248 } }
+    match std.os.host_cpu() {
+        .X86_64 => Layout { pc: 168, fp: 120, sp: 160 }
+        .Aarch64 => Layout { pc: 440, fp: 416, sp: 432 }
+    }
+}
+
+/// Copies the registers and the stack of the thread that it interrupts. The signal carries the address of the block.
+@c_fn("bl_profile_on_signal", signal_safe: true)
+@overflow(wrap)
+priv fn on_signal(_signal: i32, info: u64, context: u64) needs { InHandler } {
+    if !std.os.linux() { return }
+    let word: [u64; 1] = [0]
+    let _ = InHandler.load(mut word, info + 24, 8)
+    let block = word[0]
+    if block == 0 { return } // somebody else's signal
+    let _ = InHandler.load(mut word, block + END, 8)
+    let end = word[0]
+    let _ = InHandler.copy(block + REGISTERS, context, REGISTER_BYTES)
+    let _ = InHandler.load(mut word, context + layout().sp, 8)
+    let sp = word[0]
+    if end > sp {
+        let _ = InHandler.copy(block + COPY, sp, if end - sp < STACK { end - sp } else { STACK })
+    }
+    let _ = InHandler.post(block + SEM)
+}
+
+priv fn word_at(at: u64) -> u64 needs { Memory } {
+    let word: [u64; 1] = [0]
+    let _ = Memory.load(mut word, at, 8)
+    word[0]
+}
+
+priv fn set_word(at: u64, value: u64) needs { Memory } {
+    let word: [u64; 1] = [value]
+    let _ = Memory.store(at, word, 8)
+}
+
+/// Lets the thread copy itself, and waits until it has. False if it could not be asked.
+priv fn interrupt(block: u64) -> bool needs { Memory, Signals } {
+    // rt_tgsigqueueinfo, because no function of the C library sends a value to one thread.
+    let number: i64 = if std.os.host_cpu() is .X86_64 { 297 } else { 240 }
+    if Signals.call(number, word_at(block + PROCESS).to_i64(), word_at(block + THREAD).to_i64(), SIGPROF.to_i64(), block + INFO) != 0 { return false }
+    while Signals.sem_wait(block + SEM) != 0 {} // another signal can end the wait early
+    true
+}
+
+/// Copies the registers and the stack of the thread while it is suspended.
+priv fn copy_suspended(block: u64) -> bool needs { Memory, Mach } {
+    let thread = word_at(block + THREAD).to_u32()
+    let end = word_at(block + END)
+    set_word(block + COUNT, 68)
+    if Mach.suspend(thread) != 0 { return false }
+    let failed = Mach.state(thread, 6, block + REGISTERS, block + COUNT) // ARM_THREAD_STATE64
+    if failed == 0 {
+        let sp = word_at(block + REGISTERS + layout().sp)
+        if end > sp { let _ = Memory.copy(block + COPY, sp, if end - sp < STACK { end - sp } else { STACK }) }
+    }
+    let _ = Mach.resume(thread)
+    failed == 0
+}
+
+/// Follows the frame pointers through the copy of the stack, and writes the addresses to `out`, the innermost first.
+/// Gives how many. A pointer that leads out of the copy or backwards ends it.
+@overflow(wrap)
+priv fn walk(block: u64, out: u64) -> u64 needs { Memory } {
+    let place = layout()
+    // The upper bits of an address can hold a signature.
+    let mask: u64 = 0xffff_ffff_ffff
+    let sp = word_at(block + REGISTERS + place.sp)
+    let next = word_at(block + REGISTERS + place.fp)
+    let end = word_at(block + END)
+    let bytes = if end > sp { std.num.min<u64>(end - sp, STACK) } else { 0 }
+    set_word(out, word_at(block + REGISTERS + place.pc) & mask)
+    let count: u64 = 1
+    while count < DEEPEST && next >= sp && next % 8 == 0 && next - sp < bytes && bytes - (next - sp) >= 16 {
+        let at = block + COPY + (next - sp)
+        let back = word_at(at + 8) & mask
+        if back == 0 { break }
+        // Where the caller goes on. One less is still inside of the call, and so in the right function.
+        set_word(out + count * 8, back - 1)
+        count += 1
+        let outer = word_at(at)
+        if outer <= next { break }
+        next = outer
+    }
+    count
+}
+
+/// Otherwise macOS wakes this thread up to milliseconds late, to save energy.
+priv fn wake_on_time(block: u64, interval_us: u32) needs { Memory, Mach } {
+    let scratch = block + INFO
+    if Mach.timebase(scratch) != 0 { return }
+    let base = word_at(scratch) // two numbers of 32 bits: the numerator and the denominator
+    let numerator = std.num.max<u64>(base & 0xffff_ffff, 1)
+    let ticks = std.num.min<u64>(interval_us.to_u64() * 1000 * (base >> 32) / numerator, 0xffff_ffff)
+    // The period, the work in it, by when it must be done, and that it may be interrupted.
+    set_word(scratch, ticks | ((ticks / 5) << 32))
+    set_word(scratch + 8, ticks | (1u64 << 32))
+    let _ = Mach.policy(Mach.this_thread(), 2, scratch, 4) // THREAD_TIME_CONSTRAINT_POLICY
+}
+
+/// The thread that samples, until `STOP` is set.
+@c_fn("bl_profile_sample")
+@overflow(wrap)
+priv fn sample(block: u64) -> u64 needs { Memory, Threads, Mach, Signals } {
+    let start = word_at(block + START)
+    let interval = word_at(block + INTERVAL).to_u32()
+    let left = word_at(block + LIMIT)
+    if !std.os.linux() { wake_on_time(block, interval) }
+    let used: u64 = 0
+    while left > 0 && word_at(block + STOP) == 0 && used + DEEPEST + 2 <= ROOM {
+        let at = std.perf.now_ns() - start
+        if (if std.os.linux() { interrupt(block) } else { copy_suspended(block) }) {
+            let out = block + SAMPLES + used * 8
+            let count = walk(block, out + 16)
+            set_word(out, at)
+            set_word(out + 8, count)
+            used += count + 2
+        }
+        left -= 1
+        let _ = Threads.pause(interval)
+    }
+    set_word(block + USED, used)
+    0
+}
+
+/// Sets the handler. Only for Linux.
+priv fn install_handler() -> bool needs { Memory, Signals, InHandler, Entries } {
+    let action = std.Vec.filled<u64>(19, 0)
+    action[0] = std.ffi.CFn.raw(Entries.on_signal())
+    action[17] = 0x1000_0004 // SA_RESTART and SA_SIGINFO
+    let at = Memory.alloc(1, 152)
+    if at == 0 { return false }
+    let _ = Memory.store(at, action, 152)
+    let done = Signals.action(SIGPROF, at, 0)
+    Memory.free(at)
+    done == 0
+}
+
+/// Where a thread was at one moment.
+priv struct Sample {
+    /// Nanoseconds since the start.
+    at: u64
+    /// The innermost function first.
+    chain: Vec<u64>
+}
+
+/// Starts to sample the calling thread. Everything that the request calls is on the stack below the address `end`.
+/// Gives the block for `stop_sampling`, or 0 if the system does not allow it.
+priv fn start_sampling(end: u64, options: Options) -> u64 needs { System } {
+    if false { on_signal(0, 0, 0); let _ = sample(0) } // keeps them in the program
+    let block = Memory.alloc(1, SAMPLES + ROOM * 8)
+    if block == 0 { return 0 }
+    let linux = std.os.linux()
+    if linux && (Signals.sem_init(block + SEM, 0, 0) != 0 || !install_handler()) { Memory.free(block); return 0 }
+    let process = if linux { Signals.this_process().to_u64() } else { 0 }
+    set_word(block + END, end)
+    set_word(block + THREAD, if linux { Signals.this_thread().to_u64() } else { Mach.this_thread().to_u64() })
+    set_word(block + PROCESS, process)
+    set_word(block + INTERVAL, options.interval_us)
+    set_word(block + LIMIT, options.samples)
+    // siginfo_t: the signal, SI_QUEUE as its code, who sent it, and the value.
+    let _ = Memory.store(block + INFO, [SIGPROF.to_u64(), 0xffff_ffff, process, block], 32)
+    set_word(block + START, std.perf.now_ns())
+    if Threads.create(block + SAMPLER, 0, Entries.sample(), block) != 0 { Memory.free(block); return 0 }
+    block
+}
+
+/// The samples, and how long the recording took in nanoseconds.
+priv fn stop_sampling(block: u64) -> (Vec<Sample>, u64) needs { System } {
+    let took = std.perf.now_ns() - word_at(block + START)
+    set_word(block + STOP, 1)
+    let _ = Threads.join(word_at(block + SAMPLER), 0)
+    let used = word_at(block + USED)
+    let samples: Vec<Sample> = []
+    let at: u64 = 0
+    while at < used {
+        let from = block + SAMPLES + at * 8
+        let count = word_at(from + 8)
+        let chain = std.Vec.filled<u64>(count, 0)
+        let _ = Memory.load(mut chain, from + 16, count * 8)
+        samples.push(Sample { at: word_at(from), chain })
+        at += count + 2
+    }
+    Memory.free(block)
+    (samples, took)
+}

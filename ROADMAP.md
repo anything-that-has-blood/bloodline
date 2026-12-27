@@ -1,3 +1,4 @@
+| Profiles of requests | Protected: `bl.profile` is off without a key of at least 16 characters, compares it in constant time, and shows a recording only with it. Ids that are not from the package never become a path. A recording has no query, headers or values. |
 # Roadmap
 
 The goal: a framework for real backends in Blood, with a database, login, background jobs and messaging built in, that is fast and that keeps working when things break.
@@ -324,7 +325,7 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - **Uploads** and binary bodies, streamed to disk or S3.
 - **WebSockets**, over `bl.bus`.
 - **Observability**: a `/metrics` page and traces that cover the request, its queries and its jobs.
-- **Profile one request** (next): a request with a profiling header is recorded, and the result opens in [speedscope](https://www.speedscope.app), so that a developer or an agent sees which function took the time. The header holds a secret from the settings and the feature is off without one, because a profile shows internals and costs time. Two sources: the layers and SQL statements of the request, which works everywhere, and sampled call stacks from `std.perf.PerfSampler`, which only exists on Linux. To try first: whether it can sample a single worker thread, and how to turn addresses into function names.
+- **Profile one request** (done: `bl.profile`). A request with a secret header is recorded by a second thread that samples its call stack, about every 0.25 ms, on Linux and macOS. The viewer is part of the package at `/_profile`, and the files open in [speedscope](https://www.speedscope.app). `std.perf.PerfSampler` could not be used: it only starts with a program and needs hardware counters. Later, if it is missed: SQL statements on the time axis, and recording every request that is slower than a limit.
 - **More ways to log in**, when somebody needs them: passkeys, more providers, API tokens for scripts. No passwords: they bring resets, leaks and guessing attacks, and Google, GitHub and email links cover most apps.
 
 ## Stage 7: good to use every day

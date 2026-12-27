@@ -1,0 +1,17 @@
+/// Records where the time of one request goes, and shows it as a flame graph.
+Package {
+    name: "bl.profile"
+    version: "0.5.2"
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "bl_profile_on_signal", "bl_profile_sample", "sigaction", "syscall", "sem_init", "sem_post", "sem_wait", "gettid", "getpid"
+            "mach_thread_self", "thread_suspend", "thread_resume", "thread_get_state", "thread_policy_set", "mach_timebase_info", "_NSGetExecutablePath"
+            "pthread_create", "pthread_join", "usleep"
+            "memcpy", "memchr", "strlen", "calloc", "free", "dladdr"
+        ]
+    }
+}

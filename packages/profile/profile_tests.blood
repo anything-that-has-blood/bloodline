@@ -1,0 +1,81 @@
+namespace bl.profile
+
+priv const HASH: str = "0123456789abcdef0123456789abcdef"
+
+test "bl.profile.names are as in the source" {
+    assert readable("_blood$$guide_app.list$$$HASH") == "app.list"
+    assert readable("blood$$guide_app.Live_$HASH$HASH$$$HASH") == "app.Live"
+    assert readable("_blood$$std.sort_by_$HASH$$$HASH") == "std.sort_by"
+    assert readable("_blood$$bl.jobs_bl.jobs.run_once$$$HASH") == "bl.jobs.run_once"
+}
+
+test "bl.profile.names of other symbols stay, and functions without a name get a number" {
+    assert readable("memcpy") == "memcpy"
+    assert readable("__semwait_signal") == "__semwait_signal"
+    assert readable("_.fn_$HASH") == "(closure 012345)"
+    assert readable("_blood$$priv._own.s$HASH$$$HASH") == "(function 012345)"
+    assert readable("_blood$$") == ""
+}
+
+priv fn put(mut out: Vec<u8>, value: u64, bytes: u64) { for i in 0..bytes { out.push(if i < 8 { ((value >> (i * 8)) & 255).to_u8() } else { 0 }) } }
+
+/// A Mach-O file with the functions `a` at 100 and `b` at 200.
+priv fn program() -> Vec<u8> {
+    let out: Vec<u8> = []
+    put(mut out, 0xfeed_facf, 4); put(mut out, 0, 12); put(mut out, 1, 4); put(mut out, 0, 12) // 32 bytes, with one command
+    put(mut out, 2, 4); put(mut out, 24, 4); put(mut out, 56, 4); put(mut out, 2, 4); put(mut out, 88, 4); put(mut out, 5, 4) // the symbol table
+    put(mut out, 3, 4); put(mut out, 0x0f, 4); put(mut out, 200, 8)
+    put(mut out, 1, 4); put(mut out, 0x0f, 4); put(mut out, 100, 8)
+    out.push(0); out.push('a'); out.push(0); out.push('b'); out.push(0)
+    out
+}
+
+test "bl.profile.an address belongs to the function that begins before it" {
+    let symbols = read_symbols(program())
+    assert symbols.name_at(99) is .None
+    assert symbols.name_at(100) == .Some("a")
+    assert symbols.name_at(199) == .Some("a")
+    assert symbols.name_at(200) == .Some("b")
+    assert symbols.name_at(1_000_000) is .None
+    assert symbols.address_of("b") == .Some(200)
+}
+
+test "bl.profile.a damaged program file gives no names and does not trap" {
+    let whole = program()
+    for end in 0..whole.len() { let _ = read_symbols(whole[0..end]).name_at(150) }
+    for i in 0..whole.len() {
+        let damaged = whole.clone()
+        damaged[i] = 255
+        let _ = read_symbols(damaged).name_at(150)
+    }
+    let elf = std.Vec.filled<u8>(200, 255)
+    elf[0] = 0x7f; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F'
+    assert read_symbols(elf).name_at(150) is .None
+}
+
+test "bl.profile.each sample lasts until the next one, and the last until the end" {
+    let samples: Vec<Sample> = [Sample { at: 1_000, chain: [20, 10] }, Sample { at: 3_000, chain: [30, 10] }]
+    let doc = document("GET /", samples, 7_000, [20, 10, 30], ["inner", "outer", "inner"])
+    assert doc.shared.frames.len() == 2
+    let p = doc.profiles[0]
+    assert p.samples == [[1, 0], [1, 0]]
+    assert p.weights == [3.0, 4.0]
+    assert p.end == 7.0
+}
+
+test "bl.profile.only ids of recordings become file names" {
+    assert is_id("1798375040493-0d0c0b3d")
+    for id in ["", "..", "../../etc/passwd", "1798375040493/0d0c0b", "1798375040493-0D0C", "1798375040493.json"] { assert !is_id(id) }
+}
+
+test "bl.profile.requests go through unchanged without the header or when it is off" {
+    provide { Off } {
+        for req in [bl.Req.get("/a"), bl.Req.get("/a").with_header(HEADER, "some key that is long")] {
+            let resp = requests(req) { req => bl.Resp.text(200, req.path.clone()) }
+            assert resp.body == "/a"
+            assert resp.header(HEADER) is .None
+        }
+        assert requests(bl.Req.get("/_profile")) { _ => bl.Resp.text(200, "the app") }.status == 404
+        assert requests(bl.Req.get("/_profiles")) { _ => bl.Resp.text(200, "the app") }.status == 200
+    }
+}

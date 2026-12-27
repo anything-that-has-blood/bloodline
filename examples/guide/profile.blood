@@ -1,0 +1,47 @@
+/// An app whose requests can be profiled.
+namespace profiled
+
+// docs: profile-app
+pub layer App: bl.Web needs { bl.profile.Profiler, std.sys.Clock } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.profile.requests(req) { req => bl.recover(try handle(req)) }
+    }
+}
+// docs: end
+
+priv fn handle(req: bl.Req) -> bl.Resp needs { std.sys.Clock } fails { bl.Fail } {
+    if req.path != "/report" { fail .NotFound }
+    let rows = load_rows()
+    bl.Resp.text(200, render(rows))
+}
+
+/// Stands for a query.
+@inline(never)
+priv fn load_rows() -> Vec<u64> needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(12))
+    let rows: Vec<u64> = []
+    for i in 0..60_000 { rows.push((i * 7919) % 10_007) }
+    rows
+}
+
+@inline(never)
+priv fn render(rows: Vec<u64>) -> str {
+    let sorted = rows.clone()
+    sorted.sort()
+    let out = ""
+    for row in sorted { out.push("$row\n") }
+    out
+}
+
+// docs: profile-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let key = std.sys.Env.var("PROFILE_KEY") ?? ""
+    provide {
+        bl.Log.Stderr
+        bl.profile.System, bl.profile.Live(bl.profile.Options { key })
+        App
+    } {
+        bl.server.serve(8080)?
+    }
+}
+// docs: end

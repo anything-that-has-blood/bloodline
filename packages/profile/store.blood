@@ -1,0 +1,140 @@
+/// The recordings, as files, and the routes that show them.
+namespace bl.profile
+
+/// What the list shows of a recording. It is the first line of the file, and the recording is the second.
+@derive(std.Json)
+pub struct Recording {
+    pub id: str
+    pub name: str
+    pub status: u16
+    pub took_us: u64
+    pub samples: u64
+    /// Whether the program was built with `--symbols`.
+    pub symbols: bool
+    /// Milliseconds since 1970.
+    pub at: i64
+}
+
+// The file format of speedscope, https://www.speedscope.app/file-format-schema.json
+@derive(std.Json)
+priv struct Frame { name: str }
+@derive(std.Json)
+priv struct Shared { frames: Vec<Frame> }
+@derive(std.Json)
+priv struct Sampled {
+    @std.Json(rename: "type") kind: str
+    name: str
+    unit: str
+    @std.Json(rename: "startValue") start: f64
+    @std.Json(rename: "endValue") end: f64
+    samples: Vec<Vec<u64>>
+    weights: Vec<f64>
+}
+@derive(std.Json)
+priv struct Document {
+    @std.Json(rename: r"$schema") schema: str
+    exporter: str
+    name: str
+    shared: Shared
+    profiles: Vec<Sampled>
+}
+
+priv fn micros(ns: u64) -> f64 { ns.to_f64() / 1000.0 }
+
+/// Each sample stands for the time until the next one. `names` has a name for each of `addresses`.
+priv fn document(name: str, samples: Vec<Sample>, took_ns: u64, addresses: Vec<u64>, names: Vec<str>) -> Document {
+    let frames: Vec<Frame> = []
+    let frame_of: Map<str, u64> = Map.new()
+    let place: Map<u64, u64> = Map.new()
+    for i in 0..addresses.len() {
+        let frame = match frame_of.lookup(names[i]) {
+            .Some(known) => known
+            .None => { frames.push(Frame { name: names[i].clone() }); frames.len() - 1 }
+        }
+        frame_of.insert(names[i].clone(), frame)
+        place.insert(addresses[i], frame)
+    }
+    let stacks: Vec<Vec<u64>> = []
+    let weights: Vec<f64> = []
+    for i in 0..samples.len() {
+        let stack: Vec<u64> = []
+        for address in samples[i].chain { stack.push(place.lookup(address) ?? 0) }
+        stack.reverse()
+        stacks.push(stack)
+        // The first one also stands for the time before it.
+        let from = if i == 0 { 0 } else { samples[i].at }
+        let to = if i + 1 < samples.len() { samples[i + 1].at } else { std.num.max<u64>(took_ns, samples[i].at) }
+        weights.push(micros(to.saturating_sub(from)))
+    }
+    Document {
+        schema: "https://www.speedscope.app/file-format-schema.json", exporter: "bloodline", name: name.clone()
+        shared: Shared { frames }
+        profiles: [Sampled { kind: "sampled", name: name.clone(), unit: "microseconds", start: 0.0, end: micros(took_ns), samples: stacks, weights }]
+    }
+}
+
+/// Writes a recording and deletes the oldest ones. Gives its id, which begins with the time, so that names sort by age.
+priv fn keep(name: str, status: u16, samples: Vec<Sample>, took_ns: u64, program: Program, options: Options) -> str needs { Memory, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let addresses: Vec<u64> = []
+    let seen: std.Set<u64> = std.Set.new()
+    for sample in samples { for address in sample.chain { if !seen.contains(address) { seen.insert(address); addresses.push(address) } } }
+    let names = names_of(program, addresses)
+    let at = std.sys.Clock.wall().ns / 1_000_000
+    let id = "$at-${std.text.to_hex(std.sys.Random.bytes(4)?)}"
+    let symbols = false
+    for n in names { if n.starts_with("bl.profile.") { symbols = true } }
+    let about = Recording { id: id.clone(), name: name.clone(), status, took_us: took_ns / 1_000, samples: samples.len(), symbols, at }
+    std.sys.Fs.make_dir_all(options.directory)?
+    std.sys.Fs.write_atomic("${options.directory}/$id.json", "${std.json.encode(about)}\n${std.json.encode(document(name, samples, took_ns, addresses, names))}")?
+    let all = ids(options)
+    for i in options.keep..all.len() { std.sys.Fs.remove("${options.directory}/${all[i]}.json") ?? () }
+    id
+}
+
+/// The ids of all recordings, the newest first.
+priv fn ids(options: Options) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(options.directory) ?? [] {
+        if (try std.text.strip_suffix(entry.name, ".json")) is .Ok(id) { if is_id(id) { out.push(id.clone()) } }
+    }
+    out.sort()
+    out.reverse()
+    out
+}
+
+/// Only what `keep` makes. Nothing else may become part of a path.
+priv fn is_id(id: str) -> bool {
+    if id.len() < 10 || id.len() > 40 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-') { return false }
+    }
+    true
+}
+
+priv fn load(id: str, options: Options) -> std.text.Pair needs { std.sys.Fs } fails { bl.Fail } {
+    if !is_id(id) { fail .NotFound }
+    let text = std.sys.Fs.read_text("${options.directory}/$id.json") ?? fail .NotFound
+    std.text.split_once(text, "\n") ?? fail .NotFound
+}
+
+/// The page has nothing secret in it and asks for the key. Everything else needs the key.
+priv fn serve(req: bl.Req, options: Options) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    if req.method != "GET" { fail .MethodNotAllowed("GET") }
+    let rest = req.path[PATH.len()..].clone()
+    match rest {
+        "" => return bl.Resp.html(200, PAGE.clone()).with_header("cache-control", "no-cache")
+        "/view.css" => return bl.Resp.text(200, STYLE.clone()).with_header("content-type", "text/css; charset=utf-8").with_header("cache-control", "no-cache")
+        "/view.js" => return bl.Resp.text(200, SCRIPT.clone()).with_header("content-type", "text/javascript; charset=utf-8").with_header("cache-control", "no-cache")
+        _ => {}
+    }
+    if !std.crypto.ct_eq(req.header(HEADER) ?? "", options.key) { fail .Unauthorized }
+    let json = if rest == "/list" {
+        let lines: Vec<str> = []
+        for id in ids(options) { if (try load(id, options)) is .Ok(file) { lines.push(file.before.clone()) } }
+        "[${std.text.join(lines, ",")}]"
+    } else {
+        load(std.text.strip_suffix(rest[1..], ".json") ?? fail .NotFound, options)?.after.clone()
+    }
+    bl.Resp.text(200, json).with_header("content-type", "application/json").with_header("cache-control", "no-store")
+}

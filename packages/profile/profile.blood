@@ -1,0 +1,103 @@
+/// Records where the time of one request goes, and shows it as a flame graph.
+///
+///   provide { bl.profile.Live(bl.profile.Options { key: settings.profile_key }) } { ... }
+///
+///   bl.profile.requests(req) { req => bl.Web.respond(req) }
+///
+/// A request with the header `x-bl-profile: <key>` is recorded. The answer names the recording in the same header, and
+/// `/_profile` shows it. Build with `blood build --symbols`, or the recording has no names of functions.
+namespace bl.profile
+
+/// The header that asks for a recording, and that names it in the answer.
+pub const HEADER: str = "x-bl-profile"
+/// Where the recordings are shown.
+pub const PATH: str = "/_profile"
+priv const LEAST_KEY: u64 = 16
+
+pub struct Options {
+    /// Who knows it can record requests and read the recordings. At least 16 characters. Without one, nothing is
+    /// recorded and `/_profile` does not exist.
+    pub key: str = ""
+    /// The directory for the recordings. Processes that share it show each other's.
+    pub directory: str = "profiles"
+    /// How many recordings to keep. The oldest are deleted.
+    pub keep: u64 = 50
+    /// The time between two samples, in microseconds.
+    pub interval_us: u64 = 250
+    /// The most samples in one recording, which ends after that. The request goes on.
+    pub samples: u64 = 20_000
+}
+
+/// What `requests` uses. Provide `Live`, or `Off` in tests.
+pub shareable service Profiler {
+    /// Whether this is the key. Always false without one.
+    fn knows(key: str) -> bool
+    /// Starts to record this thread, down from the function that has `mark` as a variable.
+    /// False while another request is recorded.
+    fn begin(mut mark: [u64]) -> bool
+    /// Ends what `begin` started, on the same thread. Gives the id of the recording.
+    fn end(name: str, status: u16) -> Option<str>
+    /// Answers a request for `/_profile`, or for what is below it.
+    fn show(req: bl.Req) -> bl.Resp
+}
+
+/// Records one request at a time in this process.
+pub layer Live(options: Options): Profiler needs { System, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let checked: () = check(options)?
+    // The block of the recording that goes on, or 0.
+    let running: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+    // Read for the first recording, and then kept.
+    let known: std.sync.Mutex<Option<Program>> = std.sync.Mutex.new(Option<Program>.None)
+
+    fn knows(key: str) -> bool { options.key != "" && std.crypto.ct_eq(key, options.key) }
+
+    fn begin(mut mark: [u64]) -> bool {
+        let end = Memory.address(mut mark, 0, 8)
+        running.with() { mut running =>
+            if running == 0 { running = start_sampling(end, options); running != 0 } else { false }
+        }
+    }
+
+    fn end(name: str, status: u16) -> Option<str> {
+        let block = running.with() { mut running => std.mem.replace(mut running, 0u64) }
+        if block == 0 { return .None }
+        let (samples, took) = stop_sampling(block)
+        known.with() { mut known =>
+            if known is .None { known = .Some(read_program()) }
+            if known is .Some(program) { try keep(name, status, samples, took, program, options) } else { .None }
+        }
+    }
+
+    fn show(req: bl.Req) -> bl.Resp {
+        // An empty key would be equal to a missing header.
+        if options.key == "" { return bl.Fail.NotFound.to_resp() }
+        bl.recover(try serve(req, options))
+    }
+}
+
+/// Records nothing.
+pub layer Off: Profiler {
+    fn knows(_key: str) -> bool { false }
+    fn begin(mut _mark: [u64]) -> bool { false }
+    fn end(_name: str, _status: u16) -> Option<str> { .None }
+    fn show(_req: bl.Req) -> bl.Resp { bl.Fail.NotFound.to_resp() }
+}
+
+priv fn check(options: Options) fails { std.sys.IoError } {
+    if options.key != "" && options.key.len() < LEAST_KEY { fail std.sys.io(.Invalid, "the key of bl.profile needs at least $LEAST_KEY characters") }
+    if options.interval_us == 0 || options.samples == 0 || options.keep == 0 { fail std.sys.io(.Invalid, "bl.profile: interval_us, samples and keep must be at least 1") }
+}
+
+/// Serves `/_profile`, and records the requests that ask for it with the right key. Put it around everything whose time
+/// should be seen. All other requests go through unchanged, and one with a wrong key is one of them.
+pub fn requests(req: bl.Req, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { Profiler } {
+    if req.path == PATH || req.path.starts_with("$PATH/") { return bl.secure_headers(req) { req => Profiler.show(req) } }
+    let key = req.header(HEADER) ?? return next(req)
+    if !Profiler.knows(key) { return next(req) }
+    let mark: [u64; 1] = [0]
+    if !Profiler.begin(mut mark) { return next(req).with_header(HEADER, "busy") }
+    let resp = next(req)
+    // Without the query, which can hold secrets.
+    let id = Profiler.end("${req.method} ${req.path}", resp.status) ?? "failed"
+    resp.with_header(HEADER, id)
+}

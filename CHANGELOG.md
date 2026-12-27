@@ -6,6 +6,10 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 
 ## Unreleased
 
+### Added
+
+- `bl.profile` records a single request when it has a header with your key, and shows in a flame graph which functions took the time. The viewer is part of the package, and recordings also open in speedscope. See [Request profiling](https://anything-that-has-blood.github.io/bloodline/profiling).
+
 ### Changed
 
 - Requires Blood 0.0.25. No application code has to change for it.

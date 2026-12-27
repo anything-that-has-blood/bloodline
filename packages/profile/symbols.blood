@@ -1,0 +1,186 @@
+/// Turns addresses into the names of functions, from the symbol table of the program itself.
+namespace bl.profile
+
+@derive(Copy)
+struct Symbol { address: u64, name: u64 }
+
+/// The functions of a program, by address, as they are in its file.
+struct Symbols {
+    all: Vec<Symbol>
+    names: Vec<u8>
+}
+
+/// Reads a little-endian number. 0 outside of the file, so that a damaged one gives no symbols instead of a trap.
+priv fn number(file: [u8], at: u64, bytes: u64) -> u64 {
+    if at > file.len() || bytes > file.len() - at { return 0 }
+    let value: u64 = 0
+    for i in 0..bytes { value = value | (file[at + i].to_u64() << (i * 8)) }
+    value
+}
+
+priv fn cut(file: [u8], at: u64, size: u64) -> Vec<u8> {
+    if at > file.len() || size > file.len() - at { return [] }
+    std.slice.to_vec(file[at..at + size])
+}
+
+/// The symbols of an ELF or Mach-O file for 64 bits. Without a symbol table, or for another file, there are none.
+priv fn read_symbols(file: [u8]) -> Symbols {
+    let found = match number(file, 0, 4) {
+        0x464c_457f => read_elf(file)
+        0xfeed_facf => read_mach(file)
+        _ => Symbols { all: [], names: [] }
+    }
+    found.all.sort_by_key({ s => s.address })
+    found
+}
+
+priv fn read_elf(file: [u8]) -> Symbols {
+    let sections = number(file, 40, 8)
+    let size = number(file, 58, 2)
+    for i in 0..number(file, 60, 2) {
+        let section = sections.saturating_add(i * size)
+        if number(file, section.saturating_add(4), 4) != 2 { continue } // SHT_SYMTAB
+        let from = number(file, section + 24, 8)
+        let count = std.num.min<u64>(number(file, section + 32, 8), file.len()) / 24
+        let text = sections.saturating_add(number(file, section + 40, 4) * size)
+        let names = cut(file, number(file, text.saturating_add(24), 8), number(file, text.saturating_add(32), 8))
+        let all: Vec<Symbol> = []
+        for n in 0..count {
+            let at = from.saturating_add(n * 24)
+            let address = number(file, at.saturating_add(8), 8)
+            if number(file, at.saturating_add(4), 1) & 15 == 2 && address != 0 { all.push(Symbol { address, name: number(file, at, 4) }) }
+        }
+        return Symbols { all, names }
+    }
+    Symbols { all: [], names: [] }
+}
+
+priv fn read_mach(file: [u8]) -> Symbols {
+    let at: u64 = 32
+    for _ in 0..number(file, 16, 4) {
+        let size = number(file, at + 4, 4)
+        if number(file, at, 4) == 2 { // LC_SYMTAB
+            let from = number(file, at + 8, 4)
+            let names = cut(file, number(file, at + 16, 4), number(file, at + 20, 4))
+            let all: Vec<Symbol> = []
+            for n in 0..std.num.min<u64>(number(file, at + 12, 4), file.len() / 16) {
+                let entry = from + n * 16
+                let kind = number(file, entry + 4, 1)
+                // Defined in a section, and not for a debugger.
+                if kind & 0xe0 == 0 && kind & 0x0e == 0x0e { all.push(Symbol { address: number(file, entry + 8, 8), name: number(file, entry, 4) }) }
+            }
+            return Symbols { all, names }
+        }
+        if size == 0 { break }
+        at += size
+    }
+    Symbols { all: [], names: [] }
+}
+
+fn Symbols.text(symbols: Symbols, from: u64) -> str {
+    let end = from
+    while end < symbols.names.len() && symbols.names[end] != 0 { end += 1 }
+    if from >= end { return "" }
+    std.text.from_utf8_lossy(symbols.names[from..end])
+}
+
+/// The last function that begins at or before this address, unless the address is far behind all of them.
+fn Symbols.name_at(symbols: Symbols, address: u64) -> Option<str> {
+    let low: u64 = 0
+    let high = symbols.all.len()
+    if high == 0 || address > symbols.all[high - 1].address + 65_536 { return .None }
+    while low < high {
+        let middle = (low + high) / 2
+        if symbols.all[middle].address <= address { low = middle + 1 } else { high = middle }
+    }
+    if low == 0 { return .None }
+    .Some(readable(symbols.text(symbols.all[low - 1].name)))
+}
+
+fn Symbols.address_of(symbols: Symbols, name: str) -> Option<u64> {
+    for s in symbols.all {
+        let text = symbols.text(s.name)
+        if text == name || text == "_$name" { return .Some(s.address) }
+    }
+    .None
+}
+
+priv fn is_hex(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+/// The name as in the source: `blood$app_app.list$8dff…` becomes `app.list`.
+/// The compiler puts the package first and a hash last, and one more hash after a name that is generic or in a layer.
+priv fn readable(symbol: str) -> str {
+    // Closures and small copies of functions have only a number.
+    for prefix in ["_.fn_", ".fn_", "_qfnthunk_", "qfnthunk_"] {
+        if symbol.starts_with(prefix) && symbol.len() >= prefix.len() + 6 { return "(closure ${symbol[prefix.len()..prefix.len() + 6]})" }
+    }
+    let at = symbol.find("blood$") ?? return symbol.clone()
+    if at > 1 { return symbol.clone() }
+    let name = symbol[at + 6..].clone()
+    if (try name.rfind("$")) is .Ok(end) { name = name[0..end].clone() }
+    if (try name.rfind("_")) is .Ok(end) { if name.len() - end > 20 && is_hex(name[end + 1..]) { name = name[0..end].clone() } }
+    if name.starts_with("priv._own.s") { return "(function ${name[11..std.num.min<u64>(17, name.len())]})" }
+    if name.starts_with("std.") { return name }
+    match (try name.find("_")) {
+        .Ok(end) => name[end + 1..].clone()
+        .Err(_) => name
+    }
+}
+
+/// The symbols of this program, and how far from the addresses in its file it was loaded.
+priv struct Program { symbols: Symbols, moved: u64 }
+
+priv fn read_program() -> Program needs { std.sys.Fs, System } {
+    let path = if std.os.linux() { "/proc/self/exe" } else {
+        let at = Memory.alloc(1, 4104)
+        defer Memory.free(at)
+        let _ = Memory.store(at + 4096, [4096u64], 8)
+        if Mach.executable(at, at + 4096) == 0 { text_at(at) } else { "" }
+    }
+    let file = std.sys.Fs.read(path) ?? []
+    let symbols = read_symbols(file)
+    let moved = match symbols.address_of("bl_profile_on_signal") {
+        .Some(address) => std.ffi.CFn.raw(Entries.on_signal()).wrapping_sub(address)
+        .None => 0
+    }
+    Program { symbols, moved }
+}
+
+priv fn text_at(at: u64) -> str needs { Memory } {
+    if at == 0 { return "" }
+    let n = Memory.length(at)
+    let bytes = std.Vec.filled<u8>(n, 0)
+    if n > 0 { let _ = Memory.load_bytes(mut bytes, at, n) }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn names_of(program: Program, addresses: Vec<u64>) -> Vec<str> needs { Memory } {
+    let out: Vec<str> = []
+    for address in addresses {
+        let own = if program.moved == 0 { Option<str>.None } else { program.symbols.name_at(address.wrapping_sub(program.moved)) }
+        out.push(own ?? system_name(address))
+    }
+    out
+}
+
+/// The name of a function in a library, such as `poll`.
+priv fn system_name(address: u64) -> str needs { Memory } {
+    let info = Memory.alloc(1, 32)
+    defer Memory.free(info)
+    let words: [u64; 4] = [0, 0, 0, 0]
+    if Memory.symbol(address, info) != 0 { let _ = Memory.load(mut words, info, 32) }
+    let name = text_at(words[2])
+    if name == "" { hex(address) } else { name }
+}
+
+priv fn hex(address: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    text.push_hex(address, 0, .Lower)
+    "0x${std.text.from_utf8_lossy(text.view_of())}"
+}

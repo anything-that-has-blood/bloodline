@@ -1,0 +1,10 @@
+/// Records requests with `bl.profile` in a real program, because the names of functions are only in one.
+Package {
+    name: "profiletrial"
+    entry: "profiletrial.main"
+    version: "0.5.2"
+    deps: [
+        Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.profile", source: .Path { path: "../../packages/profile" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true }
+    ]
+}

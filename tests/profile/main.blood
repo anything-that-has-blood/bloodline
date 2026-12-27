@@ -1,0 +1,164 @@
+/// Records requests that compute, wait and run at the same time, and checks what the recordings say.
+///   profiletrial <an empty directory>
+/// Build it with `--symbols`.
+namespace profiletrial
+
+priv const KEY: str = "a key for the trial"
+
+@derive(std.Json)
+priv struct Frame { name: str }
+@derive(std.Json)
+priv struct Shared { frames: Vec<Frame> }
+@derive(std.Json)
+priv struct Sampled { samples: Vec<Vec<u64>>, weights: Vec<f64> }
+@derive(std.Json)
+priv struct Document { shared: Shared, profiles: Vec<Sampled> }
+
+@derive(std.Json)
+priv struct Listed { id: str }
+
+priv fn respond(req: bl.Req) -> bl.Resp needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    match req.path {
+        "/compute" => bl.Resp.text(200, "${deep(100, 40)}")
+        "/wait" => bl.Resp.text(200, wait_for_answer() ?? "failed")
+        _ => bl.Resp.text(200, "ok")
+    }
+}
+
+/// Calls itself, and then computes for that many milliseconds.
+@inline(never)
+priv fn deep(levels: u64, ms: u64) -> u64 needs { std.sys.Clock } {
+    if levels == 0 { return compute(ms) }
+    let below = deep(levels - 1, ms)
+    below ^ levels
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn compute(ms: u64) -> u64 needs { std.sys.Clock } {
+    let start = std.perf.now_ns()
+    let x: u64 = 1
+    while std.perf.now_ns() - start < ms * 1_000_000 { for _ in 0..1000 { x = x * 6364136223846793005 + 1442695040888963407 } }
+    x
+}
+
+/// Reads twice, once after a poll. A signal can interrupt both.
+priv fn read_twice(from: std.os.Fd) -> str needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let into = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(from, mut into, 100)?
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    std.sys.Poll.register_fd(mut poller, from.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    while std.sys.Poll.wait(mut poller, mut events, .None)? == 0 {} // 0 after a signal
+    let _ = std.sys.Net.recv_upto(from, mut into, 100)?
+    std.text.from_utf8_lossy(into.view_of())
+}
+
+/// Waits for a server that answers slowly.
+@inline(never)
+priv fn wait_for_answer() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let ours = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move ours)
+    let theirs = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move theirs)
+    scope {
+        let server = fork {
+            for word in ["he", "llo"] { std.sys.Clock.sleep(std.time.millis(30)); std.sys.Net.send(theirs, std.bytes.of_str(word)) ?? () }
+        }
+        let text = try read_twice(ours)
+        std.tasks.Task.join_ok(move server)
+        text?
+    }
+}
+
+priv fn send(path: str, key: str) -> bl.Resp needs { bl.profile.Profiler, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let req = bl.Req.get(path)
+    if key != "" { req = req.with_header(bl.profile.HEADER, key) }
+    bl.profile.requests(req) { req => respond(req) }
+}
+
+/// How many milliseconds of the recording are in this function, and in all.
+priv fn time_in(id: str, function: str) -> (f64, f64) needs { bl.profile.Profiler, std.sys.Clock, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let resp = send("/_profile/$id.json", KEY)
+    assert resp.status == 200
+    let doc: Document = std.json.decode(resp.body) catch { _ => return (0.0, 0.0) }
+    let inside = 0.0
+    let all = 0.0
+    for i in 0..doc.profiles[0].samples.len() {
+        let weight = doc.profiles[0].weights[i] / 1000.0
+        all += weight
+        if doc.profiles[0].samples[i].any({ frame => doc.shared.frames[frame].name == function }) { inside += weight }
+    }
+    (inside, all)
+}
+
+priv fn id_of(resp: bl.Resp) -> str { resp.header(bl.profile.HEADER) ?? "" }
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    let directory = std.os.args().get(0) ?? fail std.sys.io(.Invalid, "usage: profiletrial <an empty directory>")
+    provide {
+        std.tasks.PoolTasks
+        bl.profile.System, bl.profile.Live(bl.profile.Options { key: KEY, directory: directory.clone(), keep: 3 })
+    } {
+        assert id_of(send("/compute", "")) == ""
+        assert id_of(send("/compute", "not the right key")) == ""
+        assert send("/_profile/list", "").status == 401
+        assert send("/_profile/list", "not the right key").status == 401
+        assert send("/_profile", "").status == 200
+        assert send("/_profile/..%2f..%2fsecret.json", KEY).status == 404
+
+        let computed = id_of(send("/compute?token=hidden", KEY))
+        let (compute, all) = time_in(computed, "profiletrial.compute")
+        std.sys.Stdio.eprintln("compute: $compute of $all ms")
+        assert all >= 40.0
+        assert compute >= all * 0.9
+        let (deepest, _) = time_in(computed, "profiletrial.deep")
+        assert deepest >= all * 0.9
+        let list = send("/_profile/list", KEY).body
+        assert list.contains("GET /compute")
+        assert !list.contains("hidden")
+
+        let waited = send("/wait", KEY)
+        assert waited.body == "hello"
+        let (wait, of) = time_in(id_of(waited), "profiletrial.wait_for_answer")
+        std.sys.Stdio.eprintln("wait: $wait of $of ms")
+        assert wait >= 55.0
+
+        // Many in a row, while another thread asks too. Nobody waits, and every request gets its answer.
+        let recorded: u64 = 0
+        let busy: u64 = 0
+        scope {
+            let other = fork {
+                let recorded: u64 = 0
+                for _ in 0..200 { let resp = send("/", KEY); assert resp.body == "ok"; if id_of(resp).len() > 10 { recorded += 1 } }
+                recorded
+            }
+            for _ in 0..200 {
+                let resp = send("/", KEY)
+                assert resp.body == "ok"
+                if id_of(resp) == "busy" { busy += 1 } else { assert id_of(resp).len() > 10; recorded += 1 }
+            }
+            recorded += std.tasks.Task.join_ok(move other)
+        }
+        std.sys.Stdio.eprintln("at the same time: $recorded recorded, $busy busy in one thread")
+        assert recorded >= 200 - busy
+        let kept: Vec<Listed> = std.json.decode(send("/_profile/list", KEY).body) ?? []
+        assert kept.len() == 3
+    }
+    // Without a key there is nothing to open, also not for a request without one.
+    provide {
+        std.tasks.PoolTasks
+        bl.profile.System, bl.profile.Live(bl.profile.Options { directory })
+    } {
+        for path in ["/_profile", "/_profile/list"] {
+            assert send(path, "").status == 404
+            assert send(path, KEY).status == 404
+        }
+        assert id_of(send("/", KEY)) == ""
+    }
+    std.sys.Stdio.eprintln("ok: requests are recorded")
+}
