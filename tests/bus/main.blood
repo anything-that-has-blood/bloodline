@@ -1,0 +1,104 @@
+/// bustrial <database> migrate         creates the table
+/// bustrial <database> serve <port>    a live server: GET /events, POST /say, POST /hold?ms=, POST /undo, GET /slowest
+///
+/// <database> is a PostgreSQL address or the path of an SQLite file.
+namespace bustrial
+
+priv fn nap(ms: u64) {
+    let flag = std.sync.WaitFlag.new()
+    let _ = flag.wait_timeout(ms * 1_000_000)
+}
+
+/// The longest time that a message of `/say` took to get here, in milliseconds.
+priv shareable service Slowest {
+    fn add(ms: i64)
+    fn get() -> i64
+}
+
+priv layer SlowestMem: Slowest {
+    let most: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
+    fn add(ms: i64) { std.sync.Mutex.with(most) { mut m => if ms > m { m = ms } } }
+    fn get() -> i64 { std.sync.Mutex.with(most) { mut m => m } }
+}
+
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// The data of a message is its text, a space, and when it was sent.
+priv layer Timed: bl.bus.Listener needs { http.SseHub, Slowest, std.sys.Clock } {
+    fn heard(m: bl.bus.Message) {
+        if m.event == "say" { Slowest.add(wall_ms() - (std.num.parse_i64(m.data.split(" ")[1]) ?? 0)) }
+        bl.bus.to_live(m)
+    }
+}
+
+priv layer Room: bl.Web needs { bl.Live, sql.Db, std.sys.Clock, Slowest } {
+    fn respond(req: bl.Req) -> bl.Resp { bl.recover(try answer(req)) }
+}
+
+priv fn answer(req: bl.Req) -> bl.Resp needs { bl.Live, sql.Db, std.sys.Clock, Slowest } fails { bl.Fail } {
+    match req.path {
+        "/events" => bl.Resp.live("room")
+        "/say" => { let _ = bl.Live.send("room", "say", "${req.body} ${wall_ms()}"); bl.Resp.empty(204) }
+        // The message has its id long before it is committed.
+        "/hold" => {
+            let done: Result<(), sql.Error> = try {
+                sql.tx_write() { mut t =>
+                provide { sql.InTx(t.id()) } { bl.bus.send(bl.bus.Message { topic: "room", event: "hold", data: "${req.body} 0" })? }
+                nap(std.num.parse_u64(req.query("ms") ?? "") ?? 0)
+                }?
+            }
+            if done is .Err(_) { fail .Internal }
+            bl.Resp.empty(204)
+        }
+        "/undo" => {
+            let done: Result<(), sql.Error> = try {
+                sql.tx_write() { mut t =>
+                    provide { sql.InTx(t.id()) } { bl.bus.send(bl.bus.Message { topic: "room", event: "undo", data: "${req.body} 0" })? }
+                    fail sql.Error.Internal
+                }?
+            }
+            if !(done is .Err(.Internal)) { fail .Conflict }
+            bl.Resp.empty(204)
+        }
+        "/slowest" => bl.Resp.text(200, "${Slowest.get()}")
+        _ => fail .NotFound
+    }
+}
+
+priv layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log, bl.bus.Listener } {
+    fn run(stop: bl.bus.Stop) { provide { sql.pg.Pooled(pool) } { bl.bus.receive(stop, bl.bus.Options {}) } }
+}
+
+priv layer FromShared(shared: bl.db.Shared): bl.bus.Receiver needs { std.sys.Clock, bl.Log, bl.bus.Listener } {
+    fn run(stop: bl.bus.Stop) { provide { bl.db.FromShared(shared) } { bl.bus.receive(stop, bl.bus.Options {}) } }
+}
+
+priv fn serve(port: str) needs { std.sys.Host, sql.Db, bl.bus.Receiver, bl.Log, http.SseHub, Slowest, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    provide { bl.bus.Live, Room } {
+        bl.bus.with_receiver() { bl.server.serve_live_on([127, 0, 0, 1], std.num.parse_u16(port) ?? 0, bl.server.Limits {})? }
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+    let args = std.os.args()
+    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+    if args[0].starts_with("postgres") {
+        let pool = sql.pg.Pool.open_url(args[0])?
+        defer sql.pg.Pool.close(move pool)
+        if args[1] == "migrate" { provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.bus.migrations()])? }; return }
+        provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), SlowestMem, Timed, FromPool(pool), sql.pg.Pooled(pool) } {
+            bl.server.graceful() { serve(args[2])? }
+        }
+        return
+    }
+    provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } {
+        if args[1] == "migrate" { let _ = bl.db.migrate([bl.bus.migrations()])?; return }
+        provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), SlowestMem, Timed } {
+            bl.server.graceful() {
+                bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+                    provide { FromShared(shared), bl.db.FromShared(shared) } { serve(args[2])? }
+                }
+            }
+        }
+    }
+}

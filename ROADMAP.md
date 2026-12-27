@@ -69,7 +69,7 @@ packages/
   db/        bl.db       pools, retries, migrations       needs core
   auth/      bl.auth     Google and GitHub login          needs db
   jobs/      bl.jobs     background jobs, cron            needs db
-  bus/       bl.bus      pub/sub: memory or database      needs core, and db only for the database
+  bus/       bl.bus      pub/sub over the database        needs core, db
   events/    bl.events   lasting events                   needs jobs
   mail/      bl.mail     sending email                    needs core
   ratelimit/ bl.ratelimit limits per visitor              needs core
@@ -78,7 +78,7 @@ packages/
   cache/     bl.cache    memory or database               needs core, and db only for the database
 ```
 
-`bl` and `bl.server` are all that a small app needs. Where only one variant needs the database, that variant becomes a package of its own, such as `bl.bus.db`, so that the other stays light.
+`bl` and `bl.server` are all that a small app needs.
 
 `core` and `server` are there already. The others arrive with their stages. Apps install a package by its folder, so version 0.3 changed `path: "core"` to `path: "packages/core"`. Apps on `v0.2.0` keep working.
 
@@ -299,25 +299,16 @@ Two different needs, with two different promises:
 |---|---|---|
 | For | "refresh this page", cache clearing, live updates | "an order was paid" |
 | Promise | reaches whoever listens now, may be lost | every subscriber gets it at least once |
-| Carried by | memory, or your database | tables in your database, delivered as jobs |
+| Carried by | a small table in your database | tables in your database, delivered as jobs |
 
-`bl.bus` has two layers with the same calls, so moving from one to the other changes one line in `main`:
-
-| Layer | Reaches | How |
-|---|---|---|
-| `bl.bus.Memory` | one server process | a list of listeners in memory. The simplest and fastest, and the one to start with. |
-| `bl.bus.Database` | every process that uses the database | `LISTEN/NOTIFY` on PostgreSQL. On SQLite, a small table that each process reads several times a second. |
-
-With `Memory`, a message does not leave its process. An app that needs its messages everywhere runs as one process or uses `Database`. The server refuses to start several processes with `Memory` unless the app says that it is fine, because messages that go missing now and then are hard to track down.
+`bl.bus` (done) writes a message into a small table, which each process reads ten times a second, on PostgreSQL and SQLite alike. `LISTEN/NOTIFY` was planned for PostgreSQL, but it does not work through PgBouncer in transaction mode, loses messages while a connection is broken, and needs the table anyway for messages of 8,000 bytes and more. A layer in memory is not needed: `bl.server.Sender` does that for live updates in one process.
 
 - `bl.events` writes the event in the same transaction as your data, and then adds one job for each subscriber. Each subscriber has its own retries, so a broken one does not hold up the rest.
-- `bl.Live` goes over `bl.bus`, so live updates reach visitors on every process. Stage 1 breaks this until it is done, so apps with live updates stay on one process till then.
-- On PostgreSQL, each process keeps one connection for listening. It connects again after a break, and tells listeners that they may have missed something.
-- `NOTIFY` holds less than 8,000 bytes, so larger messages are stored and only their id is sent.
+- `bl.bus.Live` (done) sends live updates over `bl.bus`, so they reach visitors on every process.
 - **Between services**: signed HTTP delivery first, which works with any language. No message broker is planned.
 - Events carry a name, a version and a trace id, so one request can be followed across services.
 
-**Done when**, with `bl.bus.Database`, a message sent on one process reaches listeners on all of them within half a second on both databases, and no event is lost while processes and the database are killed at random.
+**Done when** a message sent on one process reaches listeners on all of them within half a second on both databases, and no event is lost while processes and the database are killed at random.
 
 ## Stage 6: the rest of a backend
 

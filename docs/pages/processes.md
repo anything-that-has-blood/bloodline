@@ -58,6 +58,6 @@ Without `processes`, the index is always `0`, so the same code works in developm
 ## Limitations
 
 - Processes do not share memory. A connection pool exists once per process, so divide the [connection limit](database#connection-limits) of your database by the number of processes.
-- `bl.Live.send` only reaches clients that are connected to the same process. Run applications with [live updates](live) as a single process.
+- With `bl.server.Sender`, `bl.Live.send` only reaches clients that are connected to the same process. Use [`bl.bus`](bus) for [live updates](live) across all of them.
 - Standard input belongs to the supervisor and cannot be read in a server process.
 - Nothing restarts the supervisor. Run it under systemd, launchd or a container runtime.

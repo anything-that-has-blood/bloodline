@@ -1,0 +1,50 @@
+/// Messages that reach every process of an app, through the app's own database.
+///
+///   bl.bus.send(bl.bus.Message { topic: "prices", data: "changed" })?
+///
+/// Every process that runs [[receive]] gets each message once, usually within 100 ms. Messages are for whoever listens
+/// now: a process that starts later does not get them.
+///
+/// They are rows of a small table that each process reads several times a second. `LISTEN` of PostgreSQL would be a
+/// little faster, but it does not work through PgBouncer, and loses what is sent while its connection is broken.
+namespace bl.bus
+
+pub struct Message {
+    pub topic: str
+    /// The name of the event, for live responses.
+    pub event: str = "message"
+    pub data: str = ""
+}
+
+/// The table of this package, for `bl.db.migrate`.
+pub fn migrations() -> bl.db.Migrations needs { sql.Db } {
+    // The ids of SQLite must not start again when the table is empty, which only `AUTOINCREMENT` promises.
+    let id = if sql.Db.dialect() is .Postgres { "BIGSERIAL PRIMARY KEY" } else { "INTEGER PRIMARY KEY AUTOINCREMENT" }
+    bl.db.Migrations {
+        owner: "bl_bus"
+        list: [
+            sql.Migration { version: 1, name: "messages", up: "CREATE TABLE bl_bus (id $id, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)" }
+        ]
+    }
+}
+
+/// Sends a message to every process. Inside a transaction, it is sent when the transaction commits, and not at all if
+/// it is rolled back.
+pub fn send(m: Message) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = insert(m)?
+}
+
+@derive(sql.Row)
+priv struct Id { id: i64 }
+
+priv fn insert(m: Message) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.returning_one<Id>(
+        "INSERT INTO bl_bus (sent_ms, topic, event, data) VALUES (?, ?, ?, ?) RETURNING id",
+        [sql.int(std.sys.Clock.wall().ns / 1_000_000), sql.text(m.topic), sql.text(m.event), sql.text(m.data)]
+    )?.id
+}
+
+/// What this process does with messages. It is called on the thread that runs [[receive]], one message after the other.
+pub shareable service Listener {
+    fn heard(m: Message)
+}

@@ -1,0 +1,23 @@
+/// Live responses that get the events of every process.
+namespace bl.bus
+
+/// `bl.Live` whose events reach the open responses of all processes. The numbers it returns are only for this process.
+/// It replaces `bl.server.Sender`. A process without a server can send too, such as a worker for jobs.
+pub layer Live: bl.Live needs { sql.Db, std.sys.Clock, bl.Log, http.SseHub } {
+    fn send(topic: str, event: str, data: str) -> u64 {
+        if (try send(Message { topic: topic.clone(), event: event.clone(), data: data.clone() })) is .Err(e) {
+            bl.Log.error("live event not sent: $e")
+            return 0
+        }
+        http.SseHub.subscriber_count(topic)
+    }
+    fn listeners(topic: str) -> u64 { http.SseHub.subscriber_count(topic) }
+}
+
+/// Passes every message on to the live responses of this process.
+pub layer ToLive: Listener needs { http.SseHub } { fn heard(m: Message) { to_live(m) } }
+
+/// Passes one message on to the live responses of this process, for a [[Listener]] of your own.
+pub fn to_live(m: Message) needs { http.SseHub } {
+    let _ = http.SseHub.publish(m.topic, http.SseFrame { event: m.event.clone(), id: "", data: m.data.clone() })
+}

@@ -1,0 +1,82 @@
+namespace bus
+
+// docs: bus-listener
+/// Prices that every process keeps in memory.
+shareable service Prices {
+    fn forget()
+}
+
+/// Runs in every process, for the messages of all processes.
+layer OnMessage: bl.bus.Listener needs { Prices, http.SseHub } {
+    fn heard(m: bl.bus.Message) {
+        match m.topic {
+            "prices" => Prices.forget()
+            _ => bl.bus.to_live(m)
+        }
+    }
+}
+// docs: end
+
+// docs: bus-send
+fn change_price(name: str, cents: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } {
+            let _ = sql.exec("UPDATE prices SET cents = ? WHERE name = ?", [sql.int(cents), sql.text(name)])?
+            bl.bus.send(bl.bus.Message { topic: "prices" })?
+        }
+    }?
+}
+// docs: end
+
+pub layer Chat: bl.Web needs { bl.Live } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        match (req.method, req.path) {
+            ("GET", "/events") => bl.Resp.live("chat")
+            ("POST", "/say") => { let _ = bl.Live.send("chat", "message", req.body); bl.Resp.empty(204) }
+            _ => bl.Fail.NotFound.to_resp()
+        }
+    }
+}
+
+// docs: bus-serve
+layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log, bl.bus.Listener
+} {
+    fn run(stop: bl.bus.Stop) {
+        provide { sql.pg.Pooled(pool) } { bl.bus.receive(stop, bl.bus.Options {}) }
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+    if bl.server.processes([127, 0, 0, 1], 8080, 4)? { return }
+
+    let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
+    let pool = sql.pg.Pool.open_url(url)?
+    defer sql.pg.Pool.close(move pool)
+    provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.bus.migrations()])? }
+
+    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), bl.bus.ToLive, FromPool(pool) } {
+        provide { sql.pg.Pooled(pool), bl.bus.Live, Chat } {
+            bl.server.graceful() {
+                bl.bus.with_receiver() { bl.server.serve_live_on([127, 0, 0, 1], 8080, bl.server.Limits {})? }
+            }
+        }
+    }
+}
+// docs: end
+
+test "a message is sent with the change, and passed on by its topic" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory, NoPrices, http.SseHub.None } {
+        let _ = bl.db.migrate([bl.bus.migrations()])?
+        sql.exec_script("CREATE TABLE prices (name TEXT PRIMARY KEY, cents BIGINT NOT NULL); INSERT INTO prices VALUES ('tea', 100)")?
+        change_price("tea", 120)?
+        assert sql.scalar<i64>("SELECT count(*) FROM bl_bus WHERE topic = 'prices'", [])? == 1
+        provide { OnMessage } {
+            bl.bus.Listener.heard(bl.bus.Message { topic: "chat", data: "hi" })
+            bl.bus.Listener.heard(bl.bus.Message { topic: "prices" })
+        }
+    }
+}
+
+priv layer NoPrices: Prices { fn forget() {} }

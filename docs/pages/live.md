@@ -54,6 +54,6 @@ Provide `bl.Live.Off`, which has no listeners, and check the `topic` of the resp
 
 ## Limitations
 
-- Subscriptions are kept in the memory of one process. Events do not reach clients that are connected to another one, so run the application as a single process.
+- Subscriptions are kept in the memory of one process, and `bl.server.Sender` only reaches the clients of that process. To reach the clients of [multiple processes](processes), provide [`bl.bus.Live`](bus#live-updates-across-processes) instead.
 - [Worker threads](workers) do not support live responses.
 - On shutdown, open responses are closed after 1 second.

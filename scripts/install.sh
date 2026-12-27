@@ -38,6 +38,7 @@ Package {
         Dep { name: "bl.settings", $(from_repo settings), caps: [.Env, .Fs, .Stdio] }
         Dep { name: "bl.db", $(from_repo db), caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "bl.auth", $(from_repo auth), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.bus", $(from_repo bus), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.idempotency", $(from_repo idempotency), caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", $(from_repo mcp), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
@@ -78,6 +79,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     assert auth.session_days == 30
     provide { bl.ratelimit.Off } { bl.ratelimit.require(bl.ratelimit.Rule { name: "all", burst: 1, per_minute: 1 }, "ann") ?? () }
     assert bl.jobs.migrations().owner == "bl_jobs"
+    provide { http.SseHub.None, bl.bus.ToLive } { bl.bus.Listener.heard(bl.bus.Message { topic: "a" }) }
     assert bl.idempotency.migrations().owner == "bl_idempotency"
     provide { bl.otel.Off } { assert bl.otel.header_of(bl.Req.get("/").span()) == "" }
     let key = jwt.VerifyingKey.ed25519_from_array([7u8; 32])

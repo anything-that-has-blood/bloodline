@@ -1,0 +1,56 @@
+namespace bustrial
+
+/// Keeps what was heard.
+priv shareable service Heard { fn all() -> str }
+
+priv layer HeardMem: Heard, bl.bus.Listener {
+    let kept: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(Vec.new<str>())
+    fn heard(m: bl.bus.Message) {
+        std.sync.Mutex.with(kept) { mut all => all.push("${m.topic}/${m.event}/${m.data}") }
+    }
+    fn all() -> str { std.sync.Mutex.with(kept) { mut all => std.text.join(all, " ") } }
+}
+
+priv fn message(data: str) -> bl.bus.Message { bl.bus.Message { topic: "a", data: data.clone() } }
+
+test "bl.bus.a listener gets what is sent after it started, in order and once" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.bus.migrations()])?
+        bl.bus.send(message("before"))?
+        bl.db.share(bl.db.ShareOptions { readers: 0 }) { shared =>
+            provide { HeardMem, FromShared(shared) } {
+                bl.bus.with_receiver() {
+                    nap(200)
+                    provide { bl.db.FromShared(shared) } {
+                        // More than are read at once.
+                        for n in 0u64..1_200 { bl.bus.send(message("$n")) ?? () }
+                        // One is undone, and one is sent when its transaction ends.
+                        let undone: Result<(), sql.Error> = try sql.tx_write() { mut t =>
+                            provide { sql.InTx(t.id()) } { bl.bus.send(message("undone"))? }
+                            fail sql.Error.Connection
+                        }
+                        assert undone is .Err(_)
+                        bl.bus.send(bl.bus.Message { topic: "b", event: "e", data: "x y" }) ?? ()
+                        for n in 0u64..2 { bl.bus.send(message("end$n")) ?? () }
+                    }
+                    for _ in 0u64..500 { if Heard.all().ends_with("end1") { break }; nap(10) }
+                }
+                let want: Vec<str> = []
+                for n in 0u64..1_200 { want.push("a/message/$n") }
+                assert Heard.all() == "${std.text.join(want, " ")} b/e/x y a/message/end0 a/message/end1"
+            }
+        }
+    }
+}
+
+test "bl.bus.live events are stored, and without a table the sender goes on" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory, bl.Log.Off, http.SseHub.None } {
+        provide { bl.bus.Live } { assert bl.Live.send("room", "message", "lost") == 0 }
+        let _ = bl.db.migrate([bl.bus.migrations()])?
+        provide { bl.bus.Live } {
+            assert bl.Live.send("room", "word", "hello") == 0
+            assert bl.Live.listeners("room") == 0
+        }
+        assert sql.scalar<str>("SELECT topic || event || data FROM bl_bus", [])? == "roomwordhello"
+    }
+}

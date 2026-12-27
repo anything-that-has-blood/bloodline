@@ -4,6 +4,12 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.bus` sends messages to every process of an application, through PostgreSQL or SQLite. With `bl.bus.Live`, live updates reach the clients of all processes. See [Pub/sub](https://anything-that-has-blood.github.io/bloodline/bus).
+
 ## 0.11.0 - 2026-12-27
 
 
