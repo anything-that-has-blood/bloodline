@@ -41,11 +41,11 @@ For PostgreSQL, provide the database for each request. Queries wait for the netw
 The order in `provide` matters, because each layer wraps the ones before it:
 
 - `bl.db.DeadlinePoll` and `bl.db.DeadlineNet` set the [deadline](resilience#deadlines) of the request. They come before the client.
-- `sql.pg.Pooled(pool)` is the client. It runs the queries on a connection of the pool.
+- `sql.pg.Pooled` is the client. It runs the queries on a connection from the pool of the current [thread](database#a-pool-for-each-thread).
 - `bl.db.Guard` is the [circuit breaker](resilience#circuit-breaker), and [retries reads](resilience#retries) whose connection was lost.
 - `bl.db.Watch` logs [warnings](diagnostics) about the statements of the request. It comes after `Guard`.
 
-The pool and the circuit breaker are shared by all requests, so create them once in `main`, and apply the [migrations](migrations) before you serve:
+The pools and the circuit breaker are shared by all requests, so create them once in `main`, and apply the [migrations](migrations) before you serve:
 
 ```blood database-serve
 ```
@@ -56,9 +56,13 @@ The pool and the circuit breaker are shared by all requests, so create them once
 
 ### Connection Limits
 
-Each process has its own pool. Divide the connections your PostgreSQL server allows by the number of [processes](processes) on all machines, and leave a few for migrations and administration. For the default of `max_connections = 100`, 12 processes can have a `max_size` of 8 each.
+Each thread of each process has its own pool, and uses one connection at a time. Divide the connections your PostgreSQL server allows by the number of worker threads in all [processes](processes) on all machines, and leave a few for migrations and administration. For the default of `max_connections = 100`, 11 processes can have 8 threads each.
 
-With [worker threads](workers#pool-size), give the pool at least as many connections as the process has threads.
+### A Pool for Each Thread
+
+`bl.db.PerThread` holds one value for each [worker thread](workers). A thread claims a value on its first call to `bl.db.PerThread.mine`, which returns its index in `values`, and keeps it. Add as many pools as there are threads: if there are fewer, some threads share one.
+
+One pool for all threads also works, but memory then grows slowly under load, by 1.4 MB in 32 seconds at 4,000 requests per second in our measurement, because connections move between threads. The cause is [a bug in Blood](https://github.com/anomalyco/blood/issues/8824). With a pool for each thread, memory did not grow.
 
 ### Idle Connections
 

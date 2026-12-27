@@ -1,0 +1,55 @@
+namespace dbtrial
+
+/// Which value a thread gets, from a layer that threads share.
+priv shareable service Mine { fn value() -> u64 }
+
+priv layer Mine.Live(all: bl.db.PerThread<u64>): Mine {
+    fn value() -> u64 { all.values[bl.db.PerThread.mine(all)] }
+}
+
+priv fn holding(count: u64) -> bl.db.PerThread<u64> {
+    let all = bl.db.PerThread.new<u64>()
+    for i in 0..count { bl.db.PerThread.add(mut all, i + 1) }
+    all
+}
+
+/// What this thread gets while another one asks too, or 0 if it changes.
+priv fn steady(both: std.sync.Barrier) -> u64 needs { Mine } {
+    let first = Mine.value()
+    let _ = both.wait()
+    for _ in 0..1000 { if Mine.value() != first { return 0 } }
+    first
+}
+
+/// The values of two threads that are alive at the same time.
+priv fn two() -> (u64, u64) needs { Mine, std.tasks.Tasks } {
+    let both = std.sync.Barrier.new(2)
+    scope {
+        let other = fork { steady(both) }
+        let mine = steady(both)
+        (mine, std.tasks.Task.join_ok(move other))
+    }
+}
+
+test "bl.db.each thread keeps a value of its own" {
+    let all = holding(2)
+    provide { std.tasks.PoolTasks, Mine.Live(all) } {
+        let (a, b) = two()
+        assert a + b == 3 // 1 and 2, in either order
+    }
+}
+
+test "bl.db.threads share when there are fewer values" {
+    let all = holding(1)
+    provide { std.tasks.PoolTasks, Mine.Live(all) } {
+        let (a, b) = two()
+        assert a == 1
+        assert b == 1
+    }
+}
+
+test "bl.db.every value is ended" {
+    let ended = 0
+    bl.db.PerThread.close(holding(3), |move v: u64| { ended += v })
+    assert ended == 6
+}

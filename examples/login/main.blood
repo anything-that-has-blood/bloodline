@@ -29,16 +29,17 @@ priv fn providers(settings: Settings) -> Vec<bl.auth.Provider> {
 }
 
 // docs: login-postgres
-/// Provides the services of one request, with a connection from the pool.
-pub layer OnPostgres(pool: sql.pg.Pool, config: bl.auth.Config): bl.server.Worker needs {
+/// Provides the services of one request, with a connection of its own thread.
+pub layer OnPostgres(pools: bl.db.PerThread<sql.pg.Pool>, config: bl.auth.Config): bl.server.Worker needs {
     bl.auth.Providers, bl.db.Breaker,
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
 } {
     fn respond(req: bl.Req) -> bl.Resp {
         // The callback waits for the provider first, for up to 8 seconds, and needs the database afterwards.
         let limit_ms = if req.path.starts_with("/auth/") { 10_000 } else { 2_000 }
+        let mine = bl.db.PerThread.mine(pools)
         provide {
-            bl.db.DeadlinePoll(bl.db.after_ms(limit_ms)), bl.db.DeadlineNet, sql.pg.Pooled(pool), bl.db.Guard
+            bl.db.DeadlinePoll(bl.db.after_ms(limit_ms)), bl.db.DeadlineNet, sql.pg.Pooled(pools.values[mine]), bl.db.Guard
             bl.Log.Stderr, bl.auth.SignUp.Anyone, bl.auth.Live(config), App(config)
         } { bl.Web.respond(req) }
     }
@@ -67,10 +68,11 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, config.
 
     provide { bl.Log.Stderr, std.tasks.PoolTasks, bl.auth.Providers.Live(4) } {
         if settings.database.starts_with("postgres") {
-            let pool = sql.pg.Pool.open_url(settings.database)?
-            defer sql.pg.Pool.close(move pool)
-            provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.auth.migrations()])? }
-            provide { bl.db.Breaker.Live(bl.db.BreakerOptions {}), OnPostgres(pool, config) } {
+            let pools = bl.db.PerThread.new<sql.pg.Pool>()
+            defer bl.db.PerThread.close(move pools, |move pool: sql.pg.Pool| { sql.pg.Pool.close(move pool) })
+            for _ in 0..workers.threads { bl.db.PerThread.add(mut pools, sql.pg.Pool.open_url(settings.database)?) }
+            provide { sql.pg.Pooled(pools.values[0]) } { let _ = bl.db.migrate([bl.auth.migrations()])? }
+            provide { bl.db.Breaker.Live(bl.db.BreakerOptions {}), OnPostgres(pools, config) } {
                 bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
             }
         } else {

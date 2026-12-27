@@ -1,0 +1,50 @@
+namespace bl.db
+
+/// One value for each thread, such as a connection pool that no other thread uses. A thread gets
+/// a value the first time it asks and keeps it. Make it once in `main` and hold it in a layer:
+///
+///   let pools = bl.db.PerThread.new<sql.pg.Pool>()
+///   defer bl.db.PerThread.close(move pools, |move pool: sql.pg.Pool| { sql.pg.Pool.close(move pool) })
+///   for _ in 0..threads { bl.db.PerThread.add(mut pools, sql.pg.Pool.open(config)?) }
+///
+///   provide { sql.pg.Pooled(pools.values[bl.db.PerThread.mine(pools)]), App } { bl.Web.respond(req) }
+///
+/// With more threads than values, the threads that come last use the values of others.
+pub struct PerThread<T> {
+    pub values: Vec<T>
+    /// The id of the thread that has the value at the same place, or 0.
+    priv owners: Vec<std.sync.Atomic<u64>>
+}
+
+pub fn PerThread.new<T: ?Discard>() -> PerThread<T> {
+    PerThread { values: Vec.new_linear<T>(), owners: Vec.new<std.sync.Atomic<u64>>() }
+}
+
+/// Adds a value, before the threads start.
+pub fn PerThread.add<T: ?Discard>(mut all: PerThread<T>, move value: T) {
+    all.values.push_linear(move value)
+    all.owners.push(std.sync.Atomic.new(0u64))
+}
+
+/// The place in `values` that belongs to this thread. There has to be at least one value.
+pub fn PerThread.mine<T: ?Discard>(all: PerThread<T>) -> u64 { place(all.owners) }
+
+/// Ends all values, once no thread uses them.
+pub fn PerThread.close<T: ?Discard>(move all: PerThread<T>, end: (move T) -> () from { end }) {
+    let PerThread { values, owners: _ } = move all
+    for value in move values { end(move value) }
+}
+
+/// The place that belongs to this thread. Only the thread itself writes its id, so a match is final.
+priv fn place(owners: [std.sync.Atomic<u64>]) -> u64 {
+    let me = std.perf.thread_id()
+    for i in 0..owners.len() {
+        let owner = owners[i].load(std.sync.Ordering.Relaxed)
+        if owner == me { return i }
+        if owner == 0 {
+            let (before, won) = owners[i].compare_exchange(0u64, me, std.sync.Ordering.Relaxed, std.sync.Ordering.Relaxed)
+            if won || before == me { return i }
+        }
+    }
+    me % owners.len()
+}

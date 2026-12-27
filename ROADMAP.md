@@ -1,4 +1,3 @@
-| [#8824](https://github.com/anomalyco/blood/issues/8824): memory grows when threads share a PostgreSQL pool and queries return many rows | a busy server has to be restarted now and then | to try: a connection for each worker thread |
 # Roadmap
 
 The goal: a framework for real backends in Blood, with a database, login, background jobs and messaging built in, that is fast and that keeps working when things break.
@@ -325,6 +324,7 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - **Uploads** and binary bodies, streamed to disk or S3.
 - **WebSockets**, over `bl.bus`.
 - **Observability**: a `/metrics` page and traces that cover the request, its queries and its jobs.
+- **Profile one request** (next): a request with a profiling header is recorded, and the result opens in [speedscope](https://www.speedscope.app), so that a developer or an agent sees which function took the time. The header holds a secret from the settings and the feature is off without one, because a profile shows internals and costs time. Two sources: the layers and SQL statements of the request, which works everywhere, and sampled call stacks from `std.perf.PerfSampler`, which only exists on Linux. To try first: whether it can sample a single worker thread, and how to turn addresses into function names.
 - **More ways to log in**, when somebody needs them: passkeys, more providers, API tokens for scripts. No passwords: they bring resets, leaks and guessing attacks, and Google, GitHub and email links cover most apps.
 
 ## Stage 7: good to use every day
@@ -380,6 +380,7 @@ Still to do: a docs page "Security" that states all of the above for app authors
 | [#4140](https://github.com/anomalyco/blood/issues/4140): PostgreSQL results are held in memory whole | a big query can exhaust memory | paging, and a row limit in `bl.db` |
 | Blood's TLS is unaudited, and logins trust it to talk to the provider | a flaw there could let someone pose as a provider | tell users so in the docs; do not call login ready for production before an audit |
 | Blood's SQLite plans queries more simply than SQLite itself: an `ORDER BY` next to other conditions sorts every matching row, and an `UPDATE` with a subquery reads the whole table | statements that are fast in SQLite get slower with the size of the table | check the time of each statement on a large table, as `scripts/jobs.sh` does; read from an index with `INDEXED BY` |
+| [#8824](https://github.com/anomalyco/blood/issues/8824): memory grows when threads share a PostgreSQL pool and queries return about 50 rows | a busy server has to be restarted now and then | `bl.db.PerThread` gives each thread its own pool, and memory stays flat |
 | New releases every few days | upgrades break code, as 0.0.23 did | stay pinned, upgrade in a commit of its own |
 
 #3807 is a one-word change that its reporter already tried with success. Helping it land is the cheapest thing we can do for this roadmap.

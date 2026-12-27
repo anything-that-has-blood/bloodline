@@ -34,7 +34,7 @@ Host services that are not shareable, such as `std.sys.Env`, are not available i
 bl.server.Workers { threads: 16 }
 ```
 
-Threads are only useful if each has a connection to work with, so give the [connection pool](database#connection-limits) at least the same size. When you also run [multiple processes](processes), both numbers apply per process.
+Threads are only useful if each has a connection to work with, so give the [connection pool](database#connection-limits) at least the same size, or [each thread its own pool](database#a-pool-for-each-thread). When you also run [multiple processes](processes), both numbers apply per process.
 
 ## Inline Paths
 
@@ -84,5 +84,5 @@ Use workers when handlers wait for something: a networked database, an HTTP API 
 - [Live](live) and [deferred](later) responses are not supported and return a `501`. Use `serve_live_on` or `serve_later_on`.
 - Paths with a `.` or `..` segment, and paths where a segment ends in a dot or a space, return a `404` without reaching your application.
 - A trap in a worker still terminates the process. Combine workers with [multiple processes](processes) to recover from it.
-- With PostgreSQL, memory grows slowly when queries return many rows, because of [a bug in Blood](https://github.com/anomalyco/blood/issues/8824). At 100 requests per second it was about 0.5 MB per hour. Restarting the process frees it.
+- With one PostgreSQL pool for all threads, memory grows slowly. Give [each thread its own pool](database#a-pool-for-each-thread).
 - Threads that start before the server, such as those of `bl.db.share`, need [`bl.server.graceful`](operations#threads-of-your-own) around them for a graceful shutdown.
