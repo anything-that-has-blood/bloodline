@@ -76,9 +76,11 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, config.
         } else {
             provide { sql.sqlite.Open(settings.database, sql.sqlite.OpenOptions { readers: 4 }) } {
                 let _ = bl.db.migrate([bl.auth.migrations()])?
-                bl.db.share(bl.db.ShareOptions {}) { shared =>
-                    provide { OnSqlite(shared, config) } {
-                        bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+                bl.server.graceful() {
+                    bl.db.share(bl.db.ShareOptions {}) { shared =>
+                        provide { OnSqlite(shared, config) } {
+                            bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+                        }
                     }
                 }
             }

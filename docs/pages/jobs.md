@@ -109,6 +109,8 @@ The layer runs on other threads, so it can only hold services and values that ar
 
 ### Shutdown
 
+[`bl.server.graceful`](operations#threads-of-your-own) makes sure that the server receives `SIGTERM`, and not one of the worker threads.
+
 When the server stops, for example on `SIGTERM`, each worker finishes the job it is running. The jobs that it has leased but not started return to the queue at once and do not lose an attempt.
 
 `with_workers` returns when all workers have stopped, so a long job delays the exit. If the process is killed first, the job runs again when its lease expires. `bl.server.processes` kills a process after 10 seconds by default. Increase its [`stop_ms`](processes#graceful-shutdown) if a handler can take longer.

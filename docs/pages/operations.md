@@ -38,6 +38,18 @@ On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to
 
 A load balancer is not aware of the signal, and keeps sending requests until its next health check fails. Use [readiness](operations#readiness) to announce the shutdown first.
 
+### Threads of Your Own
+
+Wrap the server in `bl.server.graceful` if threads start before it. This applies to [`bl.db.share`](database#worker-threads), [`bl.jobs.with_workers`](jobs#inside-the-web-server) and your own calls of `fork`:
+
+```text
+bl.server.graceful() {
+    bl.jobs.with_workers(2) { bl.server.serve(8080)? }
+}
+```
+
+Linux can deliver a signal to any thread that does not block it. Without `graceful`, a `SIGTERM` that reaches such a thread terminates the process immediately, and requests in flight are lost. macOS is not affected, so the problem does not show during development on a Mac. `serve_workers_on` handles this for its own threads.
+
 ## Server Limits
 
 `serve` and `serve_on` have fixed limits:

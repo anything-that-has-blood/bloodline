@@ -89,7 +89,9 @@ pub fn main() needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.Ro
     defer sql.pg.Pool.close(move pool)
     provide { bl.Log.Stderr, std.tasks.PoolTasks, sql.pg.Pooled(pool), MailWorker(pool), App } {
         let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
-        bl.jobs.with_workers(2) { bl.server.serve(8080)? }
+        bl.server.graceful() {
+            bl.jobs.with_workers(2) { bl.server.serve(8080)? }
+        }
     }
 }
 // docs: end

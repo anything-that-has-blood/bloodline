@@ -1,0 +1,28 @@
+/// Lets a server with threads of its own stop gracefully.
+namespace bl.server
+
+/// Runs `body`, in which every thread leaves SIGINT and SIGTERM to the server. Put it around
+/// `bl.db.share`, `bl.jobs.with_workers` and anything else that starts threads before a server:
+///
+///   bl.server.graceful() {
+///       bl.db.share(bl.db.ShareOptions {}) { shared => ... bl.server.serve_workers_on(...)? }
+///   }
+///
+/// On Linux the system may give a signal to any thread that does not block it, and a thread only
+/// blocks what the one that started it did. Without this, a thread that is older than the server
+/// ends the program at SIGTERM, and cuts off its open requests.
+@inline
+pub fn graceful<R>(body: () -> R from { body } fails E) -> R needs { std.sys.Signals } fails { E } {
+    let held = hold()
+    defer release(move held)
+    body()?
+}
+
+/// If this fails, the server cannot watch for signals either, and says so.
+priv fn hold() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } {
+    match (try std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])) { .Ok(w) => .Some(move w), .Err(_) => .None }
+}
+
+priv fn release(move held: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    if move held is .Some(w) { std.sys.SignalWatcher.close(move w) ?? () }
+}

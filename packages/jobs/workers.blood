@@ -25,7 +25,8 @@ pub shareable service Worker {
 
 /// Runs `body`, usually a server, next to `count` threads that each run [[Worker]]. When `body`
 /// ends or fails, each worker finishes the job it is running, puts back the ones it has not
-/// started, and stops. Provide `std.tasks.PoolTasks` for the threads.
+/// started, and stops. Provide `std.tasks.PoolTasks` for the threads, and put `bl.server.graceful`
+/// around it, so that SIGTERM reaches the server.
 @inline
 pub fn with_workers<R>(count: u64, body: () -> R from { body } fails E) -> R needs { Worker, std.tasks.Tasks } fails { E } {
     let stop = Stop.new()

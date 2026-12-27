@@ -75,7 +75,7 @@ Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the ap
 ```blood database-sqlite
 ```
 
-`share` runs its tasks on `std.tasks.Tasks`. Provide `std.tasks.PoolTasks` in `main`, as for worker threads.
+`share` runs its tasks on `std.tasks.Tasks`. Provide `std.tasks.PoolTasks` in `main`, as for worker threads. Keep [`bl.server.graceful`](operations#threads-of-your-own) around it, as in the example, so that the server receives `SIGTERM` on Linux.
 
 `bl.db.ShareOptions` has two fields:
 

@@ -1,0 +1,38 @@
+namespace bl.server
+
+priv layer Greeting: bl.Web { fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.text(200, "hi") } }
+
+/// Asks the server once, and then ends it with a real SIGTERM.
+priv fn ask_and_stop(port: u16) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let answer = get(port, "/")
+    std.sys.Process.kill(std.sys.Process.pid().to_u64(), 15) ?? ()
+    answer
+}
+
+priv fn failing() -> u64 needs { std.sys.Signals } fails { std.sys.IoError } {
+    graceful() { if true { fail std.sys.io(.Invalid, "body") }; 1 }
+}
+
+test "a thread that is older than the server does not take its SIGTERM" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, bl.Log.Off, std.sys.Env.Empty, std.sys.Random.Fixed, Greeting } {
+        let port = free_port()?
+        // On Linux, the program would end here without `graceful`.
+        let said = graceful() {
+            scope {
+                let client = fork { ask_and_stop(port) }
+                let served: Option<()> = try { serve(port)? }
+                let said = std.tasks.Task.join_ok(move client)
+                if served is .None { "the server failed" } else { said }
+            }
+        }
+        assert said.contains("200 OK") && said.ends_with("hi")
+    }
+}
+
+test "graceful returns what its body does, and stops watching" {
+    provide { std.sys.Signals.Test } {
+        assert graceful<u64>() { 7 } == 7
+        assert (try failing()) is .Err(_)
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}

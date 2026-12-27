@@ -111,7 +111,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, http.Ro
         let pool = sql.pg.Pool.open_url(args[0])?
         defer sql.pg.Pool.close(move pool)
         if serves {
-            provide { std.tasks.PoolTasks, OnPostgres(pool) } { serve(args)? }
+            provide { std.tasks.PoolTasks, OnPostgres(pool) } { bl.server.graceful() { serve(args)? } }
             return
         }
         provide { sql.pg.Pooled(pool) } { run(args)? }
@@ -120,8 +120,10 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, http.Ro
     provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } {
         if serves {
             provide { std.tasks.PoolTasks } {
-                bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
-                    provide { OnShared(shared) } { serve(args)? }
+                bl.server.graceful() {
+                    bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+                        provide { OnShared(shared) } { serve(args)? }
+                    }
                 }
             }
             return
