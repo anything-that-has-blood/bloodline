@@ -154,7 +154,7 @@ const percent = (us) => (100 * us / total).toFixed(1) + "%"
 const say = (text) => { $("message").textContent = text }
 const element = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e }
 
-const kind = (name) => /^(bl|http)\./.test(name) ? "lib" : /^std\./.test(name) ? "std" : name.includes(".") ? "app" : "sys"
+const kind = (name) => /^(bl|http|sql|bsqlite|pg|tls|otel|jwt|mcp|jsonrpc)\./.test(name) ? "lib" : /^std\./.test(name) ? "std" : name.includes(".") ? "app" : "sys"
 
 async function get(path) {
   const answer = await fetch(path, { headers: { [HEADER]: key }, cache: "no-store" })

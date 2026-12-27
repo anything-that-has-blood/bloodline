@@ -10,6 +10,10 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 
 - `bl.otel` sends traces, metrics and logs to any collector that supports OpenTelemetry. It is set up in one place, reads the standard variables, follows requests into the services that they call, and links log lines to their trace. See [OpenTelemetry](https://anything-that-has-blood.github.io/bloodline/tracing).
 
+### Fixed
+
+- The viewer of `bl.profile` shows the functions of Blood's packages for SQL, TLS, OpenTelemetry, JWT and MCP as packages. Before, "Only app code" did not hide them.
+
 ### Removed
 
 - `bl.tracing`, which `bl.otel` replaces. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-6-to-0-7) for the new names.
