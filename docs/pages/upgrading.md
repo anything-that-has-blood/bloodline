@@ -11,7 +11,7 @@ Change `tag` to `"v0.5.1"` for all Bloodline packages, and run `blood pkg lock`.
 
 - **Graceful shutdown on Linux**: in versions 0.4.0 and 0.5.0, an application that serves from [`bl.db.share`](database#worker-threads) can terminate immediately on `SIGTERM`, and requests in flight are lost. After you update, wrap `bl.db.share` in the new [`bl.server.graceful`](operations#threads-of-your-own). The update alone does not change this. Applications that do not start threads before the server are not affected.
 - **Jobs inside the web server**: [`bl.jobs.with_workers`](jobs#inside-the-web-server) runs job workers on threads next to a server. On shutdown, they finish the job that is running and return the others to the queue.
-- **Known issue**: in a test at 100 requests per second, a server with [worker threads](workers) and PostgreSQL used about 0.5 MB more memory per hour. The test ran code from before version 0.4.0, and the cause is not known yet. If a process runs for weeks, monitor its memory.
+- **Known issue**: with [worker threads](workers) and PostgreSQL, memory grows slowly when queries return many rows, by about 0.5 MB per hour at 100 requests per second. Restarting the process frees it. The cause is in Blood: [anomalyco/blood#8824](https://github.com/anomalyco/blood/issues/8824).
 
 ## From 0.3 to 0.4
 

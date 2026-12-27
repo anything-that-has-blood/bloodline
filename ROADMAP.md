@@ -1,3 +1,4 @@
+| [#8824](https://github.com/anomalyco/blood/issues/8824): memory grows when threads share a PostgreSQL pool and queries return many rows | a busy server has to be restarted now and then | to try: a connection for each worker thread |
 # Roadmap
 
 The goal: a framework for real backends in Blood, with a database, login, background jobs and messaging built in, that is fast and that keeps working when things break.
@@ -341,7 +342,7 @@ These run from stage 1 on, and grow with it:
 
 - **Hostile input**: random and broken HTTP, JSON and routes, run every night.
 - **Chaos**: a script that kills processes, restarts the database and cuts the network under load, then checks that nothing was lost.
-- **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour. The memory includes what the system has swapped out. The first run measured only the resident size, which hid a slow growth of the PostgreSQL app, about 0.5 MB an hour. Its cause is still open: requests, failures, dropped connections and an hour at the same pace do not reproduce it.
+- **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour. The memory includes what the system has swapped out. The first run measured only the resident size, which hid a slow growth of the PostgreSQL app, about 0.5 MB an hour. The cause is in Blood (#8824).
 - **Simulated time** for retries, timeouts, cron and leases, so that hours are tested in milliseconds.
 - **One suite for all adapters**, which a new database or bus has to pass.
 - **Honest benchmarks** against Hono, Elysia, axum and Rails: same machine, same work, including a database, with scripts that anyone can run.
