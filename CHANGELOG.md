@@ -4,6 +4,20 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.Log.For(req.span())` gives every line of a request its trace id, including the warnings of `bl.db.Watch`, so `bl.otel` can link all of them to the trace. Before, only the access log had one. See [Logging](https://anything-that-has-blood.github.io/bloodline/logging#trace-ids).
+- Log lines can have fields: `bl.Log.warn("payment refused", [.Uint("user", 42)])`. `bl.otel.Logs` sends them as attributes.
+- `bl.Log.StderrAs` and `bl.Log.FileAs` write lines from a template of your own, such as `{time} {level} {message} {fields} trace={trace}`, or as JSON.
+
+### Changed
+
+- A layer of your own for `bl.Log` implements `write(level, text, fields, at)`. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-8-to-0-9).
+- `bl.otel.Logs` links a line to the span that it was written with, and no longer reads `trace=` from its text. The text of the access log arrives without the id, which is a value of its own.
+- `Span.record` writes the trace id at the end of the line, like all others.
+
 ## 0.8.0 - 2026-12-27
 
 ### Added

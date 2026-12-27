@@ -1,50 +1,96 @@
-/// Where log lines go. Access logs and trace spans share this one service, so a test can swap in
-/// `MemFs` and read them back.
+/// Where log lines go. The access log, the server and the application share this one service.
 namespace bl
 
 /// Shareable, so that one layer in `main` serves all worker threads.
 pub shareable service Log {
-    /// Writes `text` as one line, even if it contains line breaks. A log that cannot be written never fails the request.
-    fn write(level: std.log.Level, text: str)
+    /// Writes `text` as one line, even if it contains line breaks. `at` is the request that the line belongs to, or an
+    /// empty span. A log that cannot be written never fails the request.
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: Span)
 }
 
 /// Writes a detail that only helps while someone looks for a mistake.
-pub fn Log.debug(text: str) needs { Log } { Log.write(.Debug, text) }
+pub fn Log.debug(text: str, fields: [std.log.Field] = []) needs { Log } { Log.write(.Debug, text, fields, Span.none()) }
 
 /// Writes something that is as expected.
-pub fn Log.line(text: str) needs { Log } { Log.write(.Info, text) }
+pub fn Log.line(text: str, fields: [std.log.Field] = []) needs { Log } { Log.write(.Info, text, fields, Span.none()) }
 
 /// Writes something that someone should look at, although the application still did its work.
-pub fn Log.warn(text: str) needs { Log } { Log.write(.Warn, text) }
+pub fn Log.warn(text: str, fields: [std.log.Field] = []) needs { Log } { Log.write(.Warn, text, fields, Span.none()) }
 
 /// Writes a failure.
-pub fn Log.error(text: str) needs { Log } { Log.write(.Error, text) }
+pub fn Log.error(text: str, fields: [std.log.Field] = []) needs { Log } { Log.write(.Error, text, fields, Span.none()) }
 
 /// Appends to `bloodline.log`.
 pub layer Log.File: Log needs { std.sys.Fs } {
-    fn write(level: std.log.Level, text: str) {
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: Span) {
         // There is nowhere left to report a broken log, and a request must not fail over it.
-        let _ = try append_line("bloodline.log", as_line(level, text))
+        let _ = try append_line("bloodline.log", plain(level, text, fields, at))
+    }
+}
+
+/// `Log.File` in a format of your choice.
+pub layer Log.FileAs(format: LogFormat): Log needs { std.sys.Fs, std.sys.Clock } {
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: Span) {
+        let _ = try append_line("bloodline.log", formatted(format, level, text, fields, at))
     }
 }
 
 /// Writes to standard error, which is what a process manager collects.
 pub layer Log.Stderr: Log needs { std.sys.Stdio } {
-    fn write(level: std.log.Level, text: str) {
-        std.sys.Stdio.eprintln(as_line(level, text))
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: Span) {
+        std.sys.Stdio.eprintln(plain(level, text, fields, at))
+    }
+}
+
+/// `Log.Stderr` in a format of your choice.
+pub layer Log.StderrAs(format: LogFormat): Log needs { std.sys.Stdio, std.sys.Clock } {
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: Span) {
+        std.sys.Stdio.eprintln(formatted(format, level, text, fields, at))
     }
 }
 
 /// Drops every line.
 pub layer Log.Off: Log {
-    fn write(_level: std.log.Level, _text: str) {}
+    fn write(_level: std.log.Level, _text: str, _fields: [std.log.Field], _at: Span) {}
 }
 
 /// Wraps any `Log`, and drops the lines below `least`.
 pub layer Log.AtLeast(least: std.log.Level): Log needs { Log } {
-    fn write(level: std.log.Level, text: str) {
-        if level.severity() >= least.severity() { Log.write(level, text) }
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: Span) {
+        if level.severity() >= least.severity() { Log.write(level, text, fields, at) }
     }
+}
+
+/// Wraps any `Log` for one request, so that each line has the trace id of `span`. It takes the lines of `std.Log` too,
+/// as `Log.Standard` does.
+pub layer Log.For(span: Span): Log, std.Log needs { Log } {
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: Span) {
+        Log.write(level, text, fields, if at.trace_id == "" { span } else { at })
+    }
+
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        Log.write(level, "$target: $msg", fields, if ctx is .Some(ctx) { span_of(ctx) } else { span.clone() })
+    }
+
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
+}
+
+/// Takes what is written to `std.Log`, the log service of Blood, and writes it to `Log`: `bl.db: slow statement elapsed_ms=250`.
+/// `bl.db.Watch` and packages that do not know Bloodline use that service. During a request, use `Log.For`.
+pub layer Log.Standard: std.Log needs { Log } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        Log.write(level, "$target: $msg", fields, if ctx is .Some(ctx) { span_of(ctx) } else { Span.none() })
+    }
+
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
 }
 
 /// The level with this name, such as `warn`, to read it from a setting. Capital letters do not matter.
@@ -55,44 +101,7 @@ pub fn Log.level(name: str) -> Option<std.log.Level> {
     }
 }
 
-/// Takes what is written to `std.Log`, the log service of Blood, and writes it to `Log`: `bl.db: slow statement elapsed_ms=250`.
-/// `bl.db.Watch` and packages that do not know Bloodline use that service.
-pub layer Log.Standard: std.Log needs { Log } {
-    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
-
-    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
-        let out = "$target: $msg"
-        for field in fields { out.push(" ${field.key()}=${value_of(field)}") }
-        // Last, where `bl.otel` looks for it.
-        if ctx is .Some(ctx) { out.push(" trace=${ctx.trace_id.to_hex()}") }
-        Log.write(level, out)
-    }
-
-    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
-
-    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
-}
-
-/// Text is in quotes, so that it cannot look like another field.
-priv fn value_of(field: std.log.Field) -> str {
-    match field {
-        .Str(_, text) => std.json.encode(text.clone())
-        .Int(_, n) => "$n"
-        .Uint(_, n) => "$n"
-        .Float(_, n) => "$n"
-        .Bool(_, b) => "$b"
-    }
-}
-
-/// Every level but the usual one is written in front.
-priv fn as_line(level: std.log.Level, text: str) -> str {
-    if level is .Info { one_line(text) } else { "${level.as_str().upper()} ${one_line(text)}" }
-}
-
-/// Line breaks become spaces, so text from a request cannot forge a line of its own.
-priv fn one_line(text: str) -> str {
-    text.replace("\r", " ").replace("\n", " ")
-}
+priv fn span_of(ctx: std.log.SpanContext) -> Span { Span { trace_id: ctx.trace_id.to_hex(), id: ctx.span_id.to_hex() } }
 
 priv fn append_line(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let file = std.sys.Fs.open(path, std.sys.OpenHow.Append)?

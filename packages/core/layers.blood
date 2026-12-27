@@ -33,8 +33,7 @@ pub fn trace(req: Req, next: Req -> Resp from { next }) -> Resp needs { std.sys.
 /// `trace` layer is outside this one. A status of 500 or higher is an error, every other is not.
 pub fn access_log(req: Req, next: Req -> Resp from { next }) -> Resp needs { Log } {
     let resp = next(req)
-    let trace = if req.trace_id == "" { "" } else { " trace=${req.trace_id}" }
-    Log.write(if resp.status >= 500 { .Error } else { .Info }, "${req.method} ${req.path} -> ${resp.status}${trace}")
+    Log.write(if resp.status >= 500 { .Error } else { .Info }, "${req.method} ${req.path} -> ${resp.status}", [], req.span())
     resp
 }
 

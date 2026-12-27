@@ -37,7 +37,7 @@ In `main`, open the telemetry, provide `bl.otel.Live` and `bl.otel.Logs`, and ru
 ```blood otel-serve
 ```
 
-Wrap your handler in `bl.otel.requests`. Provide `bl.otel.Queries` and `bl.otel.Calls` for each request, or only the one that you need:
+Wrap your handler in `bl.otel.requests`. For each request, provide `bl.otel.Queries`, `bl.otel.Calls` and `bl.Log.For`, or only those that you need:
 
 ```blood otel-app
 ```
@@ -124,7 +124,7 @@ The [built-in metrics](metrics#built-in-metrics) are sent with their OpenTelemet
 
 ## Logs
 
-`bl.otel.Logs` wraps the `bl.Log` that is provided before it. Each line is written there as before, and is also sent with its [level](logging#levels). If a line ends with `trace=<id>`, as those of [`access_log`](layers#access-log) do, it is linked to its trace.
+`bl.otel.Logs` wraps the `bl.Log` that is provided before it. Each line is written there as before, and is also sent with its [level](logging#levels). Provide [`bl.Log.For(req.span())`](logging#trace-ids) for each request, as above, so that its lines are linked to the trace. [Fields](logging#fields) are sent as attributes.
 
 ## Worker Threads
 
@@ -138,7 +138,7 @@ With [multiple processes](processes), each process sends its own metrics, and ha
 - The text of a SQL statement, without its parameters. Values that your application writes into the text itself are part of it.
 - The method, the address and the status of a call, without the query string and without a password in the address.
 - The name and the time of each step.
-- Log lines as they are. Do not log secrets.
+- Log lines as they are, with their fields. Do not log secrets.
 
 ## Failures
 

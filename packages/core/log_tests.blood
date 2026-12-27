@@ -30,10 +30,49 @@ test "bl.log only makes failures of the server errors in the access log" {
     }
 }
 
-test "bl.log takes what is written to the log service of Blood" {
+test "bl.log lines of a request have its trace, with those of the log service of Blood" {
+    let span = Span { trace_id: "0af7651916cd43dd8448eb211c80319c", id: "b7ad6b7169203331" }
     provide { std.sys.MemFs, Log.File, Log.Standard } {
-        let ctx = std.log.SpanContext.parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
-        std.Log.emit(.Warn, "bl.db", ctx, "slow statement", [.Str("sql", "SELECT \"a\"\nb=1"), .Uint("elapsed_ms", 250), .Bool("read", true)])
-        assert std.sys.Fs.read_text("bloodline.log")? .lines()[0] == r#"WARN bl.db: slow statement sql="SELECT \"a\"\nb=1" elapsed_ms=250 read=true trace=0af7651916cd43dd8448eb211c80319c"#
+        Log.warn("a", [.Int("user", -42), .Str("name", "x y=1\n"), .Float("half", 0.5), .Float("no", std.f64.NAN)])
+        std.Log.emit(.Warn, "bl.db", .None, "slow statement", [.Str("sql", "SELECT \"a\""), .Uint("elapsed_ms", 250), .Bool("read", true)])
+        provide { Log.For(span) } {
+            Log.line("b")
+            std.Log.emit(.Warn, "bl.db", .None, "slow statement", [])
+            // Another span is kept.
+            Log.write(.Info, "c", [], Span { trace_id: "t2", id: "1" })
+        }
+        std.Log.emit(.Info, "x", std.log.SpanContext.parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"), "d", [])
+        assert std.sys.Fs.read_text("bloodline.log")? == r#"WARN a user=-42 name="x y=1\n" half=0.5 no=null
+WARN bl.db: slow statement sql="SELECT \"a\"" elapsed_ms=250 read=true
+b trace=0af7651916cd43dd8448eb211c80319c
+WARN bl.db: slow statement trace=0af7651916cd43dd8448eb211c80319c
+c trace=t2
+x: d trace=0af7651916cd43dd8448eb211c80319c
+"#
+    }
+}
+
+test "bl.log a template leaves out words that are empty" {
+    let span = Span { trace_id: "t1", id: "1" }
+    let all = "{time} {level} {message} {fields} trace={trace}"
+    assert from_template(all, "T", .Warn, "a b", [.Int("user", 42)], span) == "T WARN a b user=42 trace=t1"
+    assert from_template(all, "T", .Info, "a", [], Span.none()) == "T INFO a"
+    // Values are not read as a template, and cannot start a line.
+    assert from_template(all, "T", .Info, "{trace} {\n{level}", [], Span.none()) == "T INFO {trace} { {level}"
+    assert from_template("[{span}/{trace}] - {message}", "T", .Info, "a", [], Span { trace_id: "", id: "1" }) == "[1/] - a"
+    // Mistakes stay visible.
+    assert from_template("{levle} {message} {", "T", .Info, "a", [], span) == "{levle} a {"
+}
+
+test "bl.log a line as JSON is always one valid object" {
+    let span = Span { trace_id: "t1", id: "1" }
+    assert as_json("T", .Error, "a \"b\"\n", [.Str("level", "x"), .Float("no", std.f64.INFINITY)], span)
+        == r#"{"time":"T","level":"ERROR","message":"a \"b\"\n","level_":"x","no":null,"trace_id":"t1","span_id":"1"}"#
+    assert as_json("T", .Info, "a", [], Span.none()) == r#"{"time":"T","level":"INFO","message":"a"}"#
+    provide { std.sys.Clock.Live, std.sys.MemFs, Log.FileAs(.Json) } {
+        Log.line("a")
+        Log.warn("b")
+        let lines = std.sys.Fs.read_text("bloodline.log")?.lines()
+        assert lines.len() == 2 && lines[1].contains("\"level\":\"WARN\",\"message\":\"b\"") && lines[1].starts_with("{\"time\":\"20")
     }
 }

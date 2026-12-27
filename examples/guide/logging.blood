@@ -1,19 +1,24 @@
 namespace logging
 
 // docs: log-app
-pub layer App: bl.Web needs { bl.Log } {
+pub layer App: bl.Web needs { bl.Log, std.sys.Random } {
     fn respond(req: bl.Req) -> bl.Resp {
-        bl.access_log(req) { req => bl.recover(try import_tasks(req)) }
+        bl.trace(req) { req =>
+            // From here on, every line has the trace id of the request.
+            provide { bl.Log.For(req.span()) } {
+                bl.access_log(req) { req => bl.recover(try import_tasks(req)) }
+            }
+        }
     }
 }
 
 priv fn import_tasks(req: bl.Req) -> bl.Resp needs { bl.Log } fails { bl.Fail } {
     let lines = req.body.lines()
-    bl.Log.debug("import: ${lines.len()} lines")
+    bl.Log.debug("import started", [.Uint("lines", lines.len())])
     let empty = lines.filter({ line => line.trim() == "" }).len()
-    if empty > 0 { bl.Log.warn("import: skipped $empty empty lines") }
+    if empty > 0 { bl.Log.warn("import skipped empty lines", [.Uint("skipped", empty)]) }
     if lines.len() > 1_000 {
-        bl.Log.error("import: ${lines.len()} lines are more than the database accepts")
+        bl.Log.error("import is too large", [.Uint("lines", lines.len())])
         fail .Internal
     }
     bl.Resp.text(200, "${lines.len() - empty}")
@@ -22,8 +27,9 @@ priv fn import_tasks(req: bl.Req) -> bl.Resp needs { bl.Log } fails { bl.Fail } 
 
 // docs: log-serve
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let format: bl.LogFormat = if std.sys.Env.var("LOG_FORMAT") is .Some("json") { .Json } else { .Template("{time} {level} {message} {fields} trace={trace}") }
     let least = bl.Log.level(std.sys.Env.var("LOG_LEVEL") ?? "info") ?? .Info
-    provide { bl.Log.Stderr, bl.Log.AtLeast(least), bl.Log.Standard, App } {
+    provide { bl.Log.StderrAs(format), bl.Log.AtLeast(least), App } {
         bl.server.serve(8080)?
     }
 }
@@ -31,9 +37,10 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
 
 // docs: log-test
 test "an import warns about empty lines" {
-    provide { std.sys.MemFs, bl.Log.File, bl.Log.AtLeast(.Warn), App } {
-        assert bl.Web.respond(bl.Req.post("/import", "milk\n\nbread")).body == "2"
-        assert std.sys.Fs.read_text("bloodline.log")? == "WARN import: skipped 1 empty lines\n"
+    provide { std.sys.MemFs, std.sys.Random.Live, bl.Log.File, bl.Log.AtLeast(.Warn), App } {
+        let resp = bl.Web.respond(bl.Req.post("/import", "milk\n\nbread"))
+        assert resp.body == "2"
+        assert std.sys.Fs.read_text("bloodline.log")? == "WARN import skipped empty lines skipped=1 trace=${resp.header("x-trace-id") ?? ""}\n"
     }
 }
 // docs: end

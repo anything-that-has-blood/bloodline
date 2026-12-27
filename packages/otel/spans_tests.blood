@@ -152,7 +152,7 @@ test "bl.otel.log lines go to both places, with their trace" {
         let telemetry = opened(COLLECTOR, Options {})?
         defer close(move telemetry)
         provide { Logs(telemetry) } {
-            bl.Log.line("GET / -> 200 trace=0af7651916cd43dd8448eb211c80319c")
+            provide { bl.Log.For(bl.Span { trace_id: "0af7651916cd43dd8448eb211c80319c", id: "b7ad6b7169203331" }) } { bl.Log.line("GET / -> 200", [.Int("user", 42), .Bool("new", true)]) }
             bl.Log.line("otel: 1 spans could not be sent")
             bl.Log.error("say \"hi\" trace=nonsense")
             for _ in 0..9_000 { bl.Log.line("more") }
@@ -162,10 +162,10 @@ test "bl.otel.log lines go to both places, with their trace" {
         let lines = taken.waiting.clone()
         assert lines.len() == 8_192 && taken.dropped == 810 && take_lines(telemetry).waiting.is_empty()
         let json = logs_json(telemetry.spans.resource(), [lines[0].clone(), lines[1].clone()])
-        assert json.contains("\"body\":{\"stringValue\":\"GET / -> 200 trace=0af7651916cd43dd8448eb211c80319c\"},\"traceId\":\"0af7651916cd43dd8448eb211c80319c\"}")
+        assert json.contains("\"body\":{\"stringValue\":\"GET / -> 200\"},\"attributes\":[{\"key\":\"user\",\"value\":{\"intValue\":\"42\"}},{\"key\":\"new\",\"value\":{\"boolValue\":true}}],\"traceId\":\"0af7651916cd43dd8448eb211c80319c\",\"spanId\":\"b7ad6b7169203331\"}")
         assert json.contains("\"severityNumber\":9,\"severityText\":\"INFO\",\"body\":{\"stringValue\":\"GET /")
         assert json.contains("\"severityNumber\":17,\"severityText\":\"ERROR\",\"body\":{\"stringValue\":\"say")
-        assert json.contains("\"body\":{\"stringValue\":\"say \\\"hi\\\" trace=nonsense\"}}")
+        assert json.contains("\"body\":{\"stringValue\":\"say \\\"hi\\\" trace=nonsense\"},\"attributes\":[]}")
         assert json.contains("{\"key\":\"service.name\",\"value\":{\"stringValue\":\"test\"}}")
     }
 }

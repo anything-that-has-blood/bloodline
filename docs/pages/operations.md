@@ -98,8 +98,8 @@ The [`trace`](layers#trace) layer assigns an id to each request, which also appe
 ```
 
 ```text
-span trace=4f2a id=1.1 parent=1 name=load tasks
-span trace=4f2a id=1.2 parent=1 name=load user
+span id=1.1 parent=1 name=load tasks trace=4f2a
+span id=1.2 parent=1 name=load user trace=4f2a
 ```
 
 These spans are lines in the log without a duration. To record requests, queries and jobs with their times, and to see them in a tool such as Jaeger or Grafana, use [`bl.otel`](tracing).

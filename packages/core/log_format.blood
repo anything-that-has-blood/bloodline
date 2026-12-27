@@ -1,0 +1,92 @@
+/// How a log line is written.
+namespace bl
+
+pub enum LogFormat {
+    /// Text with `{time}`, `{level}`, `{message}`, `{fields}`, `{trace}` and `{span}`. A word that only has empty ones,
+    /// such as `trace={trace}` outside of a request, is left out.
+    Template(str)
+    /// One JSON object per line.
+    Json
+}
+
+priv fn formatted(format: LogFormat, level: std.log.Level, text: str, fields: [std.log.Field], at: Span) -> str needs { std.sys.Clock } {
+    let time = std.time.format_rfc3339(std.sys.Clock.wall())
+    match format {
+        .Template(template) => from_template(template, time, level, text, fields, at)
+        .Json => as_json(time, level, text, fields, at)
+    }
+}
+
+/// Without a format: every level but the usual one in front, then the text, the fields and the trace.
+priv fn plain(level: std.log.Level, text: str, fields: [std.log.Field], at: Span) -> str {
+    let out = if level is .Info { "" } else { "${name_of(level)} " }
+    out.push(text)
+    if !fields.is_empty() { out.push(" ${as_words(fields)}") }
+    if at.trace_id != "" { out.push(" trace=${at.trace_id}") }
+    one_line(out)
+}
+
+priv fn from_template(template: str, time: str, level: std.log.Level, text: str, fields: [std.log.Field], at: Span) -> str {
+    let out: Vec<str> = []
+    for word in template.split(" ") {
+        let done = ""
+        let rest = word.clone()
+        let (found, filled) = (false, false)
+        // Goes on behind each value, so that a value with `{trace}` in it stays as it is.
+        while (try std.text.split_once(rest, "{")) is .Ok(open) {
+            let .Ok(close) = (try std.text.split_once(open.after, "}")) else { break }
+            let value: Option<str> = match close.before {
+                "time" => .Some(time.clone()), "level" => .Some(name_of(level)), "message" => .Some(text.clone())
+                "fields" => .Some(as_words(fields)), "trace" => .Some(at.trace_id.clone()), "span" => .Some(at.id.clone())
+                _ => .None
+            }
+            done.push(open.before)
+            if value is .Some(value) {
+                found = true
+                filled = filled || value != ""
+                done.push(value)
+            } else {
+                // Not one of ours, so a mistake stays visible.
+                done.push("{${close.before}}")
+            }
+            rest = close.after.clone()
+        }
+        done.push(rest)
+        if !found || filled { out.push(done) }
+    }
+    one_line(std.text.join(out, " "))
+}
+
+priv fn as_json(time: str, level: std.log.Level, text: str, fields: [std.log.Field], at: Span) -> str {
+    let out = "{\"time\":\"$time\",\"level\":\"${name_of(level)}\",\"message\":${std.json.encode(text.clone())}"
+    for field in fields {
+        let key = field.key().to_owned()
+        // Two values with one name are read differently by each program.
+        if key is "time" | "level" | "message" | "trace_id" | "span_id" { key.push("_") }
+        out.push(",${std.json.encode(key)}:${value_of(field)}")
+    }
+    if at.trace_id != "" { out.push(",\"trace_id\":${std.json.encode(at.trace_id)}") }
+    if at.id != "" { out.push(",\"span_id\":${std.json.encode(at.id)}") }
+    out.push("}")
+    out
+}
+
+priv fn name_of(level: std.log.Level) -> str { level.as_str().upper() }
+
+priv fn as_words(fields: [std.log.Field]) -> str { std.text.join([ "${f.key()}=${value_of(f)}" for f in fields ], " ") }
+
+/// As in JSON. Text is in quotes, so that it cannot look like another field.
+priv fn value_of(field: std.log.Field) -> str {
+    match field {
+        .Str(_, text) => std.json.encode(text.clone())
+        .Int(_, n) => "$n"
+        .Uint(_, n) => "$n"
+        .Float(_, n) => if std.f64.is_finite(n) { "$n" } else { "null" }
+        .Bool(_, b) => "$b"
+    }
+}
+
+/// Line breaks become spaces, so text from a request cannot forge a line of its own.
+priv fn one_line(text: str) -> str {
+    text.replace("\r", " ").replace("\n", " ")
+}

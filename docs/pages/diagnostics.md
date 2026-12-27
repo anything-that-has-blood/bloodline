@@ -10,13 +10,23 @@ Provide `Watch` for each request, after [`Guard`](resilience). Its first argumen
 ```blood database-layer
 ```
 
-Warnings are written to `std.Log`, the log service of Blood, which discards everything by default. This `main` provides [`bl.Log.Standard`](logging#packages-that-use-std-log), which passes them on to `bl.Log`:
+Warnings are written to `std.Log`, the log service of Blood, which discards everything by default. [`bl.Log.For`](logging#trace-ids), as provided above, passes them on to `bl.Log` with the trace id of the request. This `main` writes them to standard error:
 
 ```blood database-serve
 ```
 
 ```text
-WARN bl.db: slow statement request="GET /notes" elapsed_ms=302 sql="SELECT id, body FROM notes ORDER BY id LIMIT 50"
+WARN bl.db: slow statement request="GET /notes" elapsed_ms=302 sql="SELECT id, body FROM notes ORDER BY id LIMIT 50" trace=22cfe3b66c4e9e1f5dd24aceb1574267
+```
+
+If Blood refuses `Watch` with "host-capability layers cannot be wired inside a closure", move the `provide` into a function of its own, and call it from the block of `bl.trace` or `bl.otel.requests`:
+
+```text
+bl.otel.requests(req, ROUTES.pattern(req)) { req => watched(req) }
+
+priv fn watched(req: bl.Req) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock } {
+    provide { bl.Log.For(req.span()), bl.db.Watch("${req.method} ${req.path}", bl.db.WatchOptions {}) } { handle(req) }
+}
 ```
 
 ## Warnings

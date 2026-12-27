@@ -71,7 +71,9 @@ priv fn attributes_json(attributes: Vec<otel.Attribute>) -> str {
         let value = match a.value {
             .Str(text) => "\"stringValue\":${std.json.encode(text)}"
             .Int(n) => "\"intValue\":\"$n\""
-            // Nothing here makes others, and the variables only have text.
+            .Bool(b) => "\"boolValue\":$b"
+            .Float(n) => { if !std.f64.is_finite(n) { continue }; "\"doubleValue\":$n" }
+            // Nothing here makes others.
             _ => continue
         }
         out.push("{\"key\":${std.json.encode(a.key)},\"value\":{$value}}")

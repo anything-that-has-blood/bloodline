@@ -1,6 +1,15 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.8 to 0.9
+
+Version 0.9 adds trace ids, fields and formats to [`bl.Log`](logging). Change `tag` to `"v0.9.0"` for all Bloodline packages, and run `blood pkg lock`. Calls of `bl.Log.line`, `warn` and the others stay as they are, and so does the access log.
+
+- To have the trace id on all lines of a request, provide `bl.Log.For(req.span())` inside of `bl.trace` or `bl.otel.requests`. If you add `trace=` to the text of your own lines, remove it: `bl.otel.Logs` no longer reads it from there.
+- If you provide `bl.Log.Standard` for `bl.db.Watch`, replace it with `bl.Log.For` where you provide `Watch`.
+- If you have a layer of your own for `bl.Log`, its function is now `fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: bl.Span)`.
+- If a program reads the lines of `Span.record`, `trace=` is now at their end.
+
 ## From 0.7 to 0.8
 
 Version 0.8 adds levels to [`bl.Log`](logging). Change `tag` to `"v0.8.0"` for all Bloodline packages, and run `blood pkg lock`. Calls of `bl.Log.line` stay as they are.

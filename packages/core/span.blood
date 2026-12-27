@@ -10,6 +10,9 @@ pub struct Span {
     pub parent: str = ""
 }
 
+/// The span of what belongs to no request.
+pub fn Span.none() -> Span { Span { trace_id: "", id: "" } }
+
 /// The root span of a request that went through the `trace` layer.
 pub fn Req.span(req: Req) -> Span {
     Span { trace_id: req.trace_id.clone(), id: req.span_id.clone() }
@@ -21,5 +24,5 @@ pub fn Span.child(span: Span, n: u64) -> Span {
 }
 
 pub fn Span.record(span: Span, name: str) needs { Log } {
-    Log.line("span trace=${span.trace_id} id=${span.id} parent=${span.parent} name=${name}")
+    Log.write(.Info, "span id=${span.id} parent=${span.parent} name=${name}", [], span)
 }

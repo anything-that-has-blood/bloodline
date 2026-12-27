@@ -8,7 +8,7 @@ struct Note { id: i64, body: str }
 pub layer App(other: str): bl.Web needs { bl.otel.Tracer, bl.metrics.Meter, bl.Log, sql.Db, http.Client, std.sys.Clock } {
     fn respond(req: bl.Req) -> bl.Resp {
         bl.otel.requests(req, ROUTES.pattern(req)) { req =>
-            provide { bl.otel.Queries(req.span()), bl.otel.Calls(req.span()) } {
+            provide { bl.otel.Queries(req.span()), bl.otel.Calls(req.span()), bl.Log.For(req.span()) } {
                 bl.access_log(req) { req => bl.recover(try handle(req, other)) }
             }
         }

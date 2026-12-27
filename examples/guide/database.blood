@@ -40,16 +40,20 @@ priv fn migrations() -> Vec<bl.db.Migrations> {
 // docs: database-layer
 pub layer PerRequest(pools: bl.db.PerThread<sql.pg.Pool>): bl.server.Worker needs {
     bl.db.Breaker,
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log, std.Log
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log
 } {
     fn respond(req: bl.Req) -> bl.Resp {
         let mine = bl.db.PerThread.mine(pools)
         provide {
             bl.db.DeadlinePoll(bl.db.after_ms(2_000)), bl.db.DeadlineNet
-            sql.pg.Pooled(pools.values[mine]), bl.db.Guard, bl.db.Watch("${req.method} ${req.path}", bl.db.WatchOptions {})
-            Notes
+            sql.pg.Pooled(pools.values[mine]), bl.db.Guard
         } {
-            bl.access_log(req) { r => bl.Web.respond(r) }
+            bl.trace(req) { req =>
+                // `For` gives the lines of this request, and the warnings of `Watch`, its trace id.
+                provide { bl.Log.For(req.span()), bl.db.Watch("${req.method} ${req.path}", bl.db.WatchOptions {}), Notes } {
+                    bl.access_log(req) { req => bl.Web.respond(req) }
+                }
+            }
         }
     }
 }
@@ -66,7 +70,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
     provide { sql.pg.Pooled(pools.values[0]) } { let _ = bl.db.migrate(migrations())? }
 
     provide {
-        bl.Log.Stderr, bl.Log.Standard
+        bl.Log.Stderr
         std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions {}), PerRequest(pools)
     } {
         bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?

@@ -76,7 +76,7 @@ test "the mailer survives two failures" {
 test "spans land in the log" {
     provide { std.sys.MemFs, bl.Log.File } {
         let _ = load_dashboard(bl.Req { trace_id: "4f2a", span_id: "1", ..bl.Req.get("/") })
-        assert std.sys.Fs.read_text("bloodline.log")? == "span trace=4f2a id=1.1 parent=1 name=load tasks\nspan trace=4f2a id=1.2 parent=1 name=load user\n"
+        assert std.sys.Fs.read_text("bloodline.log")? == "span id=1.1 parent=1 name=load tasks trace=4f2a\nspan id=1.2 parent=1 name=load user trace=4f2a\n"
     }
 }
 

@@ -11,6 +11,6 @@ test "child spans share the trace and extend the id" {
 test "a recorded span is one log line" {
     provide { std.sys.MemFs, Log.File } {
         Span { trace_id: "t1", id: "1" }.child(1).record("load-user")
-        assert std.sys.Fs.read_text("bloodline.log")? == "span trace=t1 id=1.1 parent=1 name=load-user\n"
+        assert std.sys.Fs.read_text("bloodline.log")? == "span id=1.1 parent=1 name=load-user trace=t1\n"
     }
 }

@@ -3,7 +3,7 @@ namespace bl.otel
 
 priv const COMPLAINT: str = "otel: "
 
-priv struct Line { at_ns: u64, level: std.log.Level, text: str, trace_id: str }
+priv struct Line { at_ns: u64, level: std.log.Level, text: str, attributes: str, at: bl.Span }
 
 @derive(std.Default)
 priv struct Lines { waiting: Vec<Line> = [], dropped: u64 = 0 }
@@ -13,31 +13,40 @@ priv fn take_lines(telemetry: Telemetry) -> Lines {
     std.sync.Shared.with_mutex(telemetry.lines) { mut lines => std.mem.take<Lines>(mut lines) }
 }
 
-/// Wraps any `bl.Log`: each line goes there as before, and to the receiver of `telemetry` as well. A line that ends in
-/// `trace=<id>`, like those of `bl.access_log`, is shown with its trace.
+/// Wraps any `bl.Log`: each line goes there as before, and to the receiver of `telemetry` as well. A line of a
+/// request is shown with its trace.
 pub layer Logs(telemetry: Telemetry): bl.Log needs { bl.Log, std.sys.Clock } {
-    fn write(level: std.log.Level, text: str) {
-        bl.Log.write(level, text)
+    fn write(level: std.log.Level, text: str, fields: [std.log.Field], at: bl.Span) {
+        bl.Log.write(level, text, fields, at)
         // What `run` says about a collector that is away would only wait for that collector.
         if telemetry.logs_to.is_none() || text.starts_with(COMPLAINT) { return }
-        let one = Line { at_ns: wall_ns(), level, text: text.clone(), trace_id: trace_in(text) }
+        let one = Line { at_ns: wall_ns(), level, text: text.clone(), attributes: fields_json(fields), at: at.clone() }
         std.sync.Shared.with_mutex(telemetry.lines) { mut lines =>
             if lines.waiting.len() < MOST_WAITING { lines.waiting.push(one.clone()) } else { lines.dropped += 1 }
         }
     }
 }
 
-priv fn trace_in(text: str) -> str {
-    let at = std.text.rfind(text, "trace=") ?? return ""
-    let id = text[at + 6..].clone()
-    if std.log.TraceId.from_hex(id) is .Some(_) { id } else { "" }
+priv fn fields_json(fields: [std.log.Field]) -> str {
+    attributes_json([
+        match f {
+            .Str(key, text) => otel.Attribute.str(key.to_owned(), text.to_owned())
+            .Int(key, n) => otel.Attribute.int(key.to_owned(), n)
+            .Uint(key, n) => otel.Attribute.int(key.to_owned(), if n > std.i64.MAX.to_u64() { std.i64.MAX } else { n.to_i64() })
+            .Float(key, n) => otel.Attribute.float(key.to_owned(), n)
+            .Bool(key, b) => otel.Attribute.bool(key.to_owned(), b)
+        }
+        for f in fields
+    ])
 }
 
 priv fn logs_json(resource: otel.Resource, lines: Vec<Line>) -> str {
     let out: Vec<str> = []
     for line in lines {
-        let trace = if line.trace_id == "" { "" } else { ",\"traceId\":\"${line.trace_id}\"" }
-        out.push("{\"timeUnixNano\":\"${line.at_ns}\",\"severityNumber\":${line.level.severity()},\"severityText\":\"${line.level.as_str().upper()}\",\"body\":{\"stringValue\":${std.json.encode(line.text)}}$trace}")
+        // The ids of `bl.trace` can have another form, which OpenTelemetry refuses.
+        let trace = if std.log.TraceId.from_hex(line.at.trace_id) is .Some(_) { ",\"traceId\":\"${line.at.trace_id}\"" } else { "" }
+        if trace != "" && std.log.SpanId.from_hex(line.at.id) is .Some(_) { trace.push(",\"spanId\":\"${line.at.id}\"") }
+        out.push("{\"timeUnixNano\":\"${line.at_ns}\",\"severityNumber\":${line.level.severity()},\"severityText\":\"${line.level.as_str().upper()}\",\"body\":{\"stringValue\":${std.json.encode(line.text)}},${line.attributes}$trace}")
     }
     "{\"resourceLogs\":[{${resource_json(resource)},\"scopeLogs\":[{\"scope\":{\"name\":\"bloodline\"},\"logRecords\":[${std.text.join(out, ",")}]}]}]}"
 }
