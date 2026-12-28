@@ -1,6 +1,14 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.12 to 0.13
+
+Version 0.13 changes how [migrations](migrations) are written. Existing databases stay as they are, and nothing runs twice. Change `tag` to `"v0.13.0"` for all Bloodline packages, and run `blood pkg lock`.
+
+- In your own migrations, replace `sql.Migration` with `bl.db.Migration`, and `up: "..."` with `up: .Both("...")`. Do not change the SQL itself.
+- `bl.db.migrate` now fails with `bl.db.MigrationError`. Add it to `fails` where you call it, next to `sql.Error`.
+- If you compare with `sql.Error.MigrationMismatch`, use `bl.db.MigrationError.Changed`.
+
 ## From 0.11 to 0.12
 
 Version 0.12 adds [`bl.bus`](bus), a separate package that sends messages to every process. Change `tag` to `"v0.12.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change.

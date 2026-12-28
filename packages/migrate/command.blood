@@ -1,0 +1,47 @@
+/// `migrate` and `migrate status` for the command line of an application.
+namespace bl.migrate
+
+pub enum CommandError {
+    /// The arguments after `migrate` are neither nothing nor `status`.
+    Usage
+    /// What `bl.db` says.
+    Migration(bl.db.MigrationError)
+}
+
+/// Runs `migrate` or `migrate status`, if `args` ask for it, and returns whether they did. Call it before the application
+/// starts, and return when it is true:
+///
+///   if bl.migrate.command(std.os.args(), migrations())? { return }
+///
+/// It writes what it does to standard output, and the reason of a failure to standard error.
+pub fn command(args: [str], sets: [bl.db.Migrations]) -> bool needs { sql.Db, std.sys.Stdio } fails { CommandError } {
+    if args.len() == 0 || args[0] != "migrate" { return false }
+    if args.len() > 2 || (args.len() == 2 && args[1] != "status") {
+        std.sys.Stdio.eprintln("usage: migrate          applies the pending migrations\n       migrate status   lists all migrations")
+        fail .Usage
+    }
+    let done: Result<(), bl.db.MigrationError> = try { if args.len() == 2 { show(sets)? } else { apply(sets)? } }
+    if done is .Err(e) {
+        std.sys.Stdio.eprintln("$e")
+        fail .Migration(e)
+    }
+    true
+}
+
+priv fn apply(sets: [bl.db.Migrations]) needs { sql.Db, std.sys.Stdio } fails { bl.db.MigrationError } {
+    let before = bl.db.status(sets)?
+    let count = bl.db.migrate(sets)?
+    // Another process can have applied them in between.
+    if count > 0 { for one in before { if one.state is .Pending { say(line("applied", one)) } } }
+    say(if count == 0 { "nothing to do" } else if count == 1 { "1 migration applied" } else { "$count migrations applied" })
+}
+
+priv fn show(sets: [bl.db.Migrations]) needs { sql.Db, std.sys.Stdio } fails { bl.db.MigrationError } {
+    for one in bl.db.status(sets)? {
+        say(line(match one.state { .Applied => "applied", .Pending => "pending", .Changed => "changed", .Unknown => "unknown" }, one))
+    }
+}
+
+priv fn line(state: str, one: bl.db.MigrationStatus) -> str { "$state  ${one.owner} ${one.version}  ${one.name}" }
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }

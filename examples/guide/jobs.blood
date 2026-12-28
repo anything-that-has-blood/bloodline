@@ -18,7 +18,7 @@ service Mailer {
 priv fn tables() -> bl.db.Migrations {
     bl.db.Migrations {
         owner: "app"
-        list: [sql.Migration { version: 1, name: "users", up: "CREATE TABLE users (name TEXT PRIMARY KEY); CREATE TABLE sent (line TEXT NOT NULL)" }]
+        list: [bl.db.Migration { version: 1, name: "users", up: .Both("CREATE TABLE users (name TEXT PRIMARY KEY); CREATE TABLE sent (line TEXT NOT NULL)") }]
     }
 }
 
@@ -47,7 +47,7 @@ priv fn deliver(job: Mail) -> Result<(), str> needs { Mailer } {
 // docs: end
 
 // docs: jobs-work
-pub fn work(url: str) needs { std.sys.Host, Mailer } fails { sql.Error, schedule.CronError } {
+pub fn work(url: str) needs { std.sys.Host, Mailer } fails { sql.Error, bl.db.MigrationError, schedule.CronError } {
     let pool = sql.pg.Pool.open_url(url)?
     defer sql.pg.Pool.close(move pool)
     provide { sql.pg.Pooled(pool) } {
@@ -83,7 +83,7 @@ pub layer MailWorker(pool: sql.pg.Pool): bl.jobs.Worker needs {
 // docs: end
 
 // docs: jobs-serve
-pub fn main() needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.RouteConflict } {
+pub fn main() needs { std.sys.Host } fails { sql.Error, bl.db.MigrationError, std.sys.IoError, http.RouteConflict } {
     let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
     let pool = sql.pg.Pool.open_url(url)?
     defer sql.pg.Pool.close(move pool)

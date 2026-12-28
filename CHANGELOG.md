@@ -4,6 +4,20 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- A migration can have different SQL for PostgreSQL and SQLite, or be for one of them only. See [SQL for each database](https://anything-that-has-blood.github.io/bloodline/migrations#sql-for-each-database).
+- `bl.migrate`, a new package, reads migrations from SQL files, and adds the commands `migrate` and `migrate status` to an application. See [Migrations](https://anything-that-has-blood.github.io/bloodline/migrations#sql-files).
+- `bl.db.status` lists all migrations and their state. `bl.db.require` fails if one is missing.
+- `bl.bus` says in the log when its table is missing.
+
+### Changed
+
+- Migrations are now a `bl.db.Migration` instead of a `sql.Migration`, and `bl.db.migrate` fails with a `bl.db.MigrationError`. The error names the package and the migration, and says what is wrong. Your code has to change, but your databases do not. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-12-to-0-13).
+- `bl.db.migrate` refuses a new migration with a lower version than one that is applied, and versions that do not grow.
+
 ## 0.12.0 - 2026-12-28
 
 

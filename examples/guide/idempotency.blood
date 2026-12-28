@@ -4,7 +4,7 @@ namespace guide.idempotency
 struct Payment { to: str, cents: i64 }
 
 priv fn tables() -> bl.db.Migrations {
-    bl.db.Migrations { owner: "app", list: [sql.Migration { version: 1, name: "payments", up: "CREATE TABLE payments (sender TEXT NOT NULL, receiver TEXT NOT NULL, cents BIGINT NOT NULL)" }] }
+    bl.db.Migrations { owner: "app", list: [bl.db.Migration { version: 1, name: "payments", up: .Both("CREATE TABLE payments (sender TEXT NOT NULL, receiver TEXT NOT NULL, cents BIGINT NOT NULL)") }] }
 }
 
 // docs: idempotency

@@ -1,0 +1,1 @@
+CREATE TABLE trial_pages (id BIGSERIAL PRIMARY KEY, body TEXT NOT NULL);

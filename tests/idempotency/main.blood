@@ -15,7 +15,7 @@ priv fn nap(ms: u64) {
 priv fn tables() -> Vec<bl.db.Migrations> {
     [
         bl.idempotency.migrations()
-        bl.db.Migrations { owner: "oncetrial", list: [sql.Migration { version: 1, name: "runs", up: "CREATE TABLE once_runs (n TEXT NOT NULL, token TEXT NOT NULL)" }] }
+        bl.db.Migrations { owner: "oncetrial", list: [bl.db.Migration { version: 1, name: "runs", up: .Both("CREATE TABLE once_runs (n TEXT NOT NULL, token TEXT NOT NULL)") }] }
     ]
 }
 
@@ -48,7 +48,7 @@ priv fn send(count: u64) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.
     say("${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(all)))} waited=$waited")
 }
 
-priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error, bl.db.MigrationError, std.sys.IoError } {
     match args[1] {
         "migrate" => { let _ = bl.db.migrate(tables())? }
         "send" => send(std.num.parse_u64(args[2]) ?? 0)?
@@ -57,7 +57,7 @@ priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.
     }
 }
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError } {
     let args = std.os.args()
     if args[0].starts_with("postgres") {
         let pool = sql.pg.Pool.open_url(args[0])?

@@ -95,7 +95,14 @@ pub fn receive(stop: Stop, options: Options) needs { sql.Db, std.sys.Clock, bl.L
                 if n.to_i64() < BATCH { wait(stop, options.poll_ms) }
             }
             .Err(e) => {
-                if !broken { bl.Log.warn("bl.bus cannot read messages, and tries again: $e") }
+                if !broken {
+                    // Without its table, trying again does not help, and the message of the database does not say what does.
+                    let missing: Option<str> = match (try bl.db.require([migrations()])) {
+                        .Err(.Pending { .. }) => .Some("its table is missing. Pass bl.bus.migrations() to bl.db.migrate")
+                        _ => .None
+                    }
+                    bl.Log.warn("bl.bus cannot read messages, and tries again: ${missing ?? "$e"}")
+                }
                 broken = true
                 wait(stop, PAUSE_MS)
             }

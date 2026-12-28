@@ -1,11 +1,93 @@
-/// Migrations for an application and each of its packages, numbered independently.
+/// Migrations for an application and each of its packages, numbered independently, on PostgreSQL and SQLite.
 namespace bl.db
 
-/// The migrations of one package. They are recorded in the table `<owner>_migrations`.
-/// Use the owner `schema` for a database that was set up with `sql.migrate`.
+/// The SQL of a migration, and which databases it is for.
+@derive(Eq, Show)
+pub enum Up {
+    /// The same SQL works on PostgreSQL and SQLite.
+    Both(str)
+    /// Each database has SQL of its own.
+    Each { postgres: str, sqlite: str }
+    /// Only for PostgreSQL. On SQLite, `migrate` fails.
+    Postgres(str)
+    /// Only for SQLite. On PostgreSQL, `migrate` fails.
+    Sqlite(str)
+}
+
+/// One step. Once it is applied, its SQL must not change any more.
+@derive(Eq, Show)
+pub struct Migration {
+    pub version: i64
+    pub name: str
+    pub up: Up
+}
+
+/// The migrations of one package or application, from the first version to the last. They are recorded in the table
+/// `<owner>_migrations`. Use the owner `schema` for a database that was set up with `sql.migrate`.
+@derive(Eq, Show)
 pub struct Migrations {
     pub owner: str
-    pub list: Vec<sql.Migration>
+    pub list: Vec<Migration>
+}
+
+/// Why nothing was migrated. Its text says it in a sentence.
+@derive(Eq)
+pub enum MigrationError {
+    /// The database refused the SQL of this migration.
+    Failed { owner: str, version: i64, name: str, error: sql.Error }
+    /// It was applied with other SQL than it has now.
+    Changed { owner: str, version: i64, name: str }
+    /// A later version is applied already.
+    Late { owner: str, version: i64, name: str, latest: i64 }
+    /// It has no SQL for this database.
+    NoSql { owner: str, version: i64, name: str, database: str }
+    /// Only from `require`: it is not applied yet.
+    Pending { owner: str, version: i64, name: str }
+    /// The versions of a list do not start above 0 and grow.
+    Unordered { owner: str, version: i64 }
+    /// An owner has 1 to 40 lowercase letters and underscores, and occurs once.
+    Owner { owner: str }
+    /// The database is neither PostgreSQL nor SQLite.
+    Unsupported
+    /// The database failed at something else than a migration.
+    Database(sql.Error)
+}
+
+impl std.Show for MigrationError {
+    fn show(e: MigrationError, mut s: str) {
+        s.push(match e {
+            .Failed { owner, version, name, error } => "${label(owner, version, name)} failed: $error"
+            .Changed { owner, version, name } => "${label(owner, version, name)} was changed after it was applied. Undo the change, and add a new migration instead"
+            .Late { owner, version, name, latest } => "${label(owner, version, name)} is not applied, but version $latest is. Give it a higher version"
+            .NoSql { owner, version, name, database } => "${label(owner, version, name)} has no SQL for $database"
+            .Pending { owner, version, name } => "${label(owner, version, name)} is not applied yet"
+            .Unordered { owner, version } => "the migrations of $owner are not in order at version $version"
+            .Owner { owner } => "\"$owner\" cannot own migrations, or occurs twice. Use 1 to 40 lowercase letters and underscores"
+            .Unsupported => "migrations need PostgreSQL or SQLite"
+            .Database(error) => "the database failed: $error"
+        })
+    }
+}
+
+priv fn label(owner: str, version: i64, name: str) -> str { "migration $version of $owner ($name)" }
+
+@derive(Copy, Eq, Show)
+pub enum MigrationState {
+    Applied
+    Pending
+    /// Applied with other SQL than it has now.
+    Changed
+    /// Applied, but not in the list, such as after going back to an older version of the application.
+    Unknown
+}
+
+/// What the database knows about one migration.
+@derive(Eq, Show)
+pub struct MigrationStatus {
+    pub owner: str
+    pub version: i64
+    pub name: str
+    pub state: MigrationState
 }
 
 /// The key of the lock in PostgreSQL, the same in every process. The number has no meaning.
@@ -15,24 +97,71 @@ priv const LOCK: str = "SELECT pg_advisory_xact_lock(5136044189377342561)"
 ///
 /// Everything happens in one transaction, so either all of it applies or none. Several processes can
 /// call this at the same time: one of them migrates, and the others wait and find nothing to do.
-pub fn migrate(sets: [Migrations]) -> u64 needs { sql.Db } fails { sql.Error } {
-    for set in sets {
-        if !is_name(set.owner) { fail .Usage }
+pub fn migrate(sets: [Migrations]) -> u64 needs { sql.Db } fails { MigrationError } {
+    check(sets)?
+    // The transaction ends with a `sql.Error`, so the reason is kept next to it.
+    let why: Option<MigrationError> = .None
+    let done: Result<u64, sql.Error> = try {
+        sql.tx_write() { mut t =>
+            if sql.Db.dialect() is .Postgres { let _ = sql.Db.run(.In(t.id()), .Query, LOCK, [], 0)? }
+            match (try migrate_in(t.id(), sets)) {
+                .Ok(count) => count
+                .Err(e) => { why = .Some(e); fail sql.Error.Transaction }
+            }
+        }?
     }
-    sql.tx_write() { mut t =>
-        if sql.Db.dialect() is .Postgres { let _ = sql.Db.run(.In(t.id()), .Query, LOCK, [], 0)? }
-        let count: u64 = 0
-        for set in sets { count += migrate_in(t.id(), set)? }
-        count
-    }?
+    if why is .Some(e) { fail e.clone() }
+    match done { .Ok(count) => count, .Err(e) => fail .Database(e) }
 }
 
-priv fn migrate_in(tx_id: u64, set: Migrations) -> u64 needs { sql.Db } fails { sql.Error } {
-    provide { sql.InTx(tx_id) } { migrate_owner(set)? }
+/// The state of every migration in `sets`, in their order. It changes nothing in the database.
+pub fn status(sets: [Migrations]) -> Vec<MigrationStatus> needs { sql.Db } fails { MigrationError } {
+    check(sets)?
+    let all: Vec<MigrationStatus> = []
+    for set in sets {
+        for one in status_of(set)? { all.push(one.clone()) }
+    }
+    all
 }
 
-priv fn migrate_owner(set: Migrations) -> u64 needs { sql.Db } fails { sql.Error } {
-    provide { OwnTable(set.owner.clone()) } { sql.migrate(set.list)? }
+/// Fails unless everything in `sets` is applied. For an application that is migrated by a command of its own, so that it
+/// does not start with a database that is too old.
+pub fn require(sets: [Migrations]) needs { sql.Db } fails { MigrationError } {
+    for one in status(sets)? {
+        match one.state {
+            .Pending => fail .Pending { owner: one.owner.clone(), version: one.version, name: one.name.clone() }
+            .Changed => fail .Changed { owner: one.owner.clone(), version: one.version, name: one.name.clone() }
+            .Applied | .Unknown => {}
+        }
+    }
+}
+
+/// What can be wrong with the lists themselves.
+priv fn check(sets: [Migrations]) needs { sql.Db } fails { MigrationError } {
+    if !(sql.Db.dialect() is .Postgres | .Sqlite) { fail .Unsupported }
+    let owners: Vec<str> = []
+    for set in sets {
+        if !is_name(set.owner) || owners.any({ known => known == set.owner }) { fail .Owner { owner: set.owner.clone() } }
+        owners.push(set.owner.clone())
+        let last: i64 = 0
+        for m in set.list {
+            if m.version <= last { fail .Unordered { owner: set.owner.clone(), version: m.version } }
+            last = m.version
+            let _ = sql_of(set.owner, m)?
+        }
+    }
+}
+
+/// The only place that knows which SQL belongs to which database.
+priv fn sql_of(owner: str, m: Migration) -> str needs { sql.Db } fails { MigrationError } {
+    let postgres = sql.Db.dialect() is .Postgres
+    let own: Option<str> = match m.up {
+        .Both(both) => .Some(both.clone())
+        .Each { postgres: on_postgres, sqlite } => .Some(if postgres { on_postgres.clone() } else { sqlite.clone() })
+        .Postgres(only) => if postgres { .Some(only.clone()) } else { .None }
+        .Sqlite(only) => if postgres { .None } else { .Some(only.clone()) }
+    }
+    own ?? fail .NoSql { owner: owner.clone(), version: m.version, name: m.name.clone(), database: if postgres { "PostgreSQL" } else { "SQLite" } }
 }
 
 /// It becomes part of a table name, so nothing in it may need quotes.
@@ -42,6 +171,74 @@ priv fn is_name(owner: str) -> bool {
         if (b < 97 || b > 122) && b != 95 { return false } // a to z, and _
     }
     true
+}
+
+@derive(sql.Row)
+priv struct Applied { version: i64, name: str, checksum: str }
+
+priv fn applied(owner: str) -> Vec<Applied> needs { sql.Db } fails { MigrationError } {
+    let table = "${owner}_migrations"
+    let there = if sql.Db.dialect() is .Postgres { "SELECT count(*) FROM pg_catalog.pg_class WHERE oid = to_regclass(?)" } else { "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?" }
+    match (try {
+        if sql.scalar<i64>(there, [sql.text(table)])? == 0 { let none: Vec<Applied> = []; none } else {
+            sql.query_as<Applied>("SELECT version, name, checksum FROM $table ORDER BY version", [])?
+        }
+    }) {
+        .Ok(rows) => rows
+        .Err(e) => fail .Database(e)
+    }
+}
+
+priv fn status_of(set: Migrations) -> Vec<MigrationStatus> needs { sql.Db } fails { MigrationError } {
+    let rows = applied(set.owner)?
+    let all: Vec<MigrationStatus> = []
+    for m in set.list {
+        let state: MigrationState = .Pending
+        for row in rows {
+            if row.version == m.version { state = if row.checksum == sql.Migration.checksum(sql_of(set.owner, m)?) { .Applied } else { .Changed } }
+        }
+        all.push(MigrationStatus { owner: set.owner.clone(), version: m.version, name: m.name.clone(), state })
+    }
+    for row in rows {
+        if !set.list.any({ m => m.version == row.version }) {
+            all.push(MigrationStatus { owner: set.owner.clone(), version: row.version, name: row.name.clone(), state: .Unknown })
+        }
+    }
+    all
+}
+
+priv fn migrate_in(tx_id: u64, sets: [Migrations]) -> u64 needs { sql.Db } fails { MigrationError } {
+    provide { sql.InTx(tx_id) } {
+        let count: u64 = 0
+        for set in sets { count += migrate_owner(set)? }
+        count
+    }
+}
+
+priv fn migrate_owner(set: Migrations) -> u64 needs { sql.Db } fails { MigrationError } {
+    let states = status_of(set)?
+    let latest: i64 = 0
+    for one in states {
+        if one.state is .Changed { fail .Changed { owner: one.owner.clone(), version: one.version, name: one.name.clone() } }
+        if !(one.state is .Pending) && one.version > latest { latest = one.version }
+    }
+    let count: u64 = 0
+    for i in 0..set.list.len() {
+        if !(states[i].state is .Pending) { continue }
+        let m = set.list[i]
+        if m.version < latest { fail .Late { owner: set.owner.clone(), version: m.version, name: m.name.clone(), latest } }
+        let up = sql_of(set.owner, m)?
+        if (try apply(set.owner, sql.Migration { version: m.version, name: m.name.clone(), up })) is .Err(error) {
+            fail .Failed { owner: set.owner.clone(), version: m.version, name: m.name.clone(), error }
+        }
+        count += 1
+    }
+    count
+}
+
+/// `sql.migrate` splits the SQL into statements, and records the migration.
+priv fn apply(owner: str, m: sql.Migration) needs { sql.Db } fails { sql.Error } {
+    provide { OwnTable(owner.clone()) } { let _ = sql.migrate([m.clone()])? }
 }
 
 priv const STARTS: [str; 3] = [

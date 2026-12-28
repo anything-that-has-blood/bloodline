@@ -1,0 +1,26 @@
+/// migratetrial <database> <folder> migrate          applies the migrations of all packages and of the folder
+/// migratetrial <database> <folder> migrate status   lists them
+/// migratetrial <database> <folder> require          fails unless all of them are applied
+namespace migratetrial
+
+pub fn packages() -> Vec<bl.db.Migrations> {
+    [bl.auth.migrations(), bl.jobs.migrations(), bl.idempotency.migrations(), bl.bus.migrations()]
+}
+
+priv fn run(args: [str]) needs { sql.Db, std.sys.Fs, std.sys.Stdio } fails { bl.migrate.CommandError, bl.migrate.FolderError, bl.db.MigrationError } {
+    let sets = packages()
+    sets.push(bl.migrate.folder("trial", args[1]) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } })
+    if bl.migrate.command(args[2..], sets)? { return }
+    bl.db.require(sets) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+}
+
+pub fn main() needs { std.sys.Host } fails { sql.Error, bl.migrate.CommandError, bl.migrate.FolderError, bl.db.MigrationError } {
+    let args = std.os.args()
+    if args[0].starts_with("postgres") {
+        let pool = sql.pg.Pool.open_url(args[0])?
+        defer sql.pg.Pool.close(move pool)
+        provide { sql.pg.Pooled(pool) } { run(args)? }
+    } else {
+        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions {}) } { run(args)? }
+    }
+}

@@ -8,12 +8,17 @@ pub struct Task {
     pub done: bool
 }
 
-pub fn migrations() -> Vec<sql.Migration> {
+pub fn migrations() -> Vec<bl.db.Migrations> {
     [
-        sql.Migration {
-            version: 1
-            name: "create tasks"
-            up: "CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)"
+        bl.db.Migrations {
+            owner: "tasks"
+            list: [
+                bl.db.Migration {
+                    version: 1
+                    name: "create tasks"
+                    up: .Sqlite("CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")
+                }
+            ]
         }
     ]
 }

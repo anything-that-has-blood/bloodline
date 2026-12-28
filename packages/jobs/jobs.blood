@@ -12,15 +12,15 @@ pub fn migrations() -> bl.db.Migrations {
     bl.db.Migrations {
         owner: "bl_jobs"
         list: [
-            sql.Migration {
+            bl.db.Migration {
                 version: 1
                 name: "jobs"
-                up: "CREATE TABLE bl_jobs (id TEXT PRIMARY KEY, queue TEXT NOT NULL, payload TEXT NOT NULL, priority BIGINT NOT NULL, run_at_ms BIGINT NOT NULL, attempts BIGINT NOT NULL, max_attempts BIGINT NOT NULL, lease_until_ms BIGINT NOT NULL, lease_id TEXT NOT NULL, failed BIGINT NOT NULL, last_error TEXT NOT NULL, unique_key TEXT, created_ms BIGINT NOT NULL, UNIQUE (queue, unique_key)); CREATE INDEX bl_jobs_next ON bl_jobs (queue, failed, priority DESC, run_at_ms, id)"
+                up: .Both("CREATE TABLE bl_jobs (id TEXT PRIMARY KEY, queue TEXT NOT NULL, payload TEXT NOT NULL, priority BIGINT NOT NULL, run_at_ms BIGINT NOT NULL, attempts BIGINT NOT NULL, max_attempts BIGINT NOT NULL, lease_until_ms BIGINT NOT NULL, lease_id TEXT NOT NULL, failed BIGINT NOT NULL, last_error TEXT NOT NULL, unique_key TEXT, created_ms BIGINT NOT NULL, UNIQUE (queue, unique_key)); CREATE INDEX bl_jobs_next ON bl_jobs (queue, failed, priority DESC, run_at_ms, id)")
             }
-            sql.Migration {
+            bl.db.Migration {
                 version: 2
                 name: "recurring jobs"
-                up: "CREATE TABLE bl_jobs_cron (queue TEXT NOT NULL, name TEXT NOT NULL, expression TEXT NOT NULL, next_ms BIGINT NOT NULL, PRIMARY KEY (queue, name))"
+                up: .Both("CREATE TABLE bl_jobs_cron (queue TEXT NOT NULL, name TEXT NOT NULL, expression TEXT NOT NULL, next_ms BIGINT NOT NULL, PRIMARY KEY (queue, name))")
             }
         ]
     }

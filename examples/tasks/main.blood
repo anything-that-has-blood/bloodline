@@ -20,9 +20,9 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run() needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.RouteConflict } {
+priv fn run() needs { std.sys.Host } fails { sql.Error, bl.db.MigrationError, std.sys.IoError, http.RouteConflict } {
     provide { sql.sqlite.Open("tasks.db", sql.sqlite.OpenOptions {}), bl.Sessions.File, bl.Log.Stderr, App } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations()) catch { e => { std.sys.Stdio.eprintln("tasks: $e"); fail e } }
         bl.server.serve(PORT)?
     }
 }

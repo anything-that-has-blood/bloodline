@@ -1,0 +1,17 @@
+/// Tests `bl.migrate`, and that the migrations of all packages still fit databases of earlier versions.
+Package {
+    name: "migratetrial"
+    entry: "migratetrial.main"
+    version: "0.12.0"
+    deps: [
+        Dep { name: "bl.auth", source: .Path { path: "../../packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.bus", source: .Path { path: "../../packages/bus" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net, .Scheduler] }
+        Dep { name: "bl.idempotency", source: .Path { path: "../../packages/idempotency" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.jobs", source: .Path { path: "../../packages/jobs" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "bl.migrate", source: .Path { path: "../../packages/migrate" }, caps: [.Clock, .Fs, .Net, .Scheduler, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

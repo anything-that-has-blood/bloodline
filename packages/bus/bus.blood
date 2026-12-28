@@ -17,13 +17,19 @@ pub struct Message {
 }
 
 /// The table of this package, for `bl.db.migrate`.
-pub fn migrations() -> bl.db.Migrations needs { sql.Db } {
-    // The ids of SQLite must not start again when the table is empty, which only `AUTOINCREMENT` promises.
-    let id = if sql.Db.dialect() is .Postgres { "BIGSERIAL PRIMARY KEY" } else { "INTEGER PRIMARY KEY AUTOINCREMENT" }
+pub fn migrations() -> bl.db.Migrations {
     bl.db.Migrations {
         owner: "bl_bus"
         list: [
-            sql.Migration { version: 1, name: "messages", up: "CREATE TABLE bl_bus (id $id, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)" }
+            bl.db.Migration {
+                version: 1
+                name: "messages"
+                up: .Each {
+                    postgres: "CREATE TABLE bl_bus (id BIGSERIAL PRIMARY KEY, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)"
+                    // Without AUTOINCREMENT, the ids would start again when the table is empty.
+                    sqlite: "CREATE TABLE bl_bus (id INTEGER PRIMARY KEY AUTOINCREMENT, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)"
+                }
+            }
         ]
     }
 }

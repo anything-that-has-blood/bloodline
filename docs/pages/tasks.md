@@ -88,7 +88,7 @@ All tests provide `TestWorld`, which replaces the database, the disk, the clock,
 ```text examples/tasks/app_tests.blood
 test "changes without a session or token are refused" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         let me = sign_in()?
         assert bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"x\"}")).status == 403
         let no_token = bl.Req.post("/tasks", "{\"title\":\"x\"}").with_header("cookie", me.cookie)

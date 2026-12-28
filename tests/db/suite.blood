@@ -6,7 +6,7 @@ struct One { n: i64 }
 
 pub fn number(q: str) -> i64 needs { sql.Db } fails { sql.Error } { sql.query_one<One>(q, [])?.n }
 
-priv fn step(version: i64, up: str) -> sql.Migration { sql.Migration { version, name: "step $version", up: up.clone() } }
+priv fn step(version: i64, up: str) -> bl.db.Migration { bl.db.Migration { version, name: "step $version", up: .Both(up.clone()) } }
 
 priv fn both() -> Vec<bl.db.Migrations> {
     [
@@ -30,14 +30,34 @@ pub fn undone() -> str needs { sql.Db } fails { sql.Error } {
     ""
 }
 
+priv fn own(owner: str, move list: Vec<bl.db.Migration>) -> bl.db.Migrations { bl.db.Migrations { owner: owner.clone(), list } }
+
+/// How many ran, or why they did not. What the database itself says about it is left out, as it differs.
+priv fn told(sets: [bl.db.Migrations]) -> str needs { sql.Db } {
+    match (try bl.db.migrate(sets)) {
+        .Ok(count) => "$count"
+        .Err(e) => if e is .Failed { .. } { "$e".split(":").get(0) ?? "" } else { "$e" }
+    }
+}
+
+priv fn states(sets: [bl.db.Migrations]) -> str needs { sql.Db } fails { bl.db.MigrationError } {
+    let all = ""
+    for one in bl.db.status(sets)? { all.push(match one.state { .Applied => "Applied ", .Pending => "Pending ", .Changed => "Changed ", .Unknown => "Unknown " }) }
+    all
+}
+
 priv fn add_twice() needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("INSERT INTO trial_undo VALUES (1)", [])?
     sql.tx_write() { mut t => let _ = sql.Db.run(.In(t.id()), .Exec, "INSERT INTO trial_undo VALUES (2)", [], 0)? }?
 }
 
 /// Migrates an empty database step by step. Returns what went wrong.
-pub fn migrations() -> str needs { sql.Db } fails { sql.Error } {
+pub fn migrations() -> str needs { sql.Db } fails { sql.Error, bl.db.MigrationError } {
+    if (try bl.db.require(both())) != .Err(bl.db.MigrationError.Pending { owner: "trial_jobs", version: 1, name: "step 1" }) { return "require before the first run" }
+    if states(both())? != "Pending Pending " { return "the status before the first run" }
     if bl.db.migrate(both())? != 2 { return "the first run" }
+    if states(both())? != "Applied Applied " { return "the status after the first run" }
+    bl.db.require(both())?
     if bl.db.migrate(both())? != 0 { return "the second run" }
     // Two owners can both have a version 1, and what a migration says is not rewritten.
     if number("SELECT count(*) AS n FROM trial_jobs_migrations")? != 1 { return "a table per owner" }
@@ -47,14 +67,44 @@ pub fn migrations() -> str needs { sql.Db } fails { sql.Error } {
     let sets = both()
     sets[0].list.push(step(2, "CREATE TABLE trial_extra (id BIGINT)"))
     sets[1].list.push(step(2, "CREATE TABLE trial_notes (body TEXT)"))
-    if (try bl.db.migrate(sets)) is .Ok(_) { return "a table that exists" }
+    if told(sets) != "migration 2 of trial_app (step 2) failed" { return "a table that exists: ${told(sets)}" }
     if (try number("SELECT count(*) AS n FROM trial_extra")) is .Ok(_) { return "nothing stays after a failure" }
     sets[1].list = [step(1, "CREATE TABLE trial_notes (other TEXT)")]
-    if (try bl.db.migrate(sets)) is .Err(e) { if !(e is .MigrationMismatch { .. }) { return "a changed migration: $e" } } else { return "a changed migration" }
+    if told(sets) != "migration 1 of trial_app (step 1) was changed after it was applied. Undo the change, and add a new migration instead" { return "a changed migration: ${told(sets)}" }
+    if states(sets)? != "Applied Pending Changed " { return "the status of a changed migration" }
+    sets = both()
+    sets[0].list.push(step(2, "CREATE TABLE trial_extra (id BIGINT)"))
+    if !((try bl.db.require(sets)) is .Err(.Pending { .. })) { return "require with something new" }
 
     sets = both()
     sets[0].list.push(step(2, "CREATE TABLE trial_extra (id BIGINT)"))
     if bl.db.migrate(sets)? != 1 { return "one more step" }
+    // An older version of the application knows less than the database, and still starts.
+    if states(both())? != "Applied Unknown Applied " || bl.db.migrate(both())? != 0 { return "an older application" }
+    bl.db.require(both())?
+    sets[0].list = [step(1, "CREATE TABLE trial_jobs (id BIGINT PRIMARY KEY)"), step(3, "CREATE TABLE trial_three (id BIGINT)")]
+    if bl.db.migrate(sets)? != 1 { return "a version left out" }
+    sets[0].list = [step(1, "CREATE TABLE trial_jobs (id BIGINT PRIMARY KEY)"), step(2, "CREATE TABLE trial_extra (id BIGINT)"), step(3, "CREATE TABLE trial_three (id BIGINT)")]
+    if bl.db.migrate(sets)? != 0 { return "a version that is back" }
+    if told([own("trial_late", [step(2, "CREATE TABLE trial_late (id BIGINT)")])]) != "1" { return "a list that starts at 2" }
+    if told([own("trial_late", [step(1, "SELECT 1"), step(2, "CREATE TABLE trial_late (id BIGINT)")])]) != "migration 1 of trial_late (step 1) is not applied, but version 2 is. Give it a higher version" { return "a late migration" }
+    if told([own("trial_order", [step(2, "SELECT 1"), step(2, "SELECT 1")])]) != "the migrations of trial_order are not in order at version 2" { return "a version twice" }
+    if !((try bl.db.migrate([own("trial_order", [step(0, "SELECT 1")])])) is .Err(.Unordered { .. })) { return "version 0" }
+    let twice = [own("trial_order", []), own("trial_order", [])]
+    if !((try bl.db.migrate(twice)) is .Err(.Owner { .. })) { return "an owner twice" }
+
+    // Each database runs its own SQL, and a migration without SQL for it stops everything.
+    let postgres = sql.Db.dialect() is .Postgres
+    let here = "CREATE TABLE trial_each (id BIGINT)"
+    let wrong = "this is not SQL"
+    let each: bl.db.Up = if postgres { .Each { postgres: here, sqlite: wrong } } else { .Each { postgres: wrong, sqlite: here } }
+    if told([own("trial_each", [bl.db.Migration { version: 1, name: "each", up: each }])]) != "1" { return "SQL for each database" }
+    let other: bl.db.Up = if postgres { .Sqlite("SELECT 1") } else { .Postgres("SELECT 1") }
+    let mine: bl.db.Up = if postgres { .Postgres("CREATE TABLE trial_mine (id BIGINT)") } else { .Sqlite("CREATE TABLE trial_mine (id BIGINT)") }
+    let one = bl.db.Migration { version: 1, name: "one", up: mine }
+    let missing = "migration 2 of trial_one (two) has no SQL for ${if postgres { "PostgreSQL" } else { "SQLite" }}"
+    if told([own("trial_one", [one.clone(), bl.db.Migration { version: 2, name: "two", up: other }])]) != missing { return "no SQL for this database" }
+    if told([own("trial_one", [one])]) != "1" { return "SQL for this database only" }
     for bad in ["", "Jobs", "a-b", "a b", "x\"y", "a1"] {
         if (try bl.db.migrate([bl.db.Migrations { owner: bad.clone(), list: [] }])) is .Ok(_) { return "the owner '$bad'" }
     }

@@ -1,0 +1,56 @@
+namespace migratetrial
+
+/// The text of the failure, or the versions and names.
+priv fn read(files: [(str, str)]) -> str {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("m") ?? ()
+        for (name, text) in files { std.sys.Fs.write("m/$name", std.slice.to_vec(std.bytes.of_str(text))) ?? () }
+        match (try bl.migrate.folder("app", "m")) {
+            .Ok(set) => {
+                let all = ""
+                for m in set.list { all.push("${m.version} ${m.name} ${m.up}; ") }
+                all
+            }
+            .Err(e) => "$e"
+        }
+    }
+}
+
+test "a folder becomes a list, sorted by version" {
+    let up = read([
+        ("010_later.sql", "c"), ("001_create_notes.sql", "a;\r\nb"), ("02_search.sqlite.sql", "s"), ("2_search.postgres.sql", "p")
+        ("3_only.postgres.sql", "o"), ("README.md", "x"), (".001_hidden.sql", "x")
+    ])
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("m") ?? ()
+        std.sys.Fs.write("m/001_a.sql", std.slice.to_vec(b"CREATE TABLE a (id BIGINT)"))?
+        assert bl.migrate.folder("app", "m")?.owner == "app"
+    }
+    assert up == "1 create notes ${bl.db.Up.Both("a;\nb")}; 2 search ${bl.db.Up.Each { postgres: "p", sqlite: "s" }}; 3 only ${bl.db.Up.Postgres("o")}; 10 later ${bl.db.Up.Both("c")}; "
+}
+
+test "a file with a wrong name is not passed over" {
+    for bad in ["notes.sql", "1.sql", "_notes.sql", "1_.sql", "a1_notes.sql", "+1_notes.sql", "0_notes.sql", "1_notes.mysql.sql", "1_notes.postgres.sqlite.sql", "99999999999999999999_notes.sql"] {
+        assert read([(bad.clone(), "x")]).starts_with("$bad is not named like")
+    }
+}
+
+test "two files with one version must be the two databases of one migration" {
+    assert read([("1_a.sql", "x"), ("1_b.sql", "x")]) == "1_a.sql and 1_b.sql do not belong together, but have the same version"
+    for (one, other) in [("1_a.sql", "1_a.sqlite.sql"), ("1_a.sql", "1_a.postgres.sql"), ("1_a.postgres.sql", "1_b.sqlite.sql"), ("01_a.sqlite.sql", "1_a.sqlite.sql"), ("1_a.sql", "001_a.sql")] {
+        assert read([(one.clone(), "x"), (other.clone(), "x")]).contains("do not belong together")
+    }
+    assert read([("1_a.sql", "x"), ("1_a.postgres.sql", "x"), ("1_a.sqlite.sql", "x")]).contains("do not belong together")
+    assert read([("1_a.postgres.sql", "x"), ("1_a.sqlite.sql", "x"), ("1_b.sql", "x")]).contains("do not belong together")
+}
+
+test "a folder that is missing or empty is an error" {
+    assert read([]) == "there are no .sql files in m"
+    provide { std.sys.MemFs } { assert (try bl.migrate.folder("app", "m")) == .Err(bl.migrate.FolderError.Unreadable { path: "m" }) }
+    assert read([("README.md", "x")]) == "there are no .sql files in m"
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("m") ?? ()
+        std.sys.Fs.write("m/1_a.sql", std.slice.to_vec(b"\xff\xfe"))?
+        assert (try bl.migrate.folder("app", "m")) == .Err(bl.migrate.FolderError.Unreadable { path: "m/1_a.sql" })
+    }
+}

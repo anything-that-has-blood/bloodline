@@ -1,9 +1,9 @@
 #!/bin/bash
-# Checks bl.auth with a PostgreSQL of its own, and bl.db while that hangs, stops and restarts, and with an SQLite file
+# Checks bl.auth and the migrations of all packages with a PostgreSQL of its own, and bl.db while that hangs, stops and restarts, and with an SQLite file
 # that several processes write to while others are killed.
-#   scripts/database.sh <the built dbtrial.main> <the built authtrial.main> [port]
+#   scripts/database.sh <the built dbtrial.main> <the built authtrial.main> <the built migratetrial.main> [port]
 set -eu
-app=$1 auth=$2 port=${3:-5490}
+app=$1 auth=$2 migrate=$3 port=${4:-5490}
 bin=$(pg_config --bindir 2>/dev/null || true)
 [ -x "$bin/initdb" ] || bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
 while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
@@ -27,6 +27,18 @@ echo "ok: migrations, and tests that undo their changes"
 
 "$auth" "$url" > "$tmp/auth.out" 2>&1 || fail "login"
 echo "ok: every login scenario, and logins at the same time"
+
+# The command, with the migrations of all packages and a folder of SQL files that differ between the databases.
+for db in "$url" "$tmp/m.db"; do
+    run() { "$migrate" "$db" tests/migrate/sql "$@" > "$tmp/command.out" 2>&1; }
+    run require && fail "a database without tables was accepted"
+    grep -q "is not applied yet" "$tmp/command.out" || fail "a database without tables: the reason"
+    run migrate && grep -q "^applied  trial 2  create pages$" "$tmp/command.out" || fail "migrate"
+    run migrate && [ "$(cat "$tmp/command.out")" = "nothing to do" ] || fail "migrate twice"
+    run migrate status && ! grep -qv "^applied  " "$tmp/command.out" || fail "migrate status"
+    run require || fail "a database with all tables was refused"
+done
+echo "ok: the migrate command, on both databases"
 
 # One process migrates, and the others wait for it.
 jobs_=()

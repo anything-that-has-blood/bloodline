@@ -1,0 +1,39 @@
+namespace migratetrial
+
+priv fn notes(more: str) -> Vec<bl.db.Migrations> {
+    let list: Vec<bl.db.Migration> = [bl.db.Migration { version: 1, name: "create notes", up: .Both("CREATE TABLE notes (id BIGINT)") }]
+    if more != "" { list.push(bl.db.Migration { version: 2, name: "more", up: .Both(more.clone()) }) }
+    [bl.db.Migrations { owner: "app", list }]
+}
+
+/// What it returned, and what it wrote to standard output and to standard error.
+priv fn told(args: [str], sets: [bl.db.Migrations]) -> str needs { sql.Db } {
+    provide { std.sys.Stdio.Capture } {
+        let ran = match (try bl.migrate.command(args, sets)) { .Ok(true) => "ran", .Ok(false) => "not asked", .Err(_) => "failed" }
+        "$ran|${std.sys.Stdio.Capture.stdout_text() ?? "?"}|${std.sys.Stdio.Capture.stderr_text() ?? "?"}"
+    }
+}
+
+test "migrate applies, and status lists" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        assert told(["migrate", "status"], notes("")) == "ran|pending  app 1  create notes\n|"
+        assert told(["migrate"], notes("")) == "ran|applied  app 1  create notes\n1 migration applied\n|"
+        assert told(["migrate"], notes("")) == "ran|nothing to do\n|"
+        let sets = notes("CREATE TABLE more (id BIGINT)")
+        assert told(["migrate", "status"], sets) == "ran|applied  app 1  create notes\npending  app 2  more\n|"
+        assert told(["migrate"], sets) == "ran|applied  app 2  more\n1 migration applied\n|"
+        assert told(["migrate", "status"], notes("other")) == "ran|applied  app 1  create notes\nchanged  app 2  more\n|"
+        assert told(["migrate", "status"], notes("")) == "ran|applied  app 1  create notes\nunknown  app 2  more\n|"
+    }
+}
+
+test "a failure is explained, and other arguments are left to the application" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        assert told([], notes("")) == "not asked||"
+        assert told(["serve", "migrate"], notes("")) == "not asked||"
+        assert told(["migrate", "down"], notes("")).starts_with("failed||usage: migrate ")
+        assert told(["migrate", "status", "x"], notes("")).starts_with("failed||usage: migrate ")
+        assert told(["migrate"], notes("CREATE TABLE notes (id BIGINT)")).starts_with("failed||migration 2 of app (more) failed: ")
+        assert told(["migrate", "status"], notes("")) == "ran|pending  app 1  create notes\n|"
+    }
+}

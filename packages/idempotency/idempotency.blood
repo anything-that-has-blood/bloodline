@@ -10,10 +10,10 @@ pub fn migrations() -> bl.db.Migrations {
     bl.db.Migrations {
         owner: "bl_idempotency"
         list: [
-            sql.Migration {
+            bl.db.Migration {
                 version: 1
                 name: "responses"
-                up: "CREATE TABLE bl_idempotency (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, lease_id TEXT NOT NULL, until_ms BIGINT NOT NULL, response TEXT NOT NULL); CREATE INDEX bl_idempotency_until ON bl_idempotency (until_ms)"
+                up: .Both("CREATE TABLE bl_idempotency (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, lease_id TEXT NOT NULL, until_ms BIGINT NOT NULL, response TEXT NOT NULL); CREATE INDEX bl_idempotency_until ON bl_idempotency (until_ms)")
             }
         ]
     }

@@ -67,6 +67,7 @@ packages/
   server/    bl.server   HTTP, processes, workers
   settings/  bl.settings settings and .env files
   db/        bl.db       pools, retries, migrations       needs core
+  migrate/   bl.migrate  SQL files, a migrate command     needs db
   auth/      bl.auth     Google and GitHub login          needs db
   jobs/      bl.jobs     background jobs, cron            needs db
   bus/       bl.bus      pub/sub over the database        needs core, db
@@ -202,7 +203,7 @@ An adapter provides `sql.Db`, and a small service with `ping`, `stats` and `main
 - **SQLite on worker threads** (done: `bl.db.share`). The database stays open in tasks of its own: one writer, which gives each transaction the database to itself, and by default four readers. Worker threads reach them through a handle. The login example went from 5,400 requests per second, when it opened the file for every request, to 50,800 from a signed-in user, with 99% under 0.9 ms. PostgreSQL with its pool reached 29,900 on the same machine.
 - **Count connections across processes** (documented). The limit is per process, so an app divides what PostgreSQL allows by the number of its processes. Ten processes with ten connections each already reach the default of 100.
 - **SQLite as a serious choice** (done, with several processes or with `bl.db.share`). Four processes that only write reach 13,000 transactions a second without losing an update, and 40 killed writers left the file intact. `scripts/database.sh` repeats a shorter version. With eight writers, single writes waited for up to 0.8 seconds.
-- **Migrations** for each package on its own, run by one process at a time (done: `bl.db.migrate`).
+- **Migrations** for each package on its own, run by one process at a time (done: `bl.db.migrate`). A migration states its SQL for each database, and a failure names the package and the migration. `bl.migrate` (done) reads SQL files and gives an application the command `migrate`. There are no down migrations: undoing a change is a new migration.
 - **Tests** that run each test in a transaction and roll it back (done with `sql.InTx`, documented and tested).
 
 PostgreSQL and SQLite come first. MySQL needs a wire protocol client that Blood does not have, so it waits for stage 7.

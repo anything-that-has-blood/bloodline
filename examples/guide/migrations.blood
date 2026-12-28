@@ -1,0 +1,53 @@
+namespace migrations
+
+// docs: migrations-folder
+priv fn all() -> Vec<bl.db.Migrations> needs { std.sys.Fs } fails { bl.migrate.FolderError } {
+    [bl.jobs.migrations(), bl.migrate.folder("notes", "migrations")?]
+}
+// docs: end
+
+// docs: migrations-each
+priv fn search() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "search"
+        list: [
+            bl.db.Migration {
+                version: 1
+                name: "create pages"
+                up: .Each {
+                    postgres: "CREATE TABLE pages (id BIGSERIAL PRIMARY KEY, body TEXT NOT NULL)"
+                    sqlite: "CREATE TABLE pages (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"
+                }
+            }
+        ]
+    }
+}
+// docs: end
+
+// docs: migrations-command
+pub fn main() needs { std.sys.Host } fails { sql.Error, bl.migrate.FolderError, bl.migrate.CommandError, bl.db.MigrationError, std.sys.IoError, http.RouteConflict } {
+    let sets = all() catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+    provide { bl.Log.Stderr, sql.sqlite.Open("notes.db", sql.sqlite.OpenOptions {}) } {
+        if bl.migrate.command(std.os.args(), sets)? { return }
+        bl.db.require(sets) catch { e => { bl.Log.error("$e"); fail e } }
+        provide { App } { bl.server.serve(8080)? }
+    }
+}
+// docs: end
+
+priv layer App: bl.Web needs { sql.Db } {
+    fn respond(_req: bl.Req) -> bl.Resp { if (try sql.exec("SELECT 1", [])) is .Ok(_) { bl.Resp.text(200, "ok") } else { bl.recover(.Err(bl.Fail.ServiceUnavailable)) } }
+}
+
+test "the migrations of the folder and of the packages apply together" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, sql.sqlite.Memory } {
+        std.sys.Fs.make_dir_all("migrations")?
+        std.sys.Fs.write("migrations/001_create_notes.sql", std.slice.to_vec(b"CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL)"))?
+        let sets = all()?
+        sets.push(search())
+        let _ = bl.db.migrate(sets)?
+        bl.db.require(sets)?
+        assert sql.exec("INSERT INTO notes (id, body) VALUES (1, 'milk')", [])? == 1
+        assert sql.exec("INSERT INTO pages (body) VALUES ('milk')", [])? == 1
+    }
+}

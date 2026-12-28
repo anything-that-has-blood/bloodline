@@ -47,7 +47,7 @@ layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs {
     }
 }
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError, http.RouteConflict } {
     if bl.server.processes([127, 0, 0, 1], 8080, 4)? { return }
 
     let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"

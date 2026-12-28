@@ -79,7 +79,7 @@ priv fn serve(port: str) needs { std.sys.Host, sql.Db, bl.bus.Receiver, bl.Log, 
     }
 }
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError, http.RouteConflict } {
     let args = std.os.args()
     let topics = http.SseHubConfig { max_topics_per_conn: 1 }
     if args[0].starts_with("postgres") {

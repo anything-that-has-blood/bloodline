@@ -43,7 +43,7 @@ priv fn watch(pool: sql.pg.Pool, seconds: u64) needs { bl.db.Breaker, std.tasks.
 }
 
 /// Every other write is a transaction that reads first, which is where a lost update would show.
-priv fn count_up(times: u64) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn count_up(times: u64) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error, bl.db.MigrationError } {
     let _ = bl.db.migrate([bl.db.Migrations { owner: "count", list: [step(1, "CREATE TABLE counter (id INTEGER PRIMARY KEY, n INTEGER NOT NULL); INSERT INTO counter VALUES (1, 0)")] }])?
     let done: u64 = 0
     let failed: u64 = 0
@@ -71,7 +71,7 @@ priv fn one_in(tx_id: u64) -> i64 needs { sql.Db } fails { sql.Error } {
     provide { sql.InTx(tx_id) } { number("SELECT n FROM counter")? }
 }
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError } {
     let args = std.os.args()
     if args[1] == "write" {
         provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { say(count_up(std.num.parse_u64(args[2]) ?? 1)?) }
@@ -81,7 +81,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
     defer sql.pg.Pool.close(move pool)
     match args[1] {
         "migrate" => provide { sql.pg.Pooled(pool) } {
-            let list: Vec<sql.Migration> = []
+            let list: Vec<bl.db.Migration> = []
             for i in 1i64..21 { list.push(step(i, "CREATE TABLE trial_race_$i (id BIGINT); DO $$$$ BEGIN PERFORM pg_sleep(0.01); END $$$$")) }
             say("${bl.db.migrate([bl.db.Migrations { owner: "trial_race", list }])?}")
         }

@@ -21,7 +21,7 @@ priv fn send(client: Client, move req: bl.Req) -> bl.Resp needs { bl.Web } {
 
 test "create, read, finish and delete a task" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         let me = sign_in()?
         let made = send(me, bl.Req.post("/tasks", "{\"title\":\" ship it \"}"))
         assert made.status == 201
@@ -37,7 +37,7 @@ test "create, read, finish and delete a task" {
 
 test "a deleted id is never handed out again" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         let me = sign_in()?
         for title in ["a", "b", "c"] {
             let _ = send(me, bl.Req.post("/tasks", "{\"title\":\"${title}\"}"))
@@ -50,7 +50,7 @@ test "a deleted id is never handed out again" {
 
 test "an empty title is a 422 naming the field, and a broken body a 400" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         let me = sign_in()?
         let empty = send(me, bl.Req.post("/tasks", "{\"title\":\"  \"}"))
         assert empty.status == 422
@@ -61,7 +61,7 @@ test "an empty title is a 422 naming the field, and a broken body a 400" {
 
 test "a body over 64 KiB is a 413" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         let me = sign_in()?
         let limit: u64 = 64 * 1024
         assert send(me, bl.Req.post("/tasks", std.text.repeat("x", limit))).status == 400
@@ -71,7 +71,7 @@ test "a body over 64 KiB is a 413" {
 
 test "changes without a session or token are refused" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         let me = sign_in()?
         assert bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"x\"}")).status == 403
         let no_token = bl.Req.post("/tasks", "{\"title\":\"x\"}").with_header("cookie", me.cookie)
@@ -81,7 +81,7 @@ test "changes without a session or token are refused" {
 
 test "signing out ends the session" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         let me = sign_in()?
         assert send(me, bl.Req.delete("/session")).status == 204
         assert send(me, bl.Req.post("/tasks", "{\"title\":\"x\"}")).status == 403
@@ -90,7 +90,7 @@ test "signing out ends the session" {
 
 test "every response is traced and carries secure headers, errors included" {
     provide { TestWorld } {
-        sql.migrate(migrations())?
+        let _ = bl.db.migrate(migrations())?
         for target in ["/healthz", "/nope", "/tasks/abc", "/tasks/99999999999999999999", "/tasks/18446744073709551615"] {
             let resp = bl.Web.respond(bl.Req.get(target))
             assert (resp.header("x-trace-id") ?? "").len() == 32
@@ -103,7 +103,7 @@ test "every response is traced and carries secure headers, errors included" {
 
 test "migrations run once" {
     provide { TestWorld } {
-        assert sql.migrate(migrations())? == 1
-        assert sql.migrate(migrations())? == 0
+        assert bl.db.migrate(migrations())? == 1
+        assert bl.db.migrate(migrations())? == 0
     }
 }

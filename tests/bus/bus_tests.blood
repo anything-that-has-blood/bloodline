@@ -54,3 +54,22 @@ test "bl.bus.live events are stored, and without a table the sender goes on" {
         assert sql.scalar<str>("SELECT topic || event || data FROM bl_bus", [])? == "roomwordhello"
     }
 }
+
+test "bl.bus.a receiver says that its table is missing" {
+    let stop = bl.bus.Stop.new()
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Stdio.Capture } {
+        scope {
+            let receiver = fork {
+                let _: Option<()> = try {
+                    provide { sql.sqlite.Memory, bl.Log.Stderr, HeardMem } { bl.bus.receive(stop, bl.bus.Options {}) }
+                }
+            }
+            nap(200)
+            stop.ask()
+            std.tasks.Task.join_ok(move receiver)
+        }
+        let log = std.sys.Stdio.Capture.stderr_text()?
+        assert log.contains("its table is missing. Pass bl.bus.migrations() to bl.db.migrate")
+        assert log.split("its table").len() == 2 // once, not every second
+    }
+}

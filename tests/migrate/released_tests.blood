@@ -1,0 +1,28 @@
+namespace migratetrial
+
+// These checksums are in the databases of applications. When one differs, those applications no longer start.
+// Never change a line. Only add one for each new migration.
+priv const RELEASED: str = "bl_auth 1 both 9ed55a4147bc550912a4e7b79751b06dfa18bd49a7dffc16b91dab52d7f36076
+bl_auth 2 both f3c371fed423be88008690c5adc4cbc066c5778b188f04d76ea338784e183ae2
+bl_jobs 1 both 4300d9fa6dc4d39576976ac9255c686fe38d2054febdd3fca3f5dbff81b059d2
+bl_jobs 2 both c8aa8f8c7ce1ea941b65172873db26033c0cb0b92c5b1861b5903527af150a13
+bl_idempotency 1 both 142800853887799f72b062671c5df350a063a072faf29d8214ebeb3917288038
+bl_bus 1 postgres c736dd34ac872c2ff1d758b74fc43e814d5c50d8389ccacd29c78a082563f9f3
+bl_bus 1 sqlite d771cd4334f7da21ec55b8b74de99a5c85cd811c1b99d226491a5b4d1544a05a
+"
+
+test "the migrations of the packages are the ones that were released" {
+    let now = ""
+    for set in packages() {
+        for m in set.list {
+            let start = "${set.owner} ${m.version}"
+            match m.up {
+                .Both(both) => now.push("$start both ${sql.Migration.checksum(both)}\n")
+                .Each { postgres, sqlite } => now.push("$start postgres ${sql.Migration.checksum(postgres)}\n$start sqlite ${sql.Migration.checksum(sqlite)}\n")
+                .Postgres(only) => now.push("$start postgres ${sql.Migration.checksum(only)}\n")
+                .Sqlite(only) => now.push("$start sqlite ${sql.Migration.checksum(only)}\n")
+            }
+        }
+    }
+    assert now == RELEASED
+}
