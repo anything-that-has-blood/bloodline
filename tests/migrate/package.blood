@@ -2,7 +2,7 @@
 Package {
     name: "migratetrial"
     entry: "migratetrial.main"
-    version: "0.12.0"
+    version: "0.13.0"
     deps: [
         Dep { name: "bl.auth", source: .Path { path: "../../packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.bus", source: .Path { path: "../../packages/bus" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
