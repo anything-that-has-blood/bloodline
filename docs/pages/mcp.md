@@ -13,7 +13,7 @@ Dep {
     name: "bl.mcp"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.13.0"
+        tag: "v0.14.0"
         path: "packages/mcp"
     }
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
