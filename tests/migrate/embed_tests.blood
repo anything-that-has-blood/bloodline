@@ -1,0 +1,20 @@
+namespace migratetrial
+
+// That the code compiles and returns the same migrations is checked by scripts/database.sh, with embedded.blood.
+test "embed writes every kind of migration, with what is special in a string escaped" {
+    let set = bl.db.Migrations {
+        owner: "app"
+        list: [
+            bl.db.Migration { version: 1, name: "both", up: .Both("a \"b\" \\ $$c\n\td\r"), down: .Some(.Sqlite("s")) }
+            bl.db.Migration { version: 2, name: "each", up: .Each { postgres: "p", sqlite: "s" }, transaction: false }
+            bl.db.Migration { version: 3, name: "one", up: .Postgres("p") }
+        ]
+    }
+    let code = bl.migrate.embed(set, "app.embedded")
+    assert code.contains("\nnamespace app.embedded\n") && code.contains("owner: \"app\"")
+    assert code.contains(r#"up: .Both("a \"b\" \\ $$c\n\td\r")"#)
+    assert code.contains("down: .Some(.Sqlite(\"s\"))")
+    assert code.contains("up: .Each { postgres: \"p\", sqlite: \"s\" }\n                transaction: false\n")
+    assert code.contains("up: .Postgres(\"p\")\n            }")
+    assert code.split("down: ").len() == 2 && code.split("transaction: ").len() == 2
+}
