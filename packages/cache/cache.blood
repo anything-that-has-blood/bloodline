@@ -1,0 +1,63 @@
+/// Keeps results that are slow to compute, in the memory of the process.
+///
+///   let prices = bl.cache.get_or<Vec<Price>>("prices", 60_000) { load_prices()? }?
+///
+/// When many threads miss the same key at once, one of them loads the value and the others wait for it. Provide
+/// [[Memory]], or [[Off]] in tests.
+namespace bl.cache
+
+/// What to do for a key.
+pub enum Turn {
+    Value(str)
+    /// Load the value, and pass this number to `finish`.
+    Load(u64)
+}
+
+/// Keeps values as JSON. [[get_or]] and [[forget]] are what an app calls.
+pub shareable service Cache {
+    /// Waits while another thread loads the key.
+    fn begin(key: str) -> Turn
+    /// Ends a load, without a value if it failed.
+    fn finish(key: str, load: u64, value: Option<str>, keep_ms: i64)
+    fn forget(key: str)
+    fn clear()
+}
+
+/// Returns the value of `key`, or runs `load` and keeps its result for `keep_ms`.
+///
+/// If `load` fails, its error is returned and nothing is kept. One of the threads that waited then tries it again.
+/// Everybody who asks for a key gets the same value, so a key for something private has to contain whose it is.
+@inline
+pub fn get_or<T: std.Json>(key: str, keep_ms: i64, load: () -> T from { load } fails E) -> T needs { Cache } fails { E } {
+    let number = match Cache.begin(key) {
+        .Value(text) => {
+            if (try std.json.decode<T>(text)) is .Ok(value) { return value }
+            // The key was used for another type. The next call keeps the value of this one.
+            Cache.forget(key)
+            0
+        }
+        .Load(number) => number
+    }
+    let text: Option<str> = .None
+    // Also when `load` fails, or the others would wait for nothing.
+    defer Cache.finish(key, number, text, keep_ms)
+    let value = load()?
+    text = .Some(std.json.encode(value))
+    value
+}
+
+/// Removes the value of a key in this process. A load that is running is not kept either, because it may have read what
+/// was there before. Call it after the transaction with the change has committed: before that, another thread can load
+/// the old value again.
+pub fn forget(key: str) needs { Cache } { Cache.forget(key) }
+
+/// Removes all values in this process, as [[forget]] does.
+pub fn clear() needs { Cache } { Cache.clear() }
+
+/// Keeps nothing, for tests: every call runs its `load`.
+pub layer Off: Cache {
+    fn begin(_key: str) -> Turn { .Load(0) }
+    fn finish(_key: str, _load: u64, _value: Option<str>, _keep_ms: i64) {}
+    fn forget(_key: str) {}
+    fn clear() {}
+}

@@ -39,6 +39,7 @@ Package {
         Dep { name: "bl.db", $(from_repo db), caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "bl.migrate", $(from_repo migrate), caps: [.Clock, .Fs, .Net, .Scheduler, .Stdio] }
         Dep { name: "bl.auth", $(from_repo auth), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.cache", $(from_repo cache), caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "bl.bus", $(from_repo bus), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.idempotency", $(from_repo idempotency), caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
@@ -83,6 +84,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     provide { http.SseHub.None, bl.bus.ToLive } { bl.bus.Listener.heard(bl.bus.Message { topic: "a" }) }
     assert bl.idempotency.migrations().owner == "bl_idempotency"
     assert (try bl.migrate.folder("app", "nowhere")) is .Err(_)
+    provide { bl.cache.Off } { assert bl.cache.get_or<i64>("a", 1_000) { 1 } == 1 }
     provide { bl.otel.Off } { assert bl.otel.header_of(bl.Req.get("/").span()) == "" }
     let key = jwt.VerifyingKey.ed25519_from_array([7u8; 32])
     assert (try bl.jwt.require(bl.Req.get("/"), key, bl.jwt.Rules { issuer: "a", audience: "b" })) is .Err(_)

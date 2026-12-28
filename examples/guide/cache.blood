@@ -1,0 +1,56 @@
+namespace cache
+
+@derive(sql.Row, std.Json, Eq)
+struct Price { name: str, cents: i64 }
+
+// docs: cache-get
+priv fn prices() -> Vec<Price> needs { bl.cache.Cache, sql.Db } fails { sql.Error } {
+    bl.cache.get_or<Vec<Price>>("prices", 60_000) {
+        sql.query_as<Price>("SELECT name, cents FROM prices ORDER BY name", [])?
+    }
+}
+// docs: end
+
+// docs: cache-forget
+priv fn change_price(name: str, cents: i64) needs { bl.cache.Cache, sql.Db } fails { sql.Error } {
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } { let _ = sql.exec("UPDATE prices SET cents = ? WHERE name = ?", [sql.int(cents), sql.text(name)])? }
+    }?
+    // After the commit. Before it, another request could load the old price again.
+    bl.cache.forget("prices")
+}
+// docs: end
+
+// docs: cache-bus
+priv fn change_price_everywhere(name: str, cents: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error, bl.bus.TransportError } {
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } {
+            let _ = sql.exec("UPDATE prices SET cents = ? WHERE name = ?", [sql.int(cents), sql.text(name)])?
+            bl.bus.send_on_commit(bl.bus.Message { topic: "forget", data: "prices" })?
+        }
+    }?
+}
+
+/// Runs in every process.
+layer Forget: bl.bus.Listener needs { bl.cache.Cache } {
+    fn heard(m: bl.bus.Message) { if m.topic == "forget" { bl.cache.forget(m.data) } }
+}
+// docs: end
+
+test "prices are kept until they change" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off, bl.cache.Memory(bl.cache.Options {}) } {
+        let _ = bl.db.migrate([bl.bus.migrations()])?
+        sql.exec_script("CREATE TABLE prices (name TEXT PRIMARY KEY, cents BIGINT NOT NULL); INSERT INTO prices VALUES ('tea', 100)")?
+        assert prices()?[0].cents == 100
+        let _ = sql.exec("UPDATE prices SET cents = 110", [])?
+        assert prices()?[0].cents == 100
+        change_price("tea", 120)?
+        assert prices()?[0].cents == 120
+        provide { bl.bus.Database, Forget } {
+            let _ = bl.bus.deliver()?
+            change_price_everywhere("tea", 130)?
+            let _ = bl.bus.deliver()?
+        }
+        assert prices()?[0].cents == 130
+    }
+}

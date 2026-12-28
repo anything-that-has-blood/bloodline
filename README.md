@@ -83,7 +83,7 @@ sh scripts/check.sh    # run the checks CI runs (`tests` or `builds` runs one ha
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt \
+bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt \
     --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 
@@ -107,6 +107,7 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/auth/` | login with Google, GitHub and other OpenID Connect providers |
 | `packages/ratelimit/` | limits on how often a visitor can call a route |
 | `packages/bus/` | messages that reach every process, over the database or a transport of your own |
+| `packages/cache/` | keeps results of slow queries in memory |
 | `packages/idempotency/` | runs a request once, however often a client repeats it |
 | `packages/mcp/` | tools for AI agents, with the Model Context Protocol |
 | `examples/guide/` | the Blood samples in the documentation, with tests |

@@ -14,7 +14,7 @@ if [ "$part" != builds ]; then
     sh scripts/release.sh notes > /dev/null # each version needs a section in CHANGELOG.md
     blood check
     # Only the framework: warnings in the examples and the docs server make a full lint exit with 1.
-    blood lint packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt
+    blood lint packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt
     blood test
 fi
 

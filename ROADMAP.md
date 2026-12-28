@@ -76,7 +76,7 @@ packages/
   ratelimit/ bl.ratelimit limits per visitor              needs core
   idempotency/ bl.idempotency repeated requests run once  needs core, db
   mcp/       bl.mcp     tools for AI agents               needs core
-  cache/     bl.cache    memory or database               needs core, and db only for the database
+  cache/     bl.cache    slow results, kept in memory
 ```
 
 `bl` and `bl.server` are all that a small app needs.
@@ -317,7 +317,7 @@ Two different needs, with two different promises:
 - **CORS** (done: `bl.cors`).
 - **JSON Web Tokens** (done: `bl.jwt`), with `EdDSA` and `HS256`/`384`/`512`. RS256, ES256 and keys from a JWKS address need RSA and P-256 in Blood first.
 - **Middleware**: body limits per route and request timeouts (done: `bl.server.RouteLimit`, `Workers.timeout_ms`), idempotency keys (done: `bl.idempotency`). Open: compression.
-- **Cache**: `bl.cache` in memory or the database. When many requests miss the same key, one of them does the work.
+- **Cache** (done in memory: `bl.cache`). When many requests miss the same key, one of them does the work. `forget` during a load keeps the old value out. Later, if it is missed: values in the database, which all processes share.
 - **OpenAPI** from the annotations, and a page to try the API.
 - **Uploads** (done: `req.form()`, `req.bytes()`), kept in memory. Open: streaming large ones to disk or S3.
 - **WebSockets**, over `bl.bus`.

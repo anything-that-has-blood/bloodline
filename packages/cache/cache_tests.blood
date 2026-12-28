@@ -1,0 +1,214 @@
+namespace bl.cache
+
+priv struct Broken { n: i64 }
+
+/// What the threads of a test share.
+priv shareable service World {
+    fn add_load() -> i64
+    fn loads() -> i64
+    fn version() -> i64
+    fn change() -> i64
+    /// The version of the last `forget` that has returned.
+    fn floor() -> i64
+    fn set_floor(version: i64)
+    fn wrong()
+    /// Lets the loads of [[held]] end.
+    fn open()
+    fn is_open() -> bool
+    fn mistakes() -> i64
+}
+
+priv layer WorldMem: World {
+    let load_count: std.sync.Atomic<i64> = std.sync.Atomic.new(0i64)
+    let now: std.sync.Atomic<i64> = std.sync.Atomic.new(0i64)
+    let least: std.sync.Atomic<i64> = std.sync.Atomic.new(0i64)
+    let errors: std.sync.Atomic<i64> = std.sync.Atomic.new(0i64)
+    let gate: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn open() { gate.store(true, .SeqCst) }
+    fn is_open() -> bool { gate.load(.SeqCst) }
+    fn add_load() -> i64 { load_count.fetch_add(1, .SeqCst) + 1 }
+    fn loads() -> i64 { load_count.load(.SeqCst) }
+    fn version() -> i64 { now.load(.SeqCst) }
+    fn change() -> i64 { now.fetch_add(1, .SeqCst) + 1 }
+    fn floor() -> i64 { least.load(.SeqCst) }
+    fn set_floor(version: i64) { least.store(version, .SeqCst) }
+    fn wrong() { let _ = errors.fetch_add(1, .SeqCst) }
+    fn mistakes() -> i64 { errors.load(.SeqCst) }
+}
+
+priv fn nap(ms: u64) {
+    let flag = std.sync.WaitFlag.new()
+    let _ = flag.wait_timeout(ms * 1_000_000)
+}
+
+/// A load that takes a while, and returns how many there were.
+priv fn slow(ms: u64) -> i64 needs { World } { let n = World.add_load(); nap(ms); n }
+
+/// A load that runs until [[World]] is opened.
+priv fn held() -> i64 needs { World } { let n = World.add_load(); while !World.is_open() { nap(1) }; n }
+
+priv fn until_loads(count: i64) needs { World } { while World.loads() < count { nap(1) } }
+
+priv fn number(key: str, value: i64, keep_ms: i64 = 60_000) -> i64 needs { Cache } { get_or<i64>(key, keep_ms) { value } }
+
+test "a value is kept until it expires or is forgotten, and each key has its own" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, Memory(Options {}) } {
+        assert number("a", 1) == 1 && number("a", 2) == 1 && number("b", 3) == 3
+        forget("a")
+        assert number("a", 4) == 4 && number("b", 5) == 3
+        clear()
+        assert number("a", 6) == 6 && number("b", 7) == 7
+        assert number("short", 1, 30) == 1 && number("short", 2, 30) == 1
+        std.sys.Clock.Test.advance(std.time.millis(29))
+        assert number("short", 2, 30) == 1
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        assert number("short", 3, 30) == 3
+        assert number("none", 1, 0) == 1 && number("none", 2, 0) == 2
+        // Another type under the same key replaces the value, and is kept from the next call on.
+        assert get_or<str>("a", 60_000) { "x" } == "x"
+        assert get_or<str>("a", 60_000) { "y" } == "y"
+        assert get_or<str>("a", 60_000) { "z" } == "y"
+    }
+    provide { Off } { assert number("a", 1) == 1 && number("a", 2) == 2 }
+}
+
+test "a load that fails keeps nothing" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, Memory(Options {}) } {
+        let failed: Result<i64, Broken> = try { get_or<i64>("a", 60_000) { fail Broken { n: 7 } } }
+        assert failed is .Err(Broken { n: 7 })
+        assert number("a", 1) == 1
+    }
+}
+
+test "threads that miss a key at once load it once" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks, WorldMem, Memory(Options {}) } {
+        scope {
+            let a = fork { ask() }
+            let b = fork { ask() }
+            let c = fork { ask() }
+            let d = fork { ask() }
+            assert std.tasks.Task.join_ok(move a) + std.tasks.Task.join_ok(move b) + std.tasks.Task.join_ok(move c) + std.tasks.Task.join_ok(move d) == 4
+        }
+        assert World.loads() == 1
+    }
+}
+
+priv fn ask() -> i64 needs { Cache, World } { get_or<i64>("a", 60_000) { slow(100) } }
+
+test "after a load that fails, one of those who waited tries again" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks, WorldMem, Memory(Options {}) } {
+        let good = scope {
+            let a = fork { first_fails() }
+            let b = fork { first_fails() }
+            let c = fork { first_fails() }
+            let d = fork { first_fails() }
+            std.tasks.Task.join_ok(move a) + std.tasks.Task.join_ok(move b) + std.tasks.Task.join_ok(move c) + std.tasks.Task.join_ok(move d)
+        }
+        // One failed, and the other three have the value of the second load.
+        assert good == 6 && World.loads() == 2
+    }
+}
+
+/// 0 when it failed.
+priv fn first_fails() -> i64 needs { Cache, World } {
+    let got: Result<i64, Broken> = try { get_or<i64>("a", 60_000) { let n = slow(80); if n == 1 { fail Broken { n } }; n } }
+    match got { .Ok(n) => n, .Err(_) => 0 }
+}
+
+test "a load that was running during forget is not kept, and nobody who waited gets it" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks, WorldMem, Memory(Options {}) } {
+        scope {
+            let first = fork { get_or<i64>("a", 60_000) { held() } }
+            until_loads(1)
+            let waits = fork { ask() }
+            nap(30) // so that it usually waits already
+            forget("a")
+            assert ask() == 2
+            World.open()
+            assert std.tasks.Task.join_ok(move first) == 1
+            assert std.tasks.Task.join_ok(move waits) == 2
+        }
+        assert ask() == 2
+    }
+}
+
+test "a thread takes over from a load that is stuck" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks, WorldMem, Memory(Options { wait_ms: 100 }) } {
+        scope {
+            let stuck = fork { get_or<i64>("a", 60_000) { held() } }
+            until_loads(1)
+            assert get_or<i64>("a", 60_000) { slow(1) } == 2
+            assert ask() == 2
+            World.open()
+            // Its value is older, so it does not replace the new one.
+            assert std.tasks.Task.join_ok(move stuck) == 1
+        }
+        assert ask() == 2
+    }
+}
+
+test "a full cache removes what was not used for the longest time" {
+    let text = "x".repeat(872) // with the key and the overhead, a little more than 1,000 bytes
+    provide { std.sys.Clock.Live, std.sys.Random.Live, WorldMem, Memory(Options { max_bytes: 10_100 }) } {
+        for n in 0u64..9 { let _ = get_or<str>("k$n", 60_000) { text.clone() } }
+        assert get_or<str>("k0", 60_000) { "gone" } == text
+        for n in 10u64..12 { let _ = get_or<str>("n$n", 60_000) { text.clone() } }
+        assert get_or<str>("k0", 60_000) { "gone" } == text
+        assert get_or<str>("k1", 60_000) { "gone" } == "gone"
+        // One that never fits is returned, but not kept.
+        assert get_or<str>("big", 60_000) { "y".repeat(20_000) }.len() == 20_000
+        assert get_or<str>("big", 60_000) { "again" } == "again"
+    }
+}
+
+test "no thread gets a value from before a forget that has returned" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks, WorldMem, Memory(Options {}) } {
+        scope {
+            let writer = fork { change_many() }
+            let a = fork { read_many() }
+            let b = fork { read_many() }
+            let c = fork { read_many() }
+            let d = fork { read_many() }
+            std.tasks.Task.join_ok(move writer)
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+            std.tasks.Task.join_ok(move c)
+            std.tasks.Task.join_ok(move d)
+        }
+        assert World.mistakes() == 0
+        assert World.loads() >= CHANGES
+        assert get_or<i64>("a", 60_000) { World.version() } == CHANGES
+    }
+}
+
+priv const CHANGES: i64 = 300
+
+/// Each change happens while a load is running that has read the version before it.
+priv fn change_many() needs { Cache, World } {
+    until_loads(1)
+    for _ in 0i64..CHANGES {
+        // Read before `forget`: until then no load can start, and after it one has to.
+        let seen = World.loads()
+        let version = World.change()
+        forget("a")
+        World.set_floor(version)
+        if version < CHANGES { until_loads(seen + 1) }
+    }
+}
+
+priv fn read_many() needs { Cache, World } {
+    let i: u64 = 0
+    while World.floor() < CHANGES {
+        i += 1
+        let floor = World.floor()
+        let got = get_or<i64>("a", 60_000) {
+            let version = World.version()
+            // Time for a forget between reading and keeping.
+            let _ = World.add_load()
+            nap(2)
+            version
+        }
+        if got < floor { World.wrong() }
+        if i % 5 == 0 { let _ = get_or<i64>("other${i % 50}", 1) { 0 } }
+    }
+}
