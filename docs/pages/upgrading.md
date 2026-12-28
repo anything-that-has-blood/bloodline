@@ -1,6 +1,12 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.11 to 0.12
+
+Version 0.12 adds [`bl.bus`](bus), a separate package that sends messages to every process. Change `tag` to `"v0.12.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change.
+
+- To run an application with live updates as [multiple processes](processes), replace `bl.server.Sender` with [`bl.bus.Live`](bus#live-updates-across-processes).
+
 ## From 0.10 to 0.11
 
 Version 0.11 adds [`bl.idempotency`](idempotency), a separate package that runs repeated requests once. Change `tag` to `"v0.11.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change.

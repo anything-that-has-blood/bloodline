@@ -1,7 +1,7 @@
 /// Messages that reach every process of an app, through the app's own database.
 Package {
     name: "bl.bus"
-    version: "0.11.0"
+    version: "0.12.0"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }

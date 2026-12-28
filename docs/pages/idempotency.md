@@ -14,7 +14,7 @@ Dep {
     name: "bl.idempotency"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.11.0"
+        tag: "v0.12.0"
         path: "packages/idempotency"
     }
     caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio]
