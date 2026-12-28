@@ -7,7 +7,7 @@ Use it for [live updates](live) across processes, or to clear a cache that each 
 
 ## Installation
 
-`bl.bus` is a separate package, available from version 0.12.0. It needs [`bl.db`](database) for its migration:
+`bl.bus` is a separate package, available from version 0.12.0. It needs [`bl.db`](database) for its migration, and `http` for live updates:
 
 ```text package.blood
 Dep {
@@ -19,6 +19,7 @@ Dep {
     }
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
+Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 
 ## Live Updates Across Processes
