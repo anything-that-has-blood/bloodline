@@ -24,11 +24,10 @@ priv fn page(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
     }
     let path = req.path[1..].clone()
     let file = if path == "" || path.contains(".") { path } else { "${path}.html" }
-    let resp = bl.serve_file(SITE, file, req) catch {
+    bl.serve_file(SITE, file, req) catch {
         bl.Fail.NotFound => missing_page()?
         _ => ?
     }
-    resp.with_header("cache-control", "no-cache")
 }
 
 priv fn missing_page() -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {

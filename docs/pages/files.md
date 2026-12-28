@@ -16,11 +16,22 @@ The content type is derived from the file extension, for common types of pages, 
 
 ## Caching
 
-Every response has an `ETag`, which is a hash of the content. If the request contains the same value in `If-None-Match`, the response is a `304` without a body.
+Every response has an `ETag` and `Cache-Control: no-cache`. The browser keeps the file and asks each time whether it has changed, by sending the `ETag` in `If-None-Match`. If it has not, the response is a `304` without a body, and the content is not read from disk.
+
+The `ETag` is derived from the metadata of the file, such as its size and modification time. It changes with every write. Servers with separate copies of a file send different values, so a client that switches between them downloads the file again.
+
+### Versioned Files
+
+If the name of a file changes with its content, such as `app.3f9a.js`, browsers can use it without asking. Replace the header:
+
+```blood files-versioned
+```
+
+Do this only for such files. Browsers do not notice a new version under the same name until the time is over.
 
 ## Range Requests
 
-`GET` requests can ask for a part of the file with `bytes=0-99`, `bytes=100-` or `bytes=-100`, and receive a `206`:
+`GET` requests can ask for a part of the file with `bytes=0-99`, `bytes=100-` or `bytes=-100`, and receive a `206`. Only that part is read from disk:
 
 - If `If-Range` does not match the current `ETag`, the response contains the whole file.
 - A range that starts past the end of the file returns a `416`.

@@ -4,6 +4,13 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Changed
+
+- `bl.serve_file` no longer reads the content of a file to answer with a `304`, and reads only the requested part for a range request. The `ETag` now comes from the metadata of the file instead of its content, so browsers download each file once more after the update.
+- `bl.serve_file` sends `Cache-Control: no-cache`, so browsers keep a file and ask whether it has changed. `with_header` replaces it, and `with_default_header` no longer has an effect on these responses. See [Caching](https://anything-that-has-blood.github.io/bloodline/files#caching).
+
 ## 0.15.0 - 2026-12-28
 
 ### Added

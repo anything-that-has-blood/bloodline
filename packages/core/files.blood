@@ -1,31 +1,38 @@
 /// Static files, with ETags, conditional requests and byte ranges.
 namespace bl
 
-/// Serves `path` from under `root`. A path ending in `/` serves its `index.html`.
+/// Serves `path` from under `root`. A path ending in `/` serves its `index.html`. Browsers keep the
+/// file and ask each time whether it has changed. To let them use it without asking, replace the
+/// `cache-control` header of the response.
 pub fn serve_file(root: str, path: str, req: Req) -> Resp needs { std.sys.Fs } fails { Fail } {
     let name = if path == "" || path.ends_with("/") { "${path}index.html" } else { path.clone() }
     if !is_safe_path(name) {
         fail .NotFound
     }
-    let body = read_asset(std.path.join(root, name))?
-    let etag = etag_of_bytes(body)
+    let file = std.sys.Fs.open(std.path.join(root, name), .Read) catch { std.sys.IoError { kind, .. } => fail unreadable(kind) }
+    defer std.sys.Fs.close_quiet(move file)
+    // Everything comes from the one open file, even if another one takes its name meanwhile.
+    let stat = std.sys.Fs.stat_fd(file) catch { std.sys.IoError { kind, .. } => fail unreadable(kind) }
+    if stat.kind is .File {} else { fail .NotFound }
+    let etag = etag_of_file(stat)
     if matches_etag(req.header("if-none-match") ?? "", etag) {
         // `http` labels a response without a type as plain text, and a cache may copy that label
         // onto the file it already holds. Repeating the real type keeps its copy correct.
-        return Resp.empty(304).with_header("content-type", content_type(name)).with_header("etag", etag)
+        return Resp.empty(304).with_header("content-type", content_type(name)).with_header("etag", etag).with_header("cache-control", "no-cache")
     }
-    let size = body.len()
+    let size = stat.len
     let resp = match parse_range(range_header(req, etag), size)? {
         .Some(range) => {
             let (start, end) = range
-            filled(206, body[start..end])
+            filled(206, read_part(file, start, end)?)
                 .with_header("content-range", "bytes ${start}-${end - 1}/${size}")
         }
-        .None => filled(200, body)
+        .None => filled(200, read_part(file, 0, size)?)
     }
     resp
         .with_header("content-type", content_type(name))
         .with_header("etag", etag)
+        .with_header("cache-control", "no-cache")
         .with_header("accept-ranges", "bytes")
 }
 
@@ -56,12 +63,16 @@ pub fn content_type(path: str) -> str {
     else { "application/octet-stream" }
 }
 
-/// A quoted BLAKE3 digest of the body.
-pub fn etag_of(body: str) -> str { etag_of_bytes(std.bytes.of_str(body)) }
+/// Identifies a version of a file without reading it. The system updates `changed` with every write,
+/// also when a tool sets `modified` to a fixed time.
+priv fn etag_of_file(stat: std.sys.Stat) -> str {
+    etag_of("${stat.dev} ${stat.inode_hi} ${stat.inode} ${stat.len} ${stat.modified.ns} ${stat.changed.ns}")
+}
 
-priv fn etag_of_bytes(body: [u8]) -> str {
+/// A quoted BLAKE3 digest of the body.
+pub fn etag_of(body: str) -> str {
     let hasher = std.hash.Blake3.new()
-    hasher.update(body)
+    hasher.update(std.bytes.of_str(body))
     let digest = hasher.finish()
     let head: Vec<u8> = []
     for i in 0..16 {
@@ -84,13 +95,15 @@ priv fn is_safe_path(path: str) -> bool {
     true
 }
 
-priv fn read_asset(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fail } {
-    std.sys.Fs.read(path) catch {
-        std.sys.IoError { kind, .. } => match kind {
-            .NotFound | .IsDir | .NotDir => fail .NotFound
-            .Other { code } if code == std.os.ENAMETOOLONG => fail .NotFound
-            _ => fail .Internal
-        }
+priv fn read_part(file: std.os.Fd, start: u64, end: u64) -> Vec<u8> needs { std.sys.Fs } fails { Fail } {
+    std.sys.Fs.read_exact_at(file, start, end - start) catch { std.sys.IoError { kind, .. } => fail unreadable(kind) }
+}
+
+priv fn unreadable(kind: std.sys.IoKind) -> Fail {
+    match kind {
+        .NotFound | .IsDir | .NotDir => .NotFound
+        .Other { code } if code == std.os.ENAMETOOLONG => .NotFound
+        _ => .Internal
     }
 }
 

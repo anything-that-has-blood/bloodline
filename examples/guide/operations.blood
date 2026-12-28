@@ -7,6 +7,22 @@ priv fn assets(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
 }
 // docs: end
 
+// docs: files-versioned
+priv fn versioned(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    let path = req.path[1..].clone()
+    bl.serve_file("public", path, req)?.with_header("cache-control", "public, max-age=31536000, immutable")
+}
+// docs: end
+
+test "a versioned file is kept for a year" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("public")?
+        std.sys.write_text("public/app.3f9a.js", "1")?
+        let resp = versioned(bl.Req.get("/app.3f9a.js"))?
+        assert (resp.header("cache-control") ?? "").contains("max-age=31536000")
+    }
+}
+
 // docs: spans
 priv fn load_dashboard(req: bl.Req) -> bl.Resp needs { bl.Log } {
     let span = req.span()
