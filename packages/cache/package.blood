@@ -1,7 +1,7 @@
 /// Keeps what an app computed for a while, in the memory of the process.
 Package {
     name: "bl.cache"
-    version: "0.14.0"
+    version: "0.15.0"
     caps: [.Clock, .Random, .Scheduler]
     deps: []
 }

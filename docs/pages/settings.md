@@ -13,7 +13,7 @@ Dep {
     name: "bl.settings"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.14.0"
+        tag: "v0.15.0"
         path: "packages/settings"
     }
     caps: [.Env, .Fs, .Stdio]

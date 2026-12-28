@@ -1,6 +1,10 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.14 to 0.15
+
+Version 0.15 adds [`bl.cache`](cache), a separate package that keeps the results of slow queries in memory. Change `tag` to `"v0.15.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change.
+
 ## From 0.13 to 0.14
 
 Version 0.14 separates [`bl.bus`](bus) from the database. Change `tag` to `"v0.14.0"` for all Bloodline packages, and run `blood pkg lock`. Only applications that use `bl.bus` have to change. The table stays the same.
