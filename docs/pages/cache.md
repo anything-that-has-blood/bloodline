@@ -21,7 +21,7 @@ Dep {
 }
 ```
 
-Provide `bl.cache.Memory(bl.cache.Options {})` once in `main`, around the server, so that all requests share it.
+Provide `bl.cache.Memory(bl.cache.Options {})` once in `main`, around the server, so that all requests share it. Creating it reads random bytes from the system, which can fail, so `main` needs `fails { std.sys.IoError }`.
 
 ## Quick Start
 
