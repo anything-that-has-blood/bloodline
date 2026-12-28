@@ -17,7 +17,7 @@ Dep {
     name: "bl.otel"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.15.0"
+        tag: "v0.16.0"
         path: "packages/otel"
     }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]

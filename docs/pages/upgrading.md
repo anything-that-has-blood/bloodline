@@ -1,6 +1,12 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.15 to 0.16
+
+Change `tag` to `"v0.16.0"` for all Bloodline packages, and run `blood pkg lock`.
+
+[`bl.serve_file`](files#caching) now sends `Cache-Control: no-cache`. If your application sets this header for files with `with_default_header`, use `with_header` instead, because the default no longer applies. The `ETag` of every file changes once, so browsers download each file again after the update.
+
 ## From 0.14 to 0.15
 
 Version 0.15 adds [`bl.cache`](cache), a separate package that keeps the results of slow queries in memory. Change `tag` to `"v0.15.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change.
