@@ -102,7 +102,7 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/server/` | serves an app over HTTP, with multiple processes and worker threads |
 | `packages/settings/` | settings from the environment and `.env` files |
 | `packages/db/` | deadlines, a circuit breaker, warnings and migrations for any `sql.Db`, and SQLite on worker threads |
-| `packages/migrate/` | migrations from SQL files, and the command `migrate` |
+| `packages/migrate/` | migrations from SQL files, also compiled into the program, and the command `migrate` |
 | `packages/jobs/` | background jobs in the app's own database, with retries |
 | `packages/auth/` | login with Google, GitHub and other OpenID Connect providers |
 | `packages/ratelimit/` | limits on how often a visitor can call a route |

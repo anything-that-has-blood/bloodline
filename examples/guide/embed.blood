@@ -1,0 +1,8 @@
+namespace embed
+
+// docs: migrations-embed
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, bl.migrate.FolderError } {
+    let set = bl.migrate.folder("notes", "migrations") catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+    std.sys.Fs.write_atomic("notes/embedded.blood", bl.migrate.embed(set, "notes.embedded"))?
+}
+// docs: end

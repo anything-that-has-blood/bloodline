@@ -1,0 +1,34 @@
+/// Written by `bl.migrate.embed`. Change the SQL files instead, and write it again.
+namespace migratetrial.embedded
+
+pub fn migrations() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "trial"
+        list: [
+            bl.db.Migration {
+                version: 1
+                name: "create notes"
+                up: .Both("CREATE TABLE trial_notes_all (id BIGINT PRIMARY KEY);\nINSERT INTO trial_notes_all VALUES (1);\n")
+            }
+            bl.db.Migration {
+                version: 2
+                name: "create pages"
+                up: .Each { postgres: "CREATE TABLE trial_pages (id BIGSERIAL PRIMARY KEY, body TEXT NOT NULL);\n", sqlite: "CREATE TABLE trial_pages (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);\n" }
+                down: .Some(.Both("DROP TABLE trial_pages;\n"))
+            }
+            bl.db.Migration {
+                version: 3
+                name: "find pages"
+                up: .Each { postgres: "-- no transaction\nDROP INDEX CONCURRENTLY IF EXISTS trial_pages_body;\nCREATE INDEX CONCURRENTLY trial_pages_body ON trial_pages (body);\n", sqlite: "-- no transaction\nCREATE INDEX IF NOT EXISTS trial_pages_body ON trial_pages (body);\n" }
+                down: .Some(.Both("-- no transaction\nDROP INDEX IF EXISTS trial_pages_body;\n"))
+                transaction: false
+            }
+            bl.db.Migration {
+                version: 4
+                name: "first page"
+                up: .Both("INSERT INTO trial_pages (body) VALUES ('\"quoted\" \\ $$name $${n}\ttab');\n")
+                down: .Some(.Both("DELETE FROM trial_pages;\n"))
+            }
+        ]
+    }
+}

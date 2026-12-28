@@ -16,13 +16,15 @@ each() { local main; main=$(head -1 "$tmp/data/postmaster.pid"); kill "-$1" "$ma
 stopped=
 trap '[ -z "$stopped" ] || each CONT; server -m immediate stop || true; rm -rf "$tmp"' EXIT
 fail() { echo "FAILED: $1"; cat "$tmp"/*.out; tail -20 "$tmp/server.log"; exit 1; }
+# macOS has no `timeout`.
+timeout_() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 longest() { sed -n 's/^longest: //p' "$1"; }
 
 "$bin/initdb" -D "$tmp/data" -U postgres -A trust >/dev/null
 printf "port = %s\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\nfsync = off\n" "$port" >> "$tmp/data/postgresql.conf"
 server start
 
-[ "$("$app" "$url" suite 2>&1 | tee "$tmp/suite.out")" = "suite: " ] || fail "the suite for every database"
+[ "$(timeout_ 60 "$app" "$url" suite 2>&1 | tee "$tmp/suite.out")" = "suite: " ] || fail "the suite for every database"
 echo "ok: migrations, and tests that undo their changes"
 
 "$auth" "$url" > "$tmp/auth.out" 2>&1 || fail "login"
@@ -37,14 +39,21 @@ for db in "$url" "$tmp/m.db"; do
     run migrate && [ "$(cat "$tmp/command.out")" = "nothing to do" ] || fail "migrate twice"
     run migrate status && ! grep -qv "^applied  " "$tmp/command.out" || fail "migrate status"
     run require || fail "a database with all tables was refused"
+    run migrate down trial 1 && grep -q "^3 migrations undone$" "$tmp/command.out" && grep -q "^undone  trial 2  create pages$" "$tmp/command.out" || fail "migrate down"
+    run migrate down trial 0 && fail "a migration without a way back was undone"
+    grep -q "cannot be undone" "$tmp/command.out" || fail "a migration without a way back: the reason"
+    run migrate && grep -q "^3 migrations applied$" "$tmp/command.out" || fail "migrate after migrate down"
 done
-echo "ok: the migrate command, on both databases"
+"$migrate" "$tmp/m.db" tests/migrate/sql embed > "$tmp/embedded.blood" || fail "SQL files as code: other migrations"
+cmp "$tmp/embedded.blood" tests/migrate/embedded.blood || fail "SQL files as code: run migratetrial with embed, and keep its output"
+echo "ok: the migrate command, on both databases, and SQL files as code"
 
-# One process migrates, and the others wait for it.
+# One process migrates at a time, and the others wait for it. One migration builds an index concurrently, for which
+# PostgreSQL waits until all older transactions have ended, so nobody may wait inside of one.
 jobs_=()
-for i in 1 2 3 4; do "$app" "$url" migrate > "$tmp/race$i.out" 2>&1 & jobs_+=($!); done
+for i in 1 2 3 4; do timeout_ 30 "$app" "$url" migrate > "$tmp/race$i.out" 2>&1 & jobs_+=($!); done
 for job in "${jobs_[@]}"; do wait "$job" || fail "four processes that migrate at once"; done
-[ "$(sort -n "$tmp"/race*.out | tr '\n' ' ')" = "0 0 0 20 " ] || fail "four processes that migrate at once"
+[ "$(cat "$tmp"/race*.out | awk '{ n += $1 } END { print n }')" = 20 ] || fail "four processes that migrate at once"
 echo "ok: four processes migrate at once"
 
 # The server accepts connections and takes queries, but never answers.

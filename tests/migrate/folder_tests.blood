@@ -8,7 +8,11 @@ priv fn read(files: [(str, str)]) -> str {
         match (try bl.migrate.folder("app", "m")) {
             .Ok(set) => {
                 let all = ""
-                for m in set.list { all.push("${m.version} ${m.name} ${m.up}; ") }
+                for m in set.list {
+                    all.push("${m.version} ${m.name} ${m.up}")
+                    if m.down is .Some(down) { all.push(" down $down") }
+                    all.push(if m.transaction { "; " } else { " alone; " })
+                }
                 all
             }
             .Err(e) => "$e"
@@ -53,4 +57,18 @@ test "a folder that is missing or empty is an error" {
         std.sys.Fs.write("m/1_a.sql", std.slice.to_vec(b"\xff\xfe"))?
         assert (try bl.migrate.folder("app", "m")) == .Err(bl.migrate.FolderError.Unreadable { path: "m/1_a.sql" })
     }
+}
+
+test "a migration can have files that undo it, and run without a transaction" {
+    assert read([("1_a.sql", "x"), ("1_a.down.sql", "y")]) == "1 a ${bl.db.Up.Both("x")} down ${bl.db.Up.Both("y")}; "
+    assert read([("1_a.sqlite.down.sql", "s"), ("1_a.sql", "x"), ("1_a.postgres.down.sql", "p")]) == "1 a ${bl.db.Up.Both("x")} down ${bl.db.Up.Each { postgres: "p", sqlite: "s" }}; "
+    assert read([("1_a.postgres.sql", "-- no transaction\nx")]) == "1 a ${bl.db.Up.Postgres("-- no transaction\nx")} alone; "
+    // Only the first line counts, and only the whole of it.
+    assert read([("1_a.sql", "x\n-- no transaction\n")]) == "1 a ${bl.db.Up.Both("x\n-- no transaction\n")}; "
+    assert read([("1_a.sql", "-- no transactions\nx")]) == "1 a ${bl.db.Up.Both("-- no transactions\nx")}; "
+    assert read([("1_a.sql", "-- no transaction\r\nx"), ("1_a.down.sql", "y")]) == "1_a.sql starts with \"-- no transaction\", but 1_a.down.sql does not"
+    assert read([("1_a.down.sql", "y")]) == "1_a.down.sql undoes a migration that has no file"
+    assert read([("1_a.sql", "x"), ("1_b.down.sql", "y")]).contains("do not belong together")
+    assert read([("1_a.sql", "x"), ("1_a.down.sql", "y"), ("1_a.sqlite.down.sql", "z")]).contains("do not belong together")
+    assert read([("1_a.down.postgres.sql", "x")]).contains("is not named like")
 }

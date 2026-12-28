@@ -24,6 +24,31 @@ priv fn search() -> bl.db.Migrations {
 }
 // docs: end
 
+// docs: migrations-down
+priv fn tags() -> bl.db.Migration {
+    bl.db.Migration {
+        version: 2
+        name: "create tags"
+        up: .Both("CREATE TABLE tags (name TEXT PRIMARY KEY)")
+        down: .Some(.Both("DROP TABLE tags"))
+    }
+}
+// docs: end
+
+// docs: migrations-alone
+priv fn index() -> bl.db.Migration {
+    bl.db.Migration {
+        version: 3
+        name: "index notes"
+        up: .Each {
+            postgres: "DROP INDEX CONCURRENTLY IF EXISTS notes_body; CREATE INDEX CONCURRENTLY notes_body ON notes (body)"
+            sqlite: "CREATE INDEX IF NOT EXISTS notes_body ON notes (body)"
+        }
+        transaction: false
+    }
+}
+// docs: end
+
 // docs: migrations-command
 pub fn main() needs { std.sys.Host } fails { sql.Error, bl.migrate.FolderError, bl.migrate.CommandError, bl.db.MigrationError, std.sys.IoError, http.RouteConflict } {
     let sets = all() catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
@@ -45,6 +70,8 @@ test "the migrations of the folder and of the packages apply together" {
         std.sys.Fs.write("migrations/001_create_notes.sql", std.slice.to_vec(b"CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL)"))?
         let sets = all()?
         sets.push(search())
+        sets[1].list.push(tags())
+        sets[1].list.push(index())
         let _ = bl.db.migrate(sets)?
         bl.db.require(sets)?
         assert sql.exec("INSERT INTO notes (id, body) VALUES (1, 'milk')", [])? == 1

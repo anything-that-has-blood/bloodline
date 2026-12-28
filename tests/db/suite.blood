@@ -30,6 +30,62 @@ pub fn undone() -> str needs { sql.Db } fails { sql.Error } {
     ""
 }
 
+/// Undoes migrations, and runs some outside of a transaction. Returns what went wrong.
+pub fn undoing() -> str needs { sql.Db } fails { sql.Error, bl.db.MigrationError } {
+    let postgres = sql.Db.dialect() is .Postgres
+    // Neither of these can run in a transaction.
+    let index: bl.db.Up = .Each { postgres: "DROP INDEX CONCURRENTLY IF EXISTS trial_b_id; CREATE INDEX CONCURRENTLY trial_b_id ON trial_b (id)", sqlite: "VACUUM" }
+    let drop_index: bl.db.Up = .Each { postgres: "DROP INDEX CONCURRENTLY IF EXISTS trial_b_id", sqlite: "VACUUM" }
+    let full = [
+        own("trial_down", [
+            back(1, "CREATE TABLE trial_a (id BIGINT)", "DROP TABLE trial_a")
+            back(2, "CREATE TABLE trial_b (id BIGINT)", "DROP TABLE trial_b")
+            bl.db.Migration { version: 3, name: "step 3", up: index.clone(), down: .Some(drop_index), transaction: false }
+            back(4, "ALTER TABLE trial_a ADD COLUMN more BIGINT", "ALTER TABLE trial_a DROP COLUMN more")
+        ])
+        own("trial_other", [step(1, "CREATE TABLE trial_c (id BIGINT)")])
+    ]
+    if bl.db.migrate(full)? != 5 || states(full)? != "Applied Applied Applied Applied Applied " { return "a migration without a transaction" }
+    if postgres && number("SELECT count(*) AS n FROM pg_index WHERE indexrelid = to_regclass('trial_b_id') AND indisvalid")? != 1 { return "the index" }
+    if bl.db.migrate(full)? != 0 { return "nothing to do" }
+
+    if bl.db.rollback(full, "trial_down", 4)? != 0 { return "nothing to undo" }
+    if bl.db.rollback(full, "trial_down", 1)? != 3 { return "undoing three" }
+    if states(full)? != "Applied Pending Pending Pending Applied " { return "the status after undoing: ${states(full)?}" }
+    if (try number("SELECT count(*) AS n FROM trial_b")) is .Ok(_) { return "a table that was undone" }
+    if bl.db.migrate(full)? != 3 { return "applying them again" }
+    if bl.db.rollback(full, "trial_down", 0)? != 4 || bl.db.migrate(full)? != 4 { return "undoing all" }
+
+    if !((try bl.db.rollback(full, "trial_other", 0)) is .Err(.NoDown { version: 1, .. })) { return "no way back" }
+    if !((try bl.db.rollback(full, "trial_none", 0)) is .Err(.Owner { .. })) { return "undoing an unknown owner" }
+    // One in the middle has no way back, so those after it stay too.
+    let partly = [own("trial_down", [full[0].list[0].clone(), step(2, "CREATE TABLE trial_b (id BIGINT)"), full[0].list[2].clone(), full[0].list[3].clone()])]
+    if !((try bl.db.rollback(partly, "trial_down", 0)) is .Err(.NoDown { version: 2, .. })) || states(partly)? != "Applied Applied Applied Applied " { return "nothing is undone when one has no way back" }
+    // This application does not know the last one.
+    let older = [own("trial_down", [full[0].list[0].clone()])]
+    if !((try bl.db.rollback(older, "trial_down", 0)) is .Err(.NoDown { version: 2 | 3 | 4, .. })) { return "undoing what is not in the list" }
+    let changed = [own("trial_down", [back(1, "CREATE TABLE trial_a (other BIGINT)", "DROP TABLE trial_a")])]
+    if !((try bl.db.rollback(changed, "trial_down", 0)) is .Err(_)) || states(full)? != "Applied Applied Applied Applied Applied " { return "undoing a changed migration" }
+
+    // It divides the work: what is before it stays, and what is after it does not run.
+    let broken = [own("trial_broken", [
+        step(1, "CREATE TABLE trial_d (id BIGINT)")
+        bl.db.Migration { version: 2, name: "step 2", up: .Both("DROP TABLE trial_nowhere"), transaction: false }
+        step(3, "CREATE TABLE trial_e (id BIGINT)")
+    ])]
+    if told(broken) != "migration 2 of trial_broken (step 2) failed" || states(broken)? != "Applied Pending Pending " { return "a failure without a transaction" }
+    broken[0].list[1].up = .Both("CREATE TABLE trial_f (id BIGINT)")
+    if told(broken) != "2" { return "going on after a failure" }
+    // Without the setting, the same SQL is refused.
+    let refused = [own("trial_refused", [bl.db.Migration { version: 1, name: "step 1", up: index }])]
+    if told(refused) != "migration 1 of trial_refused (step 1) failed" || states(refused)? != "Pending " { return "it needs the setting" }
+    ""
+}
+
+priv fn back(version: i64, up: str, down: str) -> bl.db.Migration {
+    bl.db.Migration { version, name: "step $version", up: .Both(up.clone()), down: .Some(.Both(down.clone())) }
+}
+
 priv fn own(owner: str, move list: Vec<bl.db.Migration>) -> bl.db.Migrations { bl.db.Migrations { owner: owner.clone(), list } }
 
 /// How many ran, or why they did not. What the database itself says about it is left out, as it differs.

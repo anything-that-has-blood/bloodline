@@ -83,9 +83,11 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.M
         "migrate" => provide { sql.pg.Pooled(pool) } {
             let list: Vec<bl.db.Migration> = []
             for i in 1i64..21 { list.push(step(i, "CREATE TABLE trial_race_$i (id BIGINT); DO $$$$ BEGIN PERFORM pg_sleep(0.01); END $$$$")) }
+            // PostgreSQL waits for every older transaction here, also for those of the other processes.
+            list[9] = bl.db.Migration { version: 10, name: "index", up: .Postgres("DROP INDEX CONCURRENTLY IF EXISTS trial_race; CREATE INDEX CONCURRENTLY trial_race ON trial_race_1 (id)"), transaction: false }
             say("${bl.db.migrate([bl.db.Migrations { owner: "trial_race", list }])?}")
         }
-        "suite" => provide { sql.pg.Pooled(pool) } { say("suite: ${migrations()?}${undone()?}") }
+        "suite" => provide { sql.pg.Pooled(pool) } { say("suite: ${migrations()?}${undoing()?}${undone()?}") }
         "watch" => provide { std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions { pause_ms: 300 }) } {
             watch(pool, std.num.parse_u64(args[2]) ?? 1)
         }

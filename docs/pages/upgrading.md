@@ -7,6 +7,7 @@ Version 0.13 changes how [migrations](migrations) are written. Existing database
 
 - In your own migrations, replace `sql.Migration` with `bl.db.Migration`, and `up: "..."` with `up: .Both("...")`. Do not change the SQL itself.
 - `bl.db.migrate` now fails with `bl.db.MigrationError`. Add it to `fails` where you call it, next to `sql.Error`.
+- While processes of 0.12 and 0.13 run side by side, do not apply a migration with `transaction: false`. A process of 0.12 that waits to migrate can block it.
 - If you compare with `sql.Error.MigrationMismatch`, use `bl.db.MigrationError.Changed`.
 
 ## From 0.11 to 0.12

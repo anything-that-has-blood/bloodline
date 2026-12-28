@@ -9,7 +9,9 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 ### Added
 
 - A migration can have different SQL for PostgreSQL and SQLite, or be for one of them only. See [SQL for each database](https://anything-that-has-blood.github.io/bloodline/migrations#sql-for-each-database).
-- `bl.migrate`, a new package, reads migrations from SQL files, and adds the commands `migrate` and `migrate status` to an application. See [Migrations](https://anything-that-has-blood.github.io/bloodline/migrations#sql-files).
+- Migrations can be undone with `down` and `bl.db.rollback`. See [Undoing migrations](https://anything-that-has-blood.github.io/bloodline/migrations#undoing-migrations).
+- Migrations can run without a transaction, for example for `CREATE INDEX CONCURRENTLY`. See [Migrations without a transaction](https://anything-that-has-blood.github.io/bloodline/migrations#migrations-without-a-transaction).
+- `bl.migrate`, a new package, reads migrations from SQL files or compiles them into the program, and adds the commands `migrate`, `migrate status` and `migrate down` to an application. See [Migrations](https://anything-that-has-blood.github.io/bloodline/migrations#sql-files).
 - `bl.db.status` lists all migrations and their state. `bl.db.require` fails if one is missing.
 - `bl.bus` says in the log when its table is missing.
 

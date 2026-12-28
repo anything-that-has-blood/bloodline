@@ -1,0 +1,34 @@
+/// Migrations as Blood code, so that a program contains its SQL files.
+namespace bl.migrate
+
+/// The source of a file with `pub fn migrations() -> bl.db.Migrations` in `namespace`, which returns `set`. Write it with a
+/// small program after each change of the SQL files:
+///
+///   let set = bl.migrate.folder("notes", "migrations")?
+///   std.sys.Fs.write_atomic("notes/embedded.blood", bl.migrate.embed(set, "notes.embedded"))?
+pub fn embed(set: bl.db.Migrations, namespace_: str) -> str {
+    let s = "/// Written by `bl.migrate.embed`. Change the SQL files instead, and write it again.\nnamespace $namespace_\n\n"
+    s.push("pub fn migrations() -> bl.db.Migrations {\n    bl.db.Migrations {\n        owner: ${quoted(set.owner)}\n        list: [\n")
+    for m in set.list {
+        s.push("            bl.db.Migration {\n                version: ${m.version}\n                name: ${quoted(m.name)}\n                up: ${source(m.up)}\n")
+        if m.down is .Some(down) { s.push("                down: .Some(${source(down)})\n") }
+        if !m.transaction { s.push("                transaction: false\n") }
+        s.push("            }\n")
+    }
+    s.push("        ]\n    }\n}\n")
+    s
+}
+
+priv fn source(up: bl.db.Up) -> str {
+    match up {
+        .Both(both) => ".Both(${quoted(both)})"
+        .Each { postgres, sqlite } => ".Each { postgres: ${quoted(postgres)}, sqlite: ${quoted(sqlite)} }"
+        .Postgres(only) => ".Postgres(${quoted(only)})"
+        .Sqlite(only) => ".Sqlite(${quoted(only)})"
+    }
+}
+
+priv fn quoted(text: str) -> str {
+    let safe = text.clone().replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    "\"$safe\""
+}

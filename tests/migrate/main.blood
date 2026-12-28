@@ -1,6 +1,7 @@
 /// migratetrial <database> <folder> migrate          applies the migrations of all packages and of the folder
 /// migratetrial <database> <folder> migrate status   lists them
 /// migratetrial <database> <folder> require          fails unless all of them are applied
+/// migratetrial <database> <folder> embed            prints the folder as code, which is in embedded.blood
 namespace migratetrial
 
 pub fn packages() -> Vec<bl.db.Migrations> {
@@ -10,6 +11,11 @@ pub fn packages() -> Vec<bl.db.Migrations> {
 priv fn run(args: [str]) needs { sql.Db, std.sys.Fs, std.sys.Stdio } fails { bl.migrate.CommandError, bl.migrate.FolderError, bl.db.MigrationError } {
     let sets = packages()
     sets.push(bl.migrate.folder("trial", args[1]) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } })
+    if args[2] == "embed" {
+        std.sys.Stdio.write_out(bl.migrate.embed(sets[sets.len() - 1], "migratetrial.embedded")) ?? ()
+        assert sets[sets.len() - 1] == migratetrial.embedded.migrations()
+        return
+    }
     if bl.migrate.command(args[2..], sets)? { return }
     bl.db.require(sets) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
 }
