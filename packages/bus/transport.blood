@@ -1,0 +1,87 @@
+/// What carries messages from one process to the others.
+namespace bl.bus
+
+/// Carries messages. [[Database]] and [[InMemory]] are included. To use something else, implement it as a layer.
+///
+/// `read` belongs to the one receiver of a process. All messages that are sent after its first call must come out of it
+/// once, in every process.
+pub service Transport {
+    fn send(m: Message) fails { TransportError }
+    /// What arrived since the last call, without waiting for more. The first call only marks where to start. After a
+    /// failure, the next call goes on where this one was.
+    fn read() -> Received fails { TransportError }
+}
+
+pub struct Received {
+    pub messages: Vec<Message>
+    /// There is more to read already, so the receiver does not wait before the next call.
+    pub more: bool = false
+}
+
+/// Why a message was not sent or read. Its text says it in a sentence.
+@derive(Eq)
+pub enum TransportError {
+    /// The topic of the message is empty.
+    NoTopic
+    /// The table of [[Database]] does not exist.
+    NoTable
+    Database(sql.Error)
+    /// The [[Queue]] holds as many messages as it can, because nothing reads them.
+    Full
+    /// For transports of your own.
+    Other(str)
+}
+
+impl std.Show for TransportError {
+    fn show(e: TransportError, mut s: str) {
+        s.push(match e {
+            .NoTopic => "the message has no topic"
+            .NoTable => "its table is missing. Pass bl.bus.migrations() to bl.db.migrate"
+            .Database(error) => "the database failed: $error"
+            .Full => "the queue is full, because no receiver reads it"
+            .Other(text) => text.clone()
+        })
+    }
+}
+
+priv const MOST_QUEUED: u64 = 10_000
+
+/// The messages of [[InMemory]], which all threads of a process share.
+pub shareable service Queue {
+    /// Returns whether there was room for it.
+    fn push(m: Message) -> bool
+    fn take() -> Vec<Message>
+}
+
+priv struct Queued { reading: bool, messages: Vec<Message> }
+
+pub layer Queue.Memory: Queue {
+    let state: std.sync.Mutex<Queued> = std.sync.Mutex.new(unread())
+    fn push(m: Message) -> bool {
+        std.sync.Mutex.with(state) { mut q =>
+            // Nobody listens before the first read.
+            if !q.reading { true } else if q.messages.len() >= MOST_QUEUED { false } else { q.messages.push(m.clone()); true }
+        }
+    }
+    fn take() -> Vec<Message> {
+        std.sync.Mutex.with(state) { mut q =>
+            q.reading = true
+            let all = q.messages.clone()
+            q.messages = []
+            all
+        }
+    }
+}
+
+priv fn unread() -> Queued { Queued { reading: false, messages: [] } }
+
+/// Carries messages within one process, for tests and for apps that run as a single process. Other processes get nothing.
+pub layer InMemory: Transport needs { Queue } {
+    fn send(m: Message) fails { TransportError } { if !Queue.push(m) { fail .Full } }
+    fn read() -> Received fails { TransportError } { Received { messages: Queue.take() } }
+}
+
+/// The [[Receiver]] for [[InMemory]].
+pub layer FromQueue: Receiver needs { Queue, std.sys.Clock, bl.Log, Listener } {
+    fn run(stop: Stop) { provide { InMemory } { receive(stop, Options {}) } }
+}

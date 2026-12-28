@@ -1,24 +1,14 @@
 /// Reads the messages of all processes.
 namespace bl.bus
 
-/// How many messages are read at once.
-priv const BATCH: i64 = 500
-/// A message can be sent in a transaction that commits after one with a higher id. This is how long it is waited for.
-priv const GAP_MS: i64 = 10_000
-priv const MOST_GAPS: u64 = 1_000
-/// How long messages stay in the table, for processes that lose the database for a while.
-priv const KEEP_MS: i64 = 300_000
-priv const CLEAN_MS: i64 = 60_000
-/// The wait after the database failed.
+/// The wait after the transport failed.
 priv const PAUSE_MS: i64 = 1_000
 /// How long a receiver sleeps before it looks again whether it has to stop.
 priv const NAP_MS: i64 = 100
-/// The topic of the row that a receiver adds to find out where to start.
-priv const START: str = ""
 
 @derive(Copy)
 pub struct Options {
-    /// How long to wait before the table is read again.
+    /// How long to wait before the transport is read again.
     pub poll_ms: i64 = 100
 }
 
@@ -32,10 +22,10 @@ pub fn Stop.ask(stop: Stop) { stop.flag.store(true, .SeqCst) }
 pub fn Stop.asked(stop: Stop) -> bool { stop.flag.load(.SeqCst) || std.tasks.scope_cancelled() }
 
 /// What the receiving thread runs. Implement it as a layer that holds what threads can share, such as a connection pool,
-/// provides the database, and calls [[receive]]:
+/// provides the [[Transport]], and calls [[receive]]:
 ///
 ///   pub layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs { std.sys.Net, ... } {
-///       fn run(stop: bl.bus.Stop) { provide { sql.pg.Pooled(pool) } { bl.bus.receive(stop, bl.bus.Options {}) } }
+///       fn run(stop: bl.bus.Stop) { provide { sql.pg.Pooled(pool), bl.bus.Database } { bl.bus.receive(stop, bl.bus.Options {}) } }
 ///   }
 pub shareable service Receiver {
     fn run(stop: Stop)
@@ -56,58 +46,32 @@ pub fn with_receiver<R>(body: () -> R from { body } fails E) -> R needs { Receiv
     }
 }
 
-@derive(Copy)
-priv struct Gap { id: i64, until_ms: i64 }
-
-/// How far this process has read.
-priv struct Place { last: i64, gaps: Vec<Gap> }
-
-@derive(sql.Row)
-priv struct Row { id: i64, topic: str, event: str, data: str }
-
-/// Gives every message that any process sends from now on to [[Listener]], until `stop` is asked. While the database does
-/// not answer, it tries again every second, and then goes on where it was.
-pub fn receive(stop: Stop, options: Options) needs { sql.Db, std.sys.Clock, bl.Log, Listener } {
-    let place: Option<Place> = .None
-    let cleaned = now_ms()
-    let read = cleaned
+/// Gives every message that any process sends from now on to [[Listener]], until `stop` is asked. While the transport
+/// fails, it tries again every second, and then goes on where it was.
+pub fn receive(stop: Stop, options: Options) needs { Transport, std.sys.Clock, bl.Log, Listener } {
     let broken = false
     while !stop.asked() {
-        let count: Result<u64, sql.Error> = try {
-            if place is .None { place = .Some(Place { last: insert(Message { topic: START })?, gaps: [] }) }
-            let (rows, next) = next_rows(place ?? Place { last: 0, gaps: [] })?
-            // Before the rows are given on, so that a listener never gets one twice.
-            place = .Some(next)
-            for row in rows { if row.topic != START { Listener.heard(Message { topic: row.topic.clone(), event: row.event.clone(), data: row.data.clone() }) } }
-            rows.len()
-        }
-        let now = now_ms()
-        match count {
-            .Ok(n) => {
+        match (try deliver()) {
+            .Ok(more) => {
                 if broken { bl.Log.line("bl.bus receives messages again") }
-                if now - read > KEEP_MS { bl.Log.warn("bl.bus could not read for ${(now - read) / 1_000} s, so messages can be missing") }
                 broken = false
-                read = now
-                if now - cleaned > CLEAN_MS {
-                    cleaned = now
-                    if (try clean()) is .Err(e) { bl.Log.warn("bl.bus cannot delete old messages: $e") }
-                }
-                if n.to_i64() < BATCH { wait(stop, options.poll_ms) }
+                if !more { wait(stop, options.poll_ms) }
             }
             .Err(e) => {
-                if !broken {
-                    // Without its table, trying again does not help, and the message of the database does not say what does.
-                    let missing: Option<str> = match (try bl.db.require([migrations()])) {
-                        .Err(.Pending { .. }) => .Some("its table is missing. Pass bl.bus.migrations() to bl.db.migrate")
-                        _ => .None
-                    }
-                    bl.Log.warn("bl.bus cannot read messages, and tries again: ${missing ?? "$e"}")
-                }
+                if !broken { bl.Log.warn("bl.bus cannot read messages, and tries again: $e") }
                 broken = true
                 wait(stop, PAUSE_MS)
             }
         }
     }
+}
+
+/// Gives what has arrived to [[Listener]] and returns, on this thread. The first call only marks where to start. It
+/// returns whether there is more to read already. [[receive]] does this again and again, and tests can call it instead.
+pub fn deliver() -> bool needs { Transport, Listener } fails { TransportError } {
+    let received = Transport.read()?
+    for m in received.messages { Listener.heard(m) }
+    received.more
 }
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000_000).to_i64() }
@@ -119,35 +83,4 @@ priv fn wait(stop: Stop, ms: i64) needs { std.sys.Clock } {
         std.sys.Clock.sleep(std.time.millis(nap))
         left -= nap
     }
-}
-
-priv fn clean() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let _ = sql.exec("DELETE FROM bl_bus WHERE sent_ms < ?", [sql.int(std.sys.Clock.wall().ns / 1_000_000 - KEEP_MS)])?
-}
-
-/// The messages after `place`, and those that filled a gap before it.
-priv fn next_rows(place: Place) -> (Vec<Row>, Place) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let now = now_ms()
-    let rows: Vec<Row> = []
-    let gaps: Vec<Gap> = []
-    if place.gaps.len() > 0 {
-        let marks: Vec<str> = []
-        let ids: Vec<sql.Val> = []
-        for gap in place.gaps { marks.push("?"); ids.push(sql.int(gap.id)) }
-        rows = sql.query_as<Row>("SELECT id, topic, event, data FROM bl_bus WHERE id IN (${std.text.join(marks, ",")}) ORDER BY id", ids)?
-        for gap in place.gaps {
-            // An id whose transaction was rolled back never comes.
-            if now < gap.until_ms && !rows.any({ row => row.id == gap.id }) { gaps.push(gap) }
-        }
-    }
-    let last = place.last
-    // SQLite has one writer at a time, so its ids are committed in order.
-    let can_skip = sql.Db.dialect() is .Postgres
-    for row in sql.query_as<Row>("SELECT id, topic, event, data FROM bl_bus WHERE id > ? ORDER BY id LIMIT ?", [sql.int(place.last), sql.int(BATCH)])? {
-        let id = last + 1
-        while can_skip && id < row.id && gaps.len() < MOST_GAPS { gaps.push(Gap { id, until_ms: now + GAP_MS }); id += 1 }
-        last = row.id
-        rows.push(row.clone())
-    }
-    (rows, Place { last, gaps })
 }

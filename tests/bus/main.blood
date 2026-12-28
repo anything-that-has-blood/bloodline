@@ -41,23 +41,23 @@ priv fn answer(req: bl.Req) -> bl.Resp needs { bl.Live, sql.Db, std.sys.Clock, S
         "/say" => { let _ = bl.Live.send("room", "say", "${req.body} ${wall_ms()}"); bl.Resp.empty(204) }
         // The message has its id long before it is committed.
         "/hold" => {
-            let done: Result<(), sql.Error> = try {
+            let done: Option<()> = try {
                 sql.tx_write() { mut t =>
-                provide { sql.InTx(t.id()) } { bl.bus.send(bl.bus.Message { topic: "room", event: "hold", data: "${req.body} 0" })? }
-                nap(std.num.parse_u64(req.query("ms") ?? "") ?? 0)
+                    provide { sql.InTx(t.id()) } { bl.bus.send_on_commit(bl.bus.Message { topic: "room", event: "hold", data: "${req.body} 0" })? }
+                    nap(std.num.parse_u64(req.query("ms") ?? "") ?? 0)
                 }?
             }
-            if done is .Err(_) { fail .Internal }
+            if done is .None { fail .Internal }
             bl.Resp.empty(204)
         }
         "/undo" => {
-            let done: Result<(), sql.Error> = try {
+            let done: Option<()> = try {
                 sql.tx_write() { mut t =>
-                    provide { sql.InTx(t.id()) } { bl.bus.send(bl.bus.Message { topic: "room", event: "undo", data: "${req.body} 0" })? }
+                    provide { sql.InTx(t.id()) } { bl.bus.send_on_commit(bl.bus.Message { topic: "room", event: "undo", data: "${req.body} 0" })? }
                     fail sql.Error.Internal
                 }?
             }
-            if !(done is .Err(.Internal)) { fail .Conflict }
+            if done is .Some(_) { fail .Conflict }
             bl.Resp.empty(204)
         }
         "/slowest" => bl.Resp.text(200, "${Slowest.get()}")
@@ -66,15 +66,15 @@ priv fn answer(req: bl.Req) -> bl.Resp needs { bl.Live, sql.Db, std.sys.Clock, S
 }
 
 priv layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log, bl.bus.Listener } {
-    fn run(stop: bl.bus.Stop) { provide { sql.pg.Pooled(pool) } { bl.bus.receive(stop, bl.bus.Options {}) } }
+    fn run(stop: bl.bus.Stop) { provide { sql.pg.Pooled(pool), bl.bus.Database } { bl.bus.receive(stop, bl.bus.Options {}) } }
 }
 
 priv layer FromShared(shared: bl.db.Shared): bl.bus.Receiver needs { std.sys.Clock, bl.Log, bl.bus.Listener } {
-    fn run(stop: bl.bus.Stop) { provide { bl.db.FromShared(shared) } { bl.bus.receive(stop, bl.bus.Options {}) } }
+    fn run(stop: bl.bus.Stop) { provide { bl.db.FromShared(shared), bl.bus.Database } { bl.bus.receive(stop, bl.bus.Options {}) } }
 }
 
 priv fn serve(port: str) needs { std.sys.Host, sql.Db, bl.bus.Receiver, bl.Log, http.SseHub, Slowest, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
-    provide { bl.bus.Live, Room } {
+    provide { bl.bus.Database, bl.bus.Live, Room } {
         bl.bus.with_receiver() { bl.server.serve_live_on([127, 0, 0, 1], std.num.parse_u16(port) ?? 0, bl.server.Limits {})? }
     }
 }

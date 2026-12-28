@@ -1,4 +1,4 @@
-/// Messages that reach every process of an app, through the app's own database.
+/// Messages that reach every process of an app, through its own database or a transport of yours.
 Package {
     name: "bl.bus"
     version: "0.13.0"

@@ -4,6 +4,19 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.bus` can use other transports than the database: implement `bl.bus.Transport`. `bl.bus.InMemory` is included for tests and single processes. See [Transports](https://anything-that-has-blood.github.io/bloodline/bus#transports).
+- `bl.bus.deliver` reads messages once, for tests without a receiver thread.
+
+### Changed
+
+- `bl.bus.receive`, `send` and `Live` need a transport. Provide `bl.bus.Database` to keep using the database. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-13-to-0-14).
+- `bl.bus.send` no longer follows your transaction. Use `bl.bus.send_on_commit` for that.
+- `bl.bus.send` fails with `bl.bus.TransportError` instead of `sql.Error`, and refuses a message without a topic.
+
 ## 0.13.0 - 2026-12-28
 
 ### Added

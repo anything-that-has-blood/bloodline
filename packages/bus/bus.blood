@@ -1,53 +1,24 @@
-/// Messages that reach every process of an app, through the app's own database.
+/// Messages that reach every process of an app.
 ///
 ///   bl.bus.send(bl.bus.Message { topic: "prices", data: "changed" })?
 ///
-/// Every process that runs [[receive]] gets each message once, usually within 100 ms. Messages are for whoever listens
-/// now: a process that starts later does not get them.
-///
-/// They are rows of a small table that each process reads several times a second. `LISTEN` of PostgreSQL would be a
-/// little faster, but it does not work through PgBouncer, and loses what is sent while its connection is broken.
+/// Every process that runs [[receive]] gets each message once. Messages are for whoever listens now: a process that starts
+/// later does not get them. [[Transport]] carries them: [[Database]] to all processes, [[InMemory]] within one.
 namespace bl.bus
 
+@derive(Eq, Show)
 pub struct Message {
+    /// Must not be empty.
     pub topic: str
     /// The name of the event, for live responses.
     pub event: str = "message"
     pub data: str = ""
 }
 
-/// The table of this package, for `bl.db.migrate`.
-pub fn migrations() -> bl.db.Migrations {
-    bl.db.Migrations {
-        owner: "bl_bus"
-        list: [
-            bl.db.Migration {
-                version: 1
-                name: "messages"
-                up: .Each {
-                    postgres: "CREATE TABLE bl_bus (id BIGSERIAL PRIMARY KEY, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)"
-                    // Without AUTOINCREMENT, the ids would start again when the table is empty.
-                    sqlite: "CREATE TABLE bl_bus (id INTEGER PRIMARY KEY AUTOINCREMENT, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)"
-                }
-            }
-        ]
-    }
-}
-
-/// Sends a message to every process. Inside a transaction, it is sent when the transaction commits, and not at all if
-/// it is rolled back.
-pub fn send(m: Message) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let _ = insert(m)?
-}
-
-@derive(sql.Row)
-priv struct Id { id: i64 }
-
-priv fn insert(m: Message) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    sql.returning_one<Id>(
-        "INSERT INTO bl_bus (sent_ms, topic, event, data) VALUES (?, ?, ?, ?) RETURNING id",
-        [sql.int(std.sys.Clock.wall().ns / 1_000_000), sql.text(m.topic), sql.text(m.event), sql.text(m.data)]
-    )?.id
+/// Sends a message now, over the [[Transport]]. A transaction of yours has no effect on it: use [[send_on_commit]] there.
+pub fn send(m: Message) needs { Transport } fails { TransportError } {
+    if m.topic == "" { fail .NoTopic }
+    Transport.send(m)?
 }
 
 /// What this process does with messages. It is called on the thread that runs [[receive]], one message after the other.

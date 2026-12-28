@@ -70,7 +70,7 @@ packages/
   migrate/   bl.migrate  SQL files, a migrate command     needs db
   auth/      bl.auth     Google and GitHub login          needs db
   jobs/      bl.jobs     background jobs, cron            needs db
-  bus/       bl.bus      pub/sub over the database        needs core, db
+  bus/       bl.bus      pub/sub, by default over the database needs core, db
   events/    bl.events   lasting events                   needs jobs
   mail/      bl.mail     sending email                    needs core
   ratelimit/ bl.ratelimit limits per visitor              needs core
@@ -300,9 +300,9 @@ Two different needs, with two different promises:
 |---|---|---|
 | For | "refresh this page", cache clearing, live updates | "an order was paid" |
 | Promise | reaches whoever listens now, may be lost | every subscriber gets it at least once |
-| Carried by | a small table in your database | tables in your database, delivered as jobs |
+| Carried by | a small table in your database, or a transport of yours | tables in your database, delivered as jobs |
 
-`bl.bus` (done) writes a message into a small table, which each process reads ten times a second, on PostgreSQL and SQLite alike. `LISTEN/NOTIFY` was planned for PostgreSQL, but it does not work through PgBouncer in transaction mode, loses messages while a connection is broken, and needs the table anyway for messages of 8,000 bytes and more. A layer in memory is not needed: `bl.server.Sender` does that for live updates in one process.
+`bl.bus` (done) writes a message into a small table, which each process reads ten times a second, on PostgreSQL and SQLite alike. `LISTEN/NOTIFY` was planned for PostgreSQL, but it does not work through PgBouncer in transaction mode, loses messages while a connection is broken, and needs the table anyway for messages of 8,000 bytes and more. The database is one implementation of `bl.bus.Transport` (done). Another one works in memory, for tests and single processes, and an application can add its own.
 
 - `bl.events` writes the event in the same transaction as your data, and then adds one job for each subscriber. Each subscriber has its own retries, so a broken one does not hold up the rest.
 - `bl.bus.Live` (done) sends live updates over `bl.bus`, so they reach visitors on every process.

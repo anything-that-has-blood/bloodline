@@ -1,0 +1,140 @@
+/// Carries messages through the app's own database.
+///
+/// They are rows of a small table that each process reads several times a second. `LISTEN` of PostgreSQL would be a
+/// little faster, but it does not work through PgBouncer, and loses what is sent while its connection is broken.
+namespace bl.bus
+
+/// How many messages are read at once.
+priv const BATCH: i64 = 500
+/// A message can be sent in a transaction that commits after one with a higher id. This is how long it is waited for.
+priv const GAP_MS: i64 = 10_000
+priv const MOST_GAPS: u64 = 1_000
+/// How long messages stay in the table, for processes that lose the database for a while.
+priv const KEEP_MS: i64 = 300_000
+priv const CLEAN_MS: i64 = 60_000
+/// The topic of the row that a receiver adds to find out where to start.
+priv const START: str = ""
+
+/// The table of this package, for `bl.db.migrate`.
+pub fn migrations() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "bl_bus"
+        list: [
+            bl.db.Migration {
+                version: 1
+                name: "messages"
+                up: .Each {
+                    postgres: "CREATE TABLE bl_bus (id BIGSERIAL PRIMARY KEY, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)"
+                    // Without AUTOINCREMENT, the ids would start again when the table is empty.
+                    sqlite: "CREATE TABLE bl_bus (id INTEGER PRIMARY KEY AUTOINCREMENT, sent_ms BIGINT NOT NULL, topic TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL)"
+                }
+            }
+        ]
+    }
+}
+
+/// Sends a message with your transaction: when it commits, and not at all if it is rolled back. Call it where `sql.Db` is
+/// that transaction, as within `provide { sql.InTx(t.id()) }`. It writes to the table of [[Database]], so it only
+/// reaches receivers that use that.
+pub fn send_on_commit(m: Message) needs { sql.Db, std.sys.Clock } fails { sql.Error, TransportError } {
+    if m.topic == "" { fail TransportError.NoTopic }
+    let _ = insert(m)?
+}
+
+@derive(sql.Row)
+priv struct Id { id: i64 }
+
+priv fn insert(m: Message) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.returning_one<Id>(
+        "INSERT INTO bl_bus (sent_ms, topic, event, data) VALUES (?, ?, ?, ?) RETURNING id",
+        [sql.int(std.sys.Clock.wall().ns / 1_000_000), sql.text(m.topic), sql.text(m.event), sql.text(m.data)]
+    )?.id
+}
+
+/// Carries messages to every process that uses the same database, usually within 100 ms. Its table comes from
+/// [[migrations]].
+pub layer Database: Transport needs { sql.Db, std.sys.Clock, bl.Log } {
+    let reading: std.sync.Mutex<Option<Reading>> = std.sync.Mutex.new(nothing())
+    fn send(m: Message) fails { TransportError } {
+        if (try insert(m)) is .Err(e) { fail reason(e) }
+    }
+    fn read() -> Received fails { TransportError } {
+        let before = std.sync.Mutex.with(reading) { mut r => r.clone() }
+        match (try read_after(before)) {
+            .Ok((messages, more, after)) => {
+                std.sync.Mutex.with(reading) { mut r => r = .Some(after.clone()) }
+                Received { messages: messages.clone(), more }
+            }
+            .Err(e) => fail reason(e)
+        }
+    }
+}
+
+priv fn nothing() -> Option<Reading> { .None }
+
+/// The message of the database does not say what to do when the table is missing.
+priv fn reason(e: sql.Error) -> TransportError needs { sql.Db } {
+    if e is .Connection | .Timeout | .Busy { return .Database(e) }
+    if (try bl.db.require([migrations()])) is .Err(.Pending { .. }) { .NoTable } else { .Database(e) }
+}
+
+@derive(Copy)
+priv struct Gap { id: i64, until_ms: i64 }
+
+/// How far this process has read.
+priv struct Place { last: i64, gaps: Vec<Gap> }
+
+@derive(sql.Row)
+priv struct Row { id: i64, topic: str, event: str, data: str }
+
+/// How far this process has read, and when it last did so and last deleted old messages.
+priv struct Reading { place: Place, read_ms: i64, cleaned_ms: i64 }
+
+priv fn read_after(before: Option<Reading>) -> (Vec<Message>, bool, Reading) needs { sql.Db, std.sys.Clock, bl.Log } fails { sql.Error } {
+    let messages: Vec<Message> = []
+    let start = now_ms()
+    if before is .Some(last) {
+        let (rows, place) = next_rows(last.place)?
+        let now = now_ms()
+        if now - last.read_ms > KEEP_MS { bl.Log.warn("bl.bus could not read for ${(now - last.read_ms) / 1_000} s, so messages can be missing") }
+        let cleaned_ms = last.cleaned_ms
+        if now - cleaned_ms > CLEAN_MS {
+            cleaned_ms = now
+            if (try clean()) is .Err(e) { bl.Log.warn("bl.bus cannot delete old messages: $e") }
+        }
+        for row in rows { if row.topic != START { messages.push(Message { topic: row.topic.clone(), event: row.event.clone(), data: row.data.clone() }) } }
+        return (messages, rows.len().to_i64() >= BATCH, Reading { place, read_ms: now, cleaned_ms })
+    }
+    (messages, false, Reading { place: Place { last: insert(Message { topic: START })?, gaps: [] }, read_ms: start, cleaned_ms: start })
+}
+
+priv fn clean() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM bl_bus WHERE sent_ms < ?", [sql.int(std.sys.Clock.wall().ns / 1_000_000 - KEEP_MS)])?
+}
+
+/// The messages after `place`, and those that filled a gap before it.
+priv fn next_rows(place: Place) -> (Vec<Row>, Place) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_ms()
+    let rows: Vec<Row> = []
+    let gaps: Vec<Gap> = []
+    if place.gaps.len() > 0 {
+        let marks: Vec<str> = []
+        let ids: Vec<sql.Val> = []
+        for gap in place.gaps { marks.push("?"); ids.push(sql.int(gap.id)) }
+        rows = sql.query_as<Row>("SELECT id, topic, event, data FROM bl_bus WHERE id IN (${std.text.join(marks, ",")}) ORDER BY id", ids)?
+        for gap in place.gaps {
+            // An id whose transaction was rolled back never comes.
+            if now < gap.until_ms && !rows.any({ row => row.id == gap.id }) { gaps.push(gap) }
+        }
+    }
+    let last = place.last
+    // SQLite has one writer at a time, so its ids are committed in order.
+    let can_skip = sql.Db.dialect() is .Postgres
+    for row in sql.query_as<Row>("SELECT id, topic, event, data FROM bl_bus WHERE id > ? ORDER BY id LIMIT ?", [sql.int(place.last), sql.int(BATCH)])? {
+        let id = last + 1
+        while can_skip && id < row.id && gaps.len() < MOST_GAPS { gaps.push(Gap { id, until_ms: now + GAP_MS }); id += 1 }
+        last = row.id
+        rows.push(row.clone())
+    }
+    (rows, Place { last, gaps })
+}

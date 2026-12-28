@@ -16,20 +16,24 @@ priv fn message(data: str) -> bl.bus.Message { bl.bus.Message { topic: "a", data
 test "bl.bus.a listener gets what is sent after it started, in order and once" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory, bl.Log.Off } {
         let _ = bl.db.migrate([bl.bus.migrations()])?
-        bl.bus.send(message("before"))?
+        provide { bl.bus.Database } { bl.bus.send(message("before"))? }
         bl.db.share(bl.db.ShareOptions { readers: 0 }) { shared =>
             provide { HeardMem, FromShared(shared) } {
                 bl.bus.with_receiver() {
                     nap(200)
-                    provide { bl.db.FromShared(shared) } {
+                    provide { bl.db.FromShared(shared), bl.bus.Database } {
                         // More than are read at once.
                         for n in 0u64..1_200 { bl.bus.send(message("$n")) ?? () }
                         // One is undone, and one is sent when its transaction ends.
-                        let undone: Result<(), sql.Error> = try sql.tx_write() { mut t =>
-                            provide { sql.InTx(t.id()) } { bl.bus.send(message("undone"))? }
+                        let undone: Option<()> = try sql.tx_write() { mut t =>
+                            provide { sql.InTx(t.id()) } { bl.bus.send_on_commit(message("undone"))? }
                             fail sql.Error.Connection
                         }
-                        assert undone is .Err(_)
+                        assert undone is .None
+                        let kept: Option<()> = try sql.tx_write() { mut t =>
+                            provide { sql.InTx(t.id()) } { bl.bus.send_on_commit(message("kept"))? }
+                        }
+                        assert kept is .Some(_)
                         bl.bus.send(bl.bus.Message { topic: "b", event: "e", data: "x y" }) ?? ()
                         for n in 0u64..2 { bl.bus.send(message("end$n")) ?? () }
                     }
@@ -37,7 +41,7 @@ test "bl.bus.a listener gets what is sent after it started, in order and once" {
                 }
                 let want: Vec<str> = []
                 for n in 0u64..1_200 { want.push("a/message/$n") }
-                assert Heard.all() == "${std.text.join(want, " ")} b/e/x y a/message/end0 a/message/end1"
+                assert Heard.all() == "${std.text.join(want, " ")} a/message/kept b/e/x y a/message/end0 a/message/end1"
             }
         }
     }
@@ -45,9 +49,9 @@ test "bl.bus.a listener gets what is sent after it started, in order and once" {
 
 test "bl.bus.live events are stored, and without a table the sender goes on" {
     provide { std.sys.Clock.Test, sql.sqlite.Memory, bl.Log.Off, http.SseHub.None } {
-        provide { bl.bus.Live } { assert bl.Live.send("room", "message", "lost") == 0 }
+        provide { bl.bus.Database, bl.bus.Live } { assert bl.Live.send("room", "message", "lost") == 0 }
         let _ = bl.db.migrate([bl.bus.migrations()])?
-        provide { bl.bus.Live } {
+        provide { bl.bus.Database, bl.bus.Live } {
             assert bl.Live.send("room", "word", "hello") == 0
             assert bl.Live.listeners("room") == 0
         }
@@ -61,7 +65,7 @@ test "bl.bus.a receiver says that its table is missing" {
         scope {
             let receiver = fork {
                 let _: Option<()> = try {
-                    provide { sql.sqlite.Memory, bl.Log.Stderr, HeardMem } { bl.bus.receive(stop, bl.bus.Options {}) }
+                    provide { sql.sqlite.Memory, bl.Log.Stderr, bl.bus.Database, HeardMem } { bl.bus.receive(stop, bl.bus.Options {}) }
                 }
             }
             nap(200)
@@ -71,5 +75,75 @@ test "bl.bus.a receiver says that its table is missing" {
         let log = std.sys.Stdio.Capture.stderr_text()?
         assert log.contains("its table is missing. Pass bl.bus.migrations() to bl.db.migrate")
         assert log.split("its table").len() == 2 // once, not every second
+    }
+}
+
+/// What every transport must do. Returns what went wrong.
+priv fn contract() -> str needs { bl.bus.Transport, bl.bus.Listener, Heard } fails { bl.bus.TransportError } {
+    bl.bus.send(message("early"))?
+    if bl.bus.deliver()? || Heard.all() != "" { return "a message from before the first read" }
+    bl.bus.send(message("1"))?
+    bl.bus.send(bl.bus.Message { topic: "b", event: "e", data: "2" })?
+    if bl.bus.deliver()? || Heard.all() != "a/message/1 b/e/2" { return "two messages: ${Heard.all()}" }
+    if bl.bus.deliver()? || Heard.all() != "a/message/1 b/e/2" { return "a message twice" }
+    if (try bl.bus.send(bl.bus.Message { topic: "" })) != .Err(bl.bus.TransportError.NoTopic) { return "a message without a topic" }
+    ""
+}
+
+test "bl.bus.every transport keeps the same promises" {
+    provide { HeardMem, bl.bus.Queue.Memory, bl.bus.InMemory } { assert contract()? == "" }
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem } {
+        let _ = bl.db.migrate([bl.bus.migrations()])?
+        provide { bl.bus.Database } { assert contract()? == "" }
+    }
+}
+
+test "bl.bus.a queue that nobody reads fills up, and says so" {
+    provide { bl.bus.Queue.Memory, bl.bus.InMemory } {
+        // Before anyone listens, messages are dropped, as with every transport.
+        for _ in 0u64..10_001 { bl.bus.send(message("x"))? }
+        let _ = bl.bus.Transport.read()?
+        for _ in 0u64..10_000 { bl.bus.send(message("x"))? }
+        assert (try bl.bus.send(message("x"))) == .Err(bl.bus.TransportError.Full)
+        assert bl.bus.Transport.read()?.messages.len() == 10_000
+        bl.bus.send(message("x"))?
+    }
+}
+
+/// Fails every second time, and otherwise returns one message.
+priv layer Shaky: bl.bus.Transport {
+    let calls: std.sync.Atomic<i64> = std.sync.Atomic.new(0i64)
+    fn send(_m: bl.bus.Message) fails { bl.bus.TransportError } { fail .Other("cannot send") }
+    fn read() -> bl.bus.Received fails { bl.bus.TransportError } {
+        let call = calls.fetch_add(1, .SeqCst) + 1
+        if call % 2 == 1 { fail .Other("no signal") }
+        bl.bus.Received { messages: [message("${call}")] }
+    }
+}
+
+test "bl.bus.a transport of an application works with receive and with live updates" {
+    let stop = bl.bus.Stop.new()
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Stdio.Capture, bl.Log.Stderr, HeardMem, http.SseHub.None } {
+        scope {
+            let receiver = fork { provide { Shaky } { bl.bus.receive(stop, bl.bus.Options { poll_ms: 5 }) } }
+            for _ in 0u64..500 { if Heard.all() != "" { break }; nap(10) }
+            stop.ask()
+            std.tasks.Task.join_ok(move receiver)
+        }
+        assert Heard.all().starts_with("a/message/2")
+        provide { Shaky, bl.bus.Live } { assert bl.Live.send("room", "message", "x") == 0 }
+        let log = std.sys.Stdio.Capture.stderr_text()?
+        assert log.contains("tries again: no signal") && log.contains("receives messages again") && log.contains("live event not sent: cannot send")
+    }
+}
+
+test "bl.bus.a queue carries messages between the threads of a process" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, bl.Log.Off, HeardMem, bl.bus.Queue.Memory, bl.bus.FromQueue, bl.bus.InMemory } {
+        bl.bus.with_receiver() {
+            nap(100)
+            for n in 0u64..50 { bl.bus.send(message("$n")) ?? () }
+            for _ in 0u64..500 { if Heard.all().ends_with("/49") { break }; nap(10) }
+        }
+        assert Heard.all().split(" ").len() == 50
     }
 }

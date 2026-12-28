@@ -1,6 +1,14 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.13 to 0.14
+
+Version 0.14 separates [`bl.bus`](bus) from the database. Change `tag` to `"v0.14.0"` for all Bloodline packages, and run `blood pkg lock`. Only applications that use `bl.bus` have to change. The table stays the same.
+
+- Provide `bl.bus.Database` after the database, where you call `bl.bus.receive` and where you provide `bl.bus.Live`.
+- Inside a transaction, replace `bl.bus.send` with `bl.bus.send_on_commit`. `bl.bus.send` now sends immediately, even if the transaction is rolled back later.
+- Both can fail with `bl.bus.TransportError`. Add it to `fails` where you call them.
+
 ## From 0.12 to 0.13
 
 Version 0.13 changes how [migrations](migrations) are written. Existing databases stay as they are, and nothing runs twice. Change `tag` to `"v0.13.0"` for all Bloodline packages, and run `blood pkg lock`.

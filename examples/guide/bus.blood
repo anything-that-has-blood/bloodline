@@ -18,11 +18,11 @@ layer OnMessage: bl.bus.Listener needs { Prices, http.SseHub } {
 // docs: end
 
 // docs: bus-send
-fn change_price(name: str, cents: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn change_price(name: str, cents: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error, bl.bus.TransportError } {
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
             let _ = sql.exec("UPDATE prices SET cents = ? WHERE name = ?", [sql.int(cents), sql.text(name)])?
-            bl.bus.send(bl.bus.Message { topic: "prices" })?
+            bl.bus.send_on_commit(bl.bus.Message { topic: "prices" })?
         }
     }?
 }
@@ -43,7 +43,7 @@ layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs {
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log, bl.bus.Listener
 } {
     fn run(stop: bl.bus.Stop) {
-        provide { sql.pg.Pooled(pool) } { bl.bus.receive(stop, bl.bus.Options {}) }
+        provide { sql.pg.Pooled(pool), bl.bus.Database } { bl.bus.receive(stop, bl.bus.Options {}) }
     }
 }
 
@@ -57,7 +57,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.M
 
     let topics = http.SseHubConfig { max_topics_per_conn: 1 }
     provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), bl.bus.ToLive, FromPool(pool) } {
-        provide { sql.pg.Pooled(pool), bl.bus.Live, Chat } {
+        provide { sql.pg.Pooled(pool), bl.bus.Database, bl.bus.Live, Chat } {
             bl.server.graceful() {
                 bl.bus.with_receiver() { bl.server.serve_live_on([127, 0, 0, 1], 8080, bl.server.Limits {})? }
             }
@@ -65,6 +65,28 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.M
     }
 }
 // docs: end
+
+// docs: bus-test
+test "a message reaches the listener" {
+    provide { bl.bus.Queue.Memory, bl.bus.InMemory, Count, OnlyPrices } {
+        let _ = bl.bus.deliver()? // starts to listen
+        bl.bus.send(bl.bus.Message { topic: "prices" })?
+        let _ = bl.bus.deliver()?
+        assert Forgotten.times() == 1
+    }
+}
+// docs: end
+
+/// Counts how often the prices were forgotten.
+priv shareable service Forgotten { fn times() -> i64 }
+
+priv layer Count: Prices, Forgotten {
+    let count: std.sync.Mutex<i64> = std.sync.Mutex.new(0i64)
+    fn forget() { std.sync.Mutex.with(count) { mut n => n += 1 } }
+    fn times() -> i64 { std.sync.Mutex.with(count) { mut n => n } }
+}
+
+priv layer OnlyPrices: bl.bus.Listener needs { Prices } { fn heard(m: bl.bus.Message) { if m.topic == "prices" { Prices.forget() } } }
 
 test "a message is sent with the change, and passed on by its topic" {
     provide { std.sys.Clock.Test, sql.sqlite.Memory, NoPrices, http.SseHub.None } {

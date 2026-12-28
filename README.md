@@ -106,7 +106,7 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/jobs/` | background jobs in the app's own database, with retries |
 | `packages/auth/` | login with Google, GitHub and other OpenID Connect providers |
 | `packages/ratelimit/` | limits on how often a visitor can call a route |
-| `packages/bus/` | messages that reach every process, over the database |
+| `packages/bus/` | messages that reach every process, over the database or a transport of your own |
 | `packages/idempotency/` | runs a request once, however often a client repeats it |
 | `packages/mcp/` | tools for AI agents, with the Model Context Protocol |
 | `examples/guide/` | the Blood samples in the documentation, with tests |
