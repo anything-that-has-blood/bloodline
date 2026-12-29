@@ -2,6 +2,7 @@
 Package {
     name: "bl.cache"
     version: "0.18.0"
-    caps: [.Clock, .Random, .Scheduler]
+    caps: [.Clock, .Random]
+    test_caps: [.Scheduler]
     deps: []
 }
