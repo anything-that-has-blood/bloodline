@@ -1,0 +1,1 @@
+ALTER TABLE trial_pages ADD COLUMN size BIGINT;

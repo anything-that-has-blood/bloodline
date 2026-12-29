@@ -15,6 +15,14 @@ pub fn embed(set: bl.db.Migrations, namespace_: str) -> str {
         if !m.transaction { s.push("                transaction: false\n") }
         s.push("            }\n")
     }
+    if set.repeatable.len() > 0 {
+        s.push("        ]\n        repeatable: [\n")
+        for m in set.repeatable {
+            s.push("            bl.db.Repeatable {\n                name: ${quoted(m.name)}\n                up: ${source(m.up)}\n")
+            if !m.transaction { s.push("                transaction: false\n") }
+            s.push("            }\n")
+        }
+    }
     s.push("        ]\n    }\n}\n")
     s
 }

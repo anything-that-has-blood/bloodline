@@ -1,5 +1,5 @@
 /// migratetrial <database> <folder> migrate          applies the migrations of all packages and of the folder
-/// migratetrial <database> <folder> migrate status   lists them
+/// migratetrial <database> <folder> migrate info     lists them, and so on
 /// migratetrial <database> <folder> require          fails unless all of them are applied
 /// migratetrial <database> <folder> embed            prints the folder as code, which is in embedded.blood
 namespace migratetrial
@@ -17,7 +17,7 @@ priv fn run(args: [str]) needs { sql.Db, std.sys.Fs, std.sys.Stdio } fails { bl.
         return
     }
     if bl.migrate.command(args[2..], sets)? { return }
-    bl.db.require(sets) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+    bl.db.validate(sets) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
 }
 
 pub fn main() needs { std.sys.Host } fails { sql.Error, bl.migrate.CommandError, bl.migrate.FolderError, bl.db.MigrationError } {

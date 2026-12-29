@@ -6,24 +6,34 @@ priv fn notes(more: str) -> Vec<bl.db.Migrations> {
     [bl.db.Migrations { owner: "app", list }]
 }
 
+/// Without the time and the duration that `info` adds.
+priv fn short(said: str) -> str {
+    let all = ""
+    for line in said.split("\n") {
+        if all != "" { all.push("\n") }
+        all.push(line[0..std.text.find(line, "  20") ?? line.len()].clone())
+    }
+    all
+}
+
 /// What it returned, and what it wrote to standard output and to standard error.
 priv fn told(args: [str], sets: [bl.db.Migrations]) -> str needs { sql.Db } {
     provide { std.sys.Stdio.Capture } {
         let ran = match (try bl.migrate.command(args, sets)) { .Ok(true) => "ran", .Ok(false) => "not asked", .Err(_) => "failed" }
-        "$ran|${std.sys.Stdio.Capture.stdout_text() ?? "?"}|${std.sys.Stdio.Capture.stderr_text() ?? "?"}"
+        "$ran|${short(std.sys.Stdio.Capture.stdout_text() ?? "?")}|${std.sys.Stdio.Capture.stderr_text() ?? "?"}"
     }
 }
 
-test "migrate applies, and status lists" {
+test "migrate applies, and info lists" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } {
-        assert told(["migrate", "status"], notes("")) == "ran|pending  app 1  create notes\n|"
+        assert told(["migrate", "info"], notes("")) == "ran|pending  app 1  create notes\n|"
         assert told(["migrate"], notes("")) == "ran|applied  app 1  create notes\n1 migration applied\n|"
         assert told(["migrate"], notes("")) == "ran|nothing to do\n|"
         let sets = notes("CREATE TABLE more (id BIGINT)")
-        assert told(["migrate", "status"], sets) == "ran|applied  app 1  create notes\npending  app 2  more\n|"
+        assert told(["migrate", "info"], sets) == "ran|applied  app 1  create notes\npending  app 2  more\n|"
         assert told(["migrate"], sets) == "ran|applied  app 2  more\n1 migration applied\n|"
-        assert told(["migrate", "status"], notes("other")) == "ran|applied  app 1  create notes\nchanged  app 2  more\n|"
-        assert told(["migrate", "status"], notes("")) == "ran|applied  app 1  create notes\nunknown  app 2  more\n|"
+        assert told(["migrate", "info"], notes("other")) == "ran|applied  app 1  create notes\nchanged  app 2  more\n|"
+        assert told(["migrate", "info"], notes("")) == "ran|applied  app 1  create notes\nunknown  app 2  more\n|"
     }
 }
 
@@ -31,28 +41,49 @@ test "a failure is explained, and other arguments are left to the application" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } {
         assert told([], notes("")) == "not asked||"
         assert told(["serve", "migrate"], notes("")) == "not asked||"
-        assert told(["migrate", "down"], notes("")).starts_with("failed||usage: migrate ")
-        assert told(["migrate", "status", "x"], notes("")).starts_with("failed||usage: migrate ")
-        assert told(["migrate"], notes("CREATE TABLE notes (id BIGINT)")).starts_with("failed||migration 2 of app (more) failed: ")
-        assert told(["migrate", "status"], notes("")) == "ran|pending  app 1  create notes\n|"
+        assert told(["migrate", "undo"], notes("")).starts_with("failed||usage: migrate ")
+        assert told(["migrate", "info", "x"], notes("")).starts_with("failed||usage: migrate ")
+        assert told(["migrate"], notes("CREATE TABLE notes (id BIGINT)")).starts_with("failed||migration 2 of app (more) failed in line 1: ")
+        assert told(["migrate", "info"], notes("")) == "ran|pending  app 1  create notes\n|"
     }
 }
 
-test "down undoes the migrations of one owner, and says what stays done when it fails" {
+test "undo undoes the migrations of one owner, and says what stays done when it fails" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } {
         let sets = notes("CREATE TABLE more (id BIGINT)")
         sets[0].list[1].down = .Some(.Both("DROP TABLE more"))
         assert told(["migrate"], sets).starts_with("ran|")
-        assert told(["migrate", "down", "app", "0"], sets) == "failed||migration 1 of app (create notes) cannot be undone, because it has no SQL for that\n"
-        assert told(["migrate", "down", "app", "1"], sets) == "ran|undone  app 2  more\n1 migration undone\n|"
-        assert told(["migrate", "down", "app", "1"], sets) == "ran|nothing to do\n|"
-        for bad in ["migrate down", "migrate down app", "migrate down app -1", "migrate down app x", "migrate down app ", "migrate down app 1 x"] {
+        assert told(["migrate", "undo", "app", "0"], sets) == "failed||migration 1 of app (create notes) cannot be undone, because it has no SQL for that\n"
+        assert told(["migrate", "undo", "app", "1"], sets) == "ran|undone  app 2  more\n1 migration undone\n|"
+        assert told(["migrate", "undo", "app", "1"], sets) == "ran|nothing to do\n|"
+        for bad in ["migrate undo", "migrate undo app", "migrate undo app -1", "migrate undo app x", "migrate undo app ", "migrate undo app 1 x"] {
             assert told(bad.split(" "), sets).starts_with("failed||usage: migrate ")
         }
-        assert told(["migrate", "down", "none", "0"], sets).starts_with("failed||\"none\" cannot own migrations")
+        assert told(["migrate", "undo", "none", "0"], sets).starts_with("failed||\"none\" cannot own migrations")
 
         sets[0].list[1].transaction = false
         sets[0].list.push(bl.db.Migration { version: 3, name: "broken", up: .Both("DROP TABLE nowhere") })
-        assert told(["migrate"], sets).starts_with("failed|applied  app 2  more\n|migration 3 of app (broken) failed: ")
+        assert told(["migrate"], sets).starts_with("failed|applied  app 2  more\n|migration 3 of app (broken) failed in line 1: ")
+    }
+}
+
+test "baseline, repair and validate say what they did" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let sets = notes("CREATE TABLE more (id BIGINT)")
+        sets[0].repeatable = [bl.db.Repeatable { name: "the view", up: .Both("DROP VIEW IF EXISTS all_notes; CREATE VIEW all_notes AS SELECT id FROM notes") }]
+        assert told(["migrate", "validate"], sets) == "failed||migration 1 of app (create notes) is not applied yet\n"
+        sql.exec_script("CREATE TABLE notes (id BIGINT)")?
+        assert told(["migrate", "baseline", "app", "1"], sets) == "ran|recorded  app 1  create notes\n1 migration recorded\n|"
+        assert told(["migrate"], sets) == "ran|applied  app 2  more\napplied  app R  the view\n2 migrations applied\n|"
+        assert told(["migrate", "validate"], sets) == "ran|all migrations are applied\n|"
+        sets[0].list[1].up = .Both("CREATE TABLE more (id BIGINT) -- all of them")
+        assert told(["migrate", "validate"], sets).starts_with("failed||migration 2 of app (more) was changed")
+        assert told(["migrate", "repair"], sets) == "ran|repaired  app 2  more\n1 migration repaired\n|"
+        assert told(["migrate", "repair"], sets) == "ran|nothing to do\n|"
+        sets[0].repeatable[0].up = .Both("DROP VIEW IF EXISTS all_notes; CREATE VIEW all_notes AS SELECT id FROM more")
+        assert told(["migrate"], sets) == "ran|applied  app R  the view\n1 migration applied\n|"
+        for bad in ["migrate status", "migrate baseline", "migrate baseline app", "migrate baseline app x", "migrate repair app", "migrate validate x"] {
+            assert told(bad.split(" "), sets).starts_with("failed||usage: migrate ")
+        }
     }
 }

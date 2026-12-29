@@ -20,39 +20,54 @@ pub struct Migration {
     pub version: i64
     pub name: str
     pub up: Up
-    /// What undoes it, for `rollback`. It can change later, because only `up` is recorded.
+    /// What undoes it, for [[undo]]. It can change later, because only `up` is recorded.
     pub down: Option<Up> = .None
     /// `false` runs `up` and `down` outside of a transaction, as `CREATE INDEX CONCURRENTLY` needs. If the program or
     /// the database stops in the middle, the SQL runs again from its start, so write it so that this does no harm.
     pub transaction: bool = true
 }
 
-/// The migrations of one package or application, from the first version to the last. They are recorded in the table
-/// `<owner>_migrations`. Use the owner `schema` for a database that was set up with `sql.migrate`.
+/// SQL without a version, which runs again each time it changes, after all migrations with a version. It replaces what it
+/// made before, such as with `CREATE OR REPLACE VIEW`.
+@derive(Eq, Show)
+pub struct Repeatable {
+    /// What it is recorded under. With another name, it runs again.
+    pub name: str
+    pub up: Up
+    /// As in [[Migration]].
+    pub transaction: bool = true
+}
+
+/// The migrations of one package or application, from the first version to the last. `owner` keeps its versions apart from
+/// those of the others in the table `bl_migrations`.
 @derive(Eq, Show)
 pub struct Migrations {
     pub owner: str
     pub list: Vec<Migration>
+    /// They run in this order.
+    pub repeatable: Vec<Repeatable> = []
 }
 
-/// Why `migrate`, `rollback`, `status` or `require` failed. Its text says it in a sentence.
+/// Why a function for migrations failed. Its text says it in a sentence. `version` is `.None` for a [[Repeatable]].
 @derive(Eq)
 pub enum MigrationError {
-    /// The database refused the SQL of this migration.
-    Failed { owner: str, version: i64, name: str, error: sql.Error }
+    /// The database refused the statement that starts in this line of the SQL.
+    Failed { owner: str, version: Option<i64>, name: str, line: u64, error: sql.Error }
+    /// Its SQL cannot run as a migration, for this reason. Nothing ran.
+    Invalid { owner: str, version: Option<i64>, name: str, reason: str }
     /// It was applied with other SQL than it has now.
     Changed { owner: str, version: i64, name: str }
     /// A later version is applied already.
     Late { owner: str, version: i64, name: str, latest: i64 }
     /// It has no SQL for this database.
-    NoSql { owner: str, version: i64, name: str, database: str }
-    /// Only from `rollback`: it has no `down`, or the list does not contain it.
+    NoSql { owner: str, version: Option<i64>, name: str, database: str }
+    /// Only from `undo`: it has no `down`, or the list does not contain it.
     NoDown { owner: str, version: i64, name: str }
-    /// Only from `require`: it is not applied yet.
-    Pending { owner: str, version: i64, name: str }
+    /// Only from `validate`: it is not applied yet.
+    Pending { owner: str, version: Option<i64>, name: str }
     /// The versions of a list do not start above 0 and grow.
     Unordered { owner: str, version: i64 }
-    /// An owner has 1 to 40 lowercase letters and underscores, and occurs once.
+    /// An owner has 1 to 40 lowercase letters and underscores, is not `bl`, and occurs once.
     Owner { owner: str }
     /// The database is neither PostgreSQL nor SQLite.
     Unsupported
@@ -63,11 +78,12 @@ pub enum MigrationError {
 impl std.Show for MigrationError {
     fn show(e: MigrationError, mut s: str) {
         s.push(match e {
-            .Failed { owner, version, name, error } => "${label(owner, version, name)} failed: $error"
-            .Changed { owner, version, name } => "${label(owner, version, name)} was changed after it was applied. Undo the change, and add a new migration instead"
-            .Late { owner, version, name, latest } => "${label(owner, version, name)} is not applied, but version $latest is. Give it a higher version"
+            .Failed { owner, version, name, line, error } => "${label(owner, version, name)} failed in line $line: $error"
+            .Invalid { owner, version, name, reason } => "${label(owner, version, name)} cannot run: $reason"
+            .Changed { owner, version, name } => "${label(owner, .Some(version), name)} was changed after it was applied. Undo the change, and add a new migration instead"
+            .Late { owner, version, name, latest } => "${label(owner, .Some(version), name)} is not applied, but version $latest is. Give it a higher version"
             .NoSql { owner, version, name, database } => "${label(owner, version, name)} has no SQL for $database"
-            .NoDown { owner, version, name } => "${label(owner, version, name)} cannot be undone, because it has no SQL for that"
+            .NoDown { owner, version, name } => "${label(owner, .Some(version), name)} cannot be undone, because it has no SQL for that"
             .Pending { owner, version, name } => "${label(owner, version, name)} is not applied yet"
             .Unordered { owner, version } => "the migrations of $owner are not in order at version $version"
             .Owner { owner } => "\"$owner\" cannot own migrations, occurs twice or is not in the list. Use 1 to 40 lowercase letters and underscores"
@@ -77,11 +93,14 @@ impl std.Show for MigrationError {
     }
 }
 
-priv fn label(owner: str, version: i64, name: str) -> str { "migration $version of $owner ($name)" }
+priv fn label(owner: str, version: Option<i64>, name: str) -> str {
+    if version is .Some(number) { "migration $number of $owner ($name)" } else { "the repeatable migration of $owner ($name)" }
+}
 
 @derive(Copy, Eq, Show)
 pub enum MigrationState {
     Applied
+    /// Not applied, or a [[Repeatable]] that was applied with other SQL and will run again.
     Pending
     /// Applied with other SQL than it has now.
     Changed
@@ -91,11 +110,18 @@ pub enum MigrationState {
 
 /// What the database knows about one migration.
 @derive(Eq, Show)
-pub struct MigrationStatus {
+pub struct MigrationInfo {
     pub owner: str
-    pub version: i64
+    /// `.None` for a [[Repeatable]].
+    pub version: Option<i64>
     pub name: str
     pub state: MigrationState
+    /// The user of the database. SQLite has none.
+    pub applied_by: Option<str>
+    /// Milliseconds since 1970. `.None` for what was applied before Bloodline 0.18.
+    pub applied_at: Option<i64>
+    /// How long its SQL took. `.None` if it did not run, as after [[baseline]].
+    pub duration_ms: Option<i64>
 }
 
 /// Applies what is missing, in the order given, and returns how many migrations ran.
@@ -109,31 +135,47 @@ pub fn migrate(sets: [Migrations]) -> u64 needs { sql.Db } fails { MigrationErro
 /// all of them. Nothing is undone if one of them has no `down`. Transactions and processes work as in [[migrate]].
 ///
 /// It runs the SQL of `down`, so it usually deletes data.
-pub fn rollback(sets: [Migrations], owner: str, to: i64) -> u64 needs { sql.Db } fails { MigrationError } {
-    if !sets.any({ set => set.owner == owner }) { fail .Owner { owner: owner.clone() } }
-    run(sets, .Down { owner: owner.clone(), to })?
+pub fn undo(sets: [Migrations], owner: str, to: i64) -> u64 needs { sql.Db } fails { MigrationError } {
+    known(sets, owner)?
+    run(sets, .Undo { owner: owner.clone(), to })?
 }
 
+/// Records the pending migrations of `owner` up to the version `to` as applied, without running them, and returns how
+/// many. For a database that already has these tables, because something else created them.
+pub fn baseline(sets: [Migrations], owner: str, to: i64) -> u64 needs { sql.Db } fails { MigrationError } {
+    known(sets, owner)?
+    run(sets, .Baseline { owner: owner.clone(), to })?
+}
+
+/// Accepts the present SQL of the migrations that were changed after they were applied, and returns how many. It only
+/// changes what is recorded and runs none of them, so use it for changes without an effect, such as in a comment.
+pub fn repair(sets: [Migrations]) -> u64 needs { sql.Db } fails { MigrationError } { run(sets, .Repair)? }
+
 /// The state of every migration in `sets`, in their order. It changes nothing in the database.
-pub fn status(sets: [Migrations]) -> Vec<MigrationStatus> needs { sql.Db } fails { MigrationError } {
+pub fn info(sets: [Migrations]) -> Vec<MigrationInfo> needs { sql.Db } fails { MigrationError } {
     check(sets)?
-    let all: Vec<MigrationStatus> = []
+    let all: Vec<MigrationInfo> = []
+    let past = history(sets)?
     for set in sets {
-        for one in status_of(set)? { all.push(one.clone()) }
+        for one in info_of(set, past)? { all.push(one.clone()) }
     }
     all
 }
 
 /// Fails unless everything in `sets` is applied. For an application that is migrated by a command of its own, so that it
-/// does not start with a database that is too old.
-pub fn require(sets: [Migrations]) needs { sql.Db } fails { MigrationError } {
-    for one in status(sets)? {
+/// does not start with a database that is too old. It changes nothing in the database.
+pub fn validate(sets: [Migrations]) needs { sql.Db } fails { MigrationError } {
+    for one in info(sets)? {
         match one.state {
             .Pending => fail .Pending { owner: one.owner.clone(), version: one.version, name: one.name.clone() }
-            .Changed => fail .Changed { owner: one.owner.clone(), version: one.version, name: one.name.clone() }
+            .Changed => fail .Changed { owner: one.owner.clone(), version: one.version ?? 0, name: one.name.clone() }
             .Applied | .Unknown => {}
         }
     }
+}
+
+priv fn known(sets: [Migrations], owner: str) fails { MigrationError } {
+    if !sets.any({ set => set.owner == owner }) { fail .Owner { owner: owner.clone() } }
 }
 
 /// What can be wrong with the lists themselves.
@@ -147,13 +189,19 @@ priv fn check(sets: [Migrations]) needs { sql.Db } fails { MigrationError } {
         for m in set.list {
             if m.version <= last { fail .Unordered { owner: set.owner.clone(), version: m.version } }
             last = m.version
-            let _ = sql_of(set.owner, m, m.up)?
+            let _ = sql_of(set.owner, .Some(m.version), m.name, m.up)?
+        }
+        let names: Vec<str> = []
+        for m in set.repeatable {
+            if names.any({ known => known == m.name }) { fail .Invalid { owner: set.owner.clone(), version: .None, name: m.name.clone(), reason: "two have this name" } }
+            names.push(m.name.clone())
+            let _ = sql_of(set.owner, .None, m.name, m.up)?
         }
     }
 }
 
 /// The only place that knows which SQL belongs to which database.
-priv fn sql_of(owner: str, m: Migration, which: Up) -> str needs { sql.Db } fails { MigrationError } {
+priv fn sql_of(owner: str, version: Option<i64>, name: str, which: Up) -> str needs { sql.Db } fails { MigrationError } {
     let postgres = sql.Db.dialect() is .Postgres
     let own: Option<str> = match which {
         .Both(both) => .Some(both.clone())
@@ -161,56 +209,130 @@ priv fn sql_of(owner: str, m: Migration, which: Up) -> str needs { sql.Db } fail
         .Postgres(only) => if postgres { .Some(only.clone()) } else { .None }
         .Sqlite(only) => if postgres { .None } else { .Some(only.clone()) }
     }
-    own ?? fail .NoSql { owner: owner.clone(), version: m.version, name: m.name.clone(), database: if postgres { "PostgreSQL" } else { "SQLite" } }
+    own ?? fail .NoSql { owner: owner.clone(), version, name: name.clone(), database: if postgres { "PostgreSQL" } else { "SQLite" } }
 }
 
-/// It becomes part of a table name, so nothing in it may need quotes.
+/// It becomes part of the name of an old table, so nothing in it may need quotes. `bl` would make that `bl_migrations`.
 priv fn is_name(owner: str) -> bool {
-    if owner == "" || owner.len() > 40 { return false }
+    if owner == "" || owner == "bl" || owner.len() > 40 { return false }
     for b in std.bytes.of_str(owner) {
         if (b < 97 || b > 122) && b != 95 { return false } // a to z, and _
     }
     true
 }
 
+/// A row of `bl_migrations`. The version of a repeatable migration is 0.
 @derive(sql.Row)
-priv struct Applied { version: i64, name: str, checksum: str }
+priv struct Applied { owner: str, version: i64, name: str, checksum: str, applied_by: Option<str>, applied_at: Option<i64>, duration_ms: Option<i64> }
 
-priv fn applied(owner: str) -> Vec<Applied> needs { sql.Db } fails { MigrationError } {
-    let table = "${owner}_migrations"
-    let there = if sql.Db.dialect() is .Postgres { "SELECT count(*) FROM pg_catalog.pg_class WHERE oid = to_regclass(?)" } else { "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?" }
-    match (try {
-        if sql.scalar<i64>(there, [sql.text(table)])? == 0 { let none: Vec<Applied> = []; none } else {
-            sql.query_as<Applied>("SELECT version, name, checksum FROM $table ORDER BY version", [])?
-        }
-    }) {
-        .Ok(rows) => rows
-        .Err(e) => fail .Database(e)
-    }
+/// Everything the database knows about migrations.
+priv struct History {
+    /// Whether `bl_migrations` exists.
+    ready: bool
+    rows: Vec<Applied>
+    /// The owners that still have a table of their own. Until 0.17, that was `<owner>_migrations`. It stays, because older
+    /// versions of the application can still be running during a deployment.
+    old: Vec<str>
+    /// The owners whose old table has rows that `bl_migrations` does not. They are in `rows` already.
+    behind: Vec<str>
 }
 
-priv fn status_of(set: Migrations) -> Vec<MigrationStatus> needs { sql.Db } fails { MigrationError } {
-    let rows = applied(set.owner)?
-    let all: Vec<MigrationStatus> = []
+@derive(sql.Row)
+priv struct Table { name: str }
+
+@derive(sql.Row)
+priv struct Old { version: i64, name: str, checksum: str }
+
+priv fn history(sets: [Migrations]) -> History needs { sql.Db } fails { MigrationError } {
+    match (try read_history(sets)) { .Ok(past) => past, .Err(e) => fail .Database(e) }
+}
+
+priv fn read_history(sets: [Migrations]) -> History needs { sql.Db } fails { sql.Error } {
+    let past = History { ready: false, rows: [], old: [], behind: [] }
+    let postgres = sql.Db.dialect() is .Postgres
+    let names = ""
+    for set in sets { names.push(if postgres { ", to_regclass('${set.owner}_migrations')" } else { ", '${set.owner}_migrations'" }) }
+    let found = sql.query_as<Table>(if postgres {
+        "SELECT CAST(relname AS TEXT) AS name FROM pg_catalog.pg_class WHERE oid IN (to_regclass('bl_migrations')$names)"
+    } else { "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('bl_migrations'$names)" }, [])?
+    if found.any({ table => table.name == "bl_migrations" }) {
+        past.ready = true
+        past.rows = sql.query_as<Applied>("SELECT owner, version, name, checksum, applied_by, applied_at, duration_ms FROM bl_migrations ORDER BY owner, version, name", [])?
+    }
+    for set in sets {
+        if !found.any({ table => table.name == "${set.owner}_migrations" }) { continue }
+        past.old.push(set.owner.clone())
+        let missing = false
+        for row in sql.query_as<Old>("SELECT version, name, checksum FROM ${set.owner}_migrations ORDER BY version", [])? {
+            if past.rows.any({ known => known.owner == set.owner && known.version == row.version }) { continue }
+            missing = true
+            past.rows.push(Applied { owner: set.owner.clone(), version: row.version, name: row.name.clone(), checksum: row.checksum.clone(), applied_by: .None, applied_at: .None, duration_ms: .None })
+        }
+        if missing { past.behind.push(set.owner.clone()) }
+    }
+    past
+}
+
+/// Creates `bl_migrations`, and copies what only an old table has. Returns whether there was something to do.
+priv fn prepare(past: History) -> bool needs { sql.Db } fails { sql.Error } {
+    if !past.ready {
+        let _ = sql.exec("CREATE TABLE bl_migrations (owner TEXT NOT NULL, version BIGINT NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_by TEXT, applied_at BIGINT, duration_ms BIGINT, PRIMARY KEY (owner, version, name))", [])?
+    }
+    for owner in past.behind {
+        let _ = sql.exec("INSERT INTO bl_migrations (owner, version, name, checksum) SELECT '$owner', version, name, checksum FROM ${owner}_migrations WHERE version NOT IN (SELECT version FROM bl_migrations WHERE owner = '$owner')", [])?
+    }
+    !past.ready || past.behind.len() > 0
+}
+
+priv fn info_of(set: Migrations, past: History) -> Vec<MigrationInfo> needs { sql.Db } fails { MigrationError } {
+    let all: Vec<MigrationInfo> = []
     for m in set.list {
         let state: MigrationState = .Pending
-        for row in rows {
-            if row.version == m.version { state = if row.checksum == sql.Migration.checksum(sql_of(set.owner, m, m.up)?) { .Applied } else { .Changed } }
+        let found: Option<Applied> = .None
+        for row in past.rows {
+            if row.owner != set.owner || row.version != m.version { continue }
+            state = if row.checksum == sql.Migration.checksum(sql_of(set.owner, .Some(m.version), m.name, m.up)?) { .Applied } else { .Changed }
+            found = .Some(row.clone())
         }
-        all.push(MigrationStatus { owner: set.owner.clone(), version: m.version, name: m.name.clone(), state })
+        all.push(told(set.owner, .Some(m.version), m.name, state, found))
     }
-    for row in rows {
-        if !set.list.any({ m => m.version == row.version }) {
-            all.push(MigrationStatus { owner: set.owner.clone(), version: row.version, name: row.name.clone(), state: .Unknown })
+    for m in set.repeatable {
+        let state: MigrationState = .Pending
+        let found: Option<Applied> = .None
+        for row in past.rows {
+            if row.owner != set.owner || row.version != 0 || row.name != m.name { continue }
+            if row.checksum == sql.Migration.checksum(sql_of(set.owner, .None, m.name, m.up)?) { state = .Applied }
+            found = .Some(row.clone())
         }
+        all.push(told(set.owner, .None, m.name, state, found))
+    }
+    for row in past.rows {
+        if row.owner != set.owner { continue }
+        let listed = if row.version == 0 { set.repeatable.any({ m => m.name == row.name }) } else { set.list.any({ m => m.version == row.version }) }
+        if !listed { all.push(told(set.owner, if row.version == 0 { .None } else { .Some(row.version) }, row.name, .Unknown, .Some(row.clone()))) }
     }
     all
 }
 
-priv enum Way { Up, Down { owner: str, to: i64 } }
+priv fn told(owner: str, version: Option<i64>, name: str, state: MigrationState, row: Option<Applied>) -> MigrationInfo {
+    let one = MigrationInfo { owner: owner.clone(), version, name: name.clone(), state, applied_by: .None, applied_at: .None, duration_ms: .None }
+    if row is .Some(known) {
+        one.applied_by = known.applied_by.clone()
+        one.applied_at = known.applied_at
+        one.duration_ms = known.duration_ms
+    }
+    one
+}
 
-/// One migration that has to run. `sql` is its `up` or its `down`, for this database.
-priv struct Task { owner: str, version: i64, name: str, sql: str, transaction: bool }
+priv enum Way { Up, Undo { owner: str, to: i64 }, Baseline { owner: str, to: i64 }, Repair }
+
+/// What a task records.
+@derive(Copy, Eq)
+priv enum Act { Apply, Repeat, Undo, Baseline, Repair }
+
+/// One migration to work on, with its statements for this database, if any run. `old` says that its owner still has a table
+/// of its own.
+priv struct Task { act: Act, owner: str, version: Option<i64>, name: str, checksum: str, run: Vec<Statement>, transaction: bool, old: bool }
 
 /// What one transaction came to.
 priv enum Turn {
@@ -233,10 +355,10 @@ priv fn run(sets: [Migrations], way: Way) -> u64 needs { sql.Db } fails { Migrat
             .Finished => { break }
             .Busy => { if (try sql.Db.run(.Auto, .Query, "SELECT 1 FROM pg_sleep(0.1)", [], 0)) is .Err(e) { fail .Database(e) } }
             .Alone(step) => {
-                match (try alone(step, way)) {
+                match (try perform(step)) {
                     .Ok(_) => { count += 1 }
                     // Nothing keeps two processes from running it at once on SQLite. The second one finds it done.
-                    .Err(e) => { if plan(sets, way)?.any({ left => left.owner == step.owner && left.version == step.version }) { fail e } }
+                    .Err(e) => { if plan(sets, way, history(sets)?)?.any({ left => left.owner == step.owner && left.version == step.version && left.name == step.name }) { fail e } }
                 }
             }
         }
@@ -267,21 +389,28 @@ priv fn turn(sets: [Migrations], way: Way) -> Turn needs { sql.Db } fails { Migr
 priv fn turn_in(tx_id: u64, sets: [Migrations], way: Way) -> Turn needs { sql.Db } fails { MigrationError } {
     let postgres = sql.Db.dialect() is .Postgres
     if postgres && !lock(tx_id)? { return .Busy }
-    let steps = provide { sql.InTx(tx_id) } { plan(sets, way)? }
+    let (steps, prepared) = provide { sql.InTx(tx_id) } {
+        let past = history(sets)?
+        let steps = plan(sets, way, past)?
+        let prepared = if steps.len() == 0 && past.behind.len() == 0 { false } else { match (try prepare(past)) { .Ok(did) => did, .Err(e) => fail .Database(e) } }
+        (steps, prepared)
+    }
     if steps.len() == 0 { return .Finished }
     if !steps[0].transaction {
+        // It is recorded outside of this transaction, which has to end first for the new table to be there.
+        if prepared { return .Ran(0) }
         if !postgres { return .Alone(steps[0].clone()) }
         // On a connection of its own, while this transaction keeps the lock. The result of the last SELECT stays open in
         // it, with a snapshot that `CREATE INDEX CONCURRENTLY` would wait for. Any statement without a result ends that.
         if (try sql.Db.run(.In(tx_id), .Exec, "SET LOCAL application_name = 'bl.db.migrate'", [], 0)) is .Err(e) { fail .Database(e) }
-        alone(steps[0], way)?
+        perform(steps[0])?
         return .Ran(1)
     }
     provide { sql.InTx(tx_id) } {
         let count: u64 = 0
         for step in steps {
             if !step.transaction { break }
-            if (try record(step, way)) is .Err(error) { fail failed(step, error) }
+            perform(step)?
             count += 1
         }
         .Ran(count)
@@ -294,96 +423,120 @@ priv fn lock(tx_id: u64) -> bool needs { sql.Db } fails { MigrationError } {
     }
 }
 
-priv fn alone(step: Task, way: Way) needs { sql.Db } fails { MigrationError } {
-    provide { NoTransaction } { if (try record(step, way)) is .Err(error) { fail failed(step, error) } }
-}
-
-priv fn failed(step: Task, error: sql.Error) -> MigrationError {
-    .Failed { owner: step.owner.clone(), version: step.version, name: step.name.clone(), error }
-}
-
 /// What is left to do, in order. It finds everything that can be wrong before anything runs.
-priv fn plan(sets: [Migrations], way: Way) -> Vec<Task> needs { sql.Db } fails { MigrationError } {
+priv fn plan(sets: [Migrations], way: Way, past: History) -> Vec<Task> needs { sql.Db } fails { MigrationError } {
     let steps: Vec<Task> = []
     for set in sets {
+        let states = info_of(set, past)?
+        let old = past.old.any({ owner => owner == set.owner })
         match way {
-            .Up => plan_up(set, mut steps)?
-            .Down { owner, to } => { if set.owner == owner { plan_down(set, to, mut steps)? } }
+            .Up => plan_up(set, states, mut steps)?
+            .Undo { owner, to } => { if set.owner == owner { plan_undo(set, states, to, old, mut steps)? } }
+            .Baseline { owner, to } => {
+                for i in 0..set.list.len() {
+                    if set.owner == owner && set.list[i].version <= to && states[i].state is .Pending { steps.push(task(.Baseline, set.owner, set.list[i], .None, old)?) }
+                }
+            }
+            .Repair => { for i in 0..set.list.len() { if states[i].state is .Changed { steps.push(task(.Repair, set.owner, set.list[i], .None, old)?) } } }
+        }
+    }
+    if way is .Up {
+        // They can use the tables of every owner, so they come last.
+        for set in sets {
+            let states = info_of(set, past)?
+            for i in 0..set.repeatable.len() {
+                let m = set.repeatable[i]
+                if states[set.list.len() + i].state is .Applied { continue }
+                let up = sql_of(set.owner, .None, m.name, m.up)?
+                steps.push(Task { act: .Repeat, owner: set.owner.clone(), version: .None, name: m.name.clone(), checksum: sql.Migration.checksum(up), run: split(set.owner, .None, m.name, up)?, transaction: m.transaction, old: false })
+            }
         }
     }
     steps
 }
 
-priv fn plan_up(set: Migrations, mut steps: Vec<Task>) needs { sql.Db } fails { MigrationError } {
-    let states = status_of(set)?
+priv fn plan_up(set: Migrations, states: [MigrationInfo], mut steps: Vec<Task>) needs { sql.Db } fails { MigrationError } {
     let latest: i64 = 0
     for one in states {
-        if one.state is .Changed { fail .Changed { owner: one.owner.clone(), version: one.version, name: one.name.clone() } }
-        if !(one.state is .Pending) && one.version > latest { latest = one.version }
+        let version = one.version ?? 0
+        if one.state is .Changed { fail .Changed { owner: one.owner.clone(), version, name: one.name.clone() } }
+        if !(one.state is .Pending) && version > latest { latest = version }
     }
     for i in 0..set.list.len() {
         if !(states[i].state is .Pending) { continue }
         let m = set.list[i]
         if m.version < latest { fail .Late { owner: set.owner.clone(), version: m.version, name: m.name.clone(), latest } }
-        steps.push(Task { owner: set.owner.clone(), version: m.version, name: m.name.clone(), sql: sql_of(set.owner, m, m.up)?, transaction: m.transaction })
+        steps.push(task(.Apply, set.owner, m, .Some(m.up.clone()), false)?)
     }
 }
 
-priv fn plan_down(set: Migrations, to: i64, mut steps: Vec<Task>) needs { sql.Db } fails { MigrationError } {
-    let states = status_of(set)?
-    states.sort_by { a, b => b.version.cmp(a.version) }
-    for one in states {
-        if one.version <= to || one.state is .Pending { continue }
+priv fn plan_undo(set: Migrations, states: [MigrationInfo], to: i64, old: bool, mut steps: Vec<Task>) needs { sql.Db } fails { MigrationError } {
+    let last_first: Vec<MigrationInfo> = []
+    for one in states { if one.version is .Some(version) && version > to && !(one.state is .Pending) { last_first.push(one.clone()) } }
+    last_first.sort_by { a, b => (b.version ?? 0).cmp(a.version ?? 0) }
+    for one in last_first {
+        let version = one.version ?? 0
         // `down` belongs to the `up` in the list, and may not fit what was applied instead.
-        if one.state is .Changed { fail .Changed { owner: one.owner.clone(), version: one.version, name: one.name.clone() } }
+        if one.state is .Changed { fail .Changed { owner: one.owner.clone(), version, name: one.name.clone() } }
         let found = false
         for m in set.list {
-            if m.version != one.version { continue }
+            if m.version != version { continue }
             if m.down is .Some(down) {
                 found = true
-                steps.push(Task { owner: set.owner.clone(), version: m.version, name: m.name.clone(), sql: sql_of(set.owner, m, down)?, transaction: m.transaction })
+                steps.push(task(.Undo, set.owner, m, .Some(down.clone()), old)?)
             }
         }
-        if !found { fail .NoDown { owner: one.owner.clone(), version: one.version, name: one.name.clone() } }
+        if !found { fail .NoDown { owner: one.owner.clone(), version, name: one.name.clone() } }
     }
 }
 
-/// `sql.migrate` splits the SQL into statements, runs them, and records the migration.
-priv fn record(step: Task, way: Way) needs { sql.Db } fails { sql.Error } {
-    let one = sql.Migration { version: step.version, name: step.name.clone(), up: step.sql.clone() }
-    provide { OwnTable(step.owner.clone(), way is .Down { .. }) } { let _ = sql.migrate([one])? }
+/// `which` is what runs. Without it, the migration is only recorded.
+priv fn task(act: Act, owner: str, m: Migration, which: Option<Up>, old: bool) -> Task needs { sql.Db } fails { MigrationError } {
+    let version: Option<i64> = .Some(m.version)
+    let statements: Vec<Statement> = if which is .Some(own) { split(owner, version, m.name, sql_of(owner, version, m.name, own)?)? } else { [] }
+    let checksum = sql.Migration.checksum(sql_of(owner, version, m.name, m.up)?)
+    Task { act, owner: owner.clone(), version, name: m.name.clone(), checksum, run: statements, transaction: m.transaction || which is .None, old }
 }
 
-priv const CREATE: str = "CREATE TABLE IF NOT EXISTS schema_migrations "
-priv const SELECT: str = "SELECT version, checksum FROM schema_migrations "
-priv const INSERT: str = "INSERT INTO schema_migrations "
+priv fn split(owner: str, version: Option<i64>, name: str, script: str) -> Vec<Statement> needs { sql.Db } fails { MigrationError } {
+    match (try statements(script, sql.Db.dialect() is .Postgres)) {
+        .Ok(all) => all
+        .Err(e) => fail .Invalid { owner: owner.clone(), version, name: name.clone(), reason: e.reason.clone() }
+    }
+}
 
-/// `sql.migrate` always uses the table `schema_migrations`, and only knows the way up. This gives each owner its own table.
-/// On the way down, it hides what is applied, and deletes the row instead of adding it.
-priv layer OwnTable(owner: str, down: bool): sql.Db needs { sql.Db } {
-    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
-        let table = "${owner}_migrations"
-        if s.starts_with(CREATE) { return sql.Db.run(tx, kind, "CREATE TABLE IF NOT EXISTS $table ${s[CREATE.len()..]}", params, stmt_id)? }
-        if s.starts_with(SELECT) {
-            let which = if down { "WHERE version < 0 " } else { "" }
-            return sql.Db.run(tx, kind, "SELECT version, checksum FROM $table $which${s[SELECT.len()..]}", params, stmt_id)?
+/// The time of the database, so that it does not matter which server runs a migration.
+priv fn now() -> str needs { sql.Db } {
+    if sql.Db.dialect() is .Postgres { "CAST(extract(epoch FROM clock_timestamp()) * 1000 AS BIGINT)" } else { "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)" }
+}
+
+/// Runs a migration and records it, in the transaction that is provided or in none.
+priv fn perform(step: Task) needs { sql.Db } fails { MigrationError } {
+    let start: Option<i64> = .None
+    if step.run.len() > 0 { match (try sql.scalar<i64>("SELECT ${now()}", [])) { .Ok(ms) => { start = .Some(ms) }, .Err(e) => fail .Database(e) } }
+    for one in step.run {
+        if (try sql.Db.run(.Auto, .Exec, one.sql, [], 0)) is .Err(error) {
+            fail .Failed { owner: step.owner.clone(), version: step.version, name: step.name.clone(), line: one.line, error }
         }
-        if s.starts_with(INSERT) {
-            if down { return sql.Db.run(tx, kind, "DELETE FROM $table WHERE version = ?", [params[0].clone()], stmt_id)? }
-            return sql.Db.run(tx, kind, "INSERT INTO $table ${s[INSERT.len()..]}", params, stmt_id)?
-        }
-        sql.Db.run(tx, kind, s, params, stmt_id)?
     }
-    ..
+    if (try record(step, start)) is .Err(e) { fail .Database(e) }
 }
 
-/// `sql.migrate` runs each migration in a transaction. Here, that transaction does not exist.
-priv layer NoTransaction: sql.Db needs { sql.Db } {
-    fn run(_tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
-        sql.Db.run(.Auto, kind, s, params, stmt_id)?
+priv fn record(step: Task, start: Option<i64>) needs { sql.Db } fails { sql.Error } {
+    let owner = sql.text(step.owner)
+    let version = sql.int(step.version ?? 0)
+    match step.act {
+        .Undo => {
+            let _ = sql.exec("DELETE FROM bl_migrations WHERE owner = ? AND version = ?", [owner.clone(), version.clone()])?
+            // Otherwise it would be copied from there again.
+            if step.old { let _ = sql.exec("DELETE FROM ${step.owner}_migrations WHERE version = ?", [version])? }
+        }
+        .Repair => { let _ = sql.exec("UPDATE bl_migrations SET checksum = ? WHERE owner = ? AND version = ?", [sql.text(step.checksum), owner, version])? }
+        .Apply | .Repeat | .Baseline => {
+            let user = if sql.Db.dialect() is .Postgres { "CAST(current_user AS TEXT)" } else { "NULL" }
+            let took = if start is .Some(ms) { "${now()} - $ms" } else { "NULL" }
+            let again = if step.act == .Repeat { " ON CONFLICT (owner, version, name) DO UPDATE SET checksum = excluded.checksum, applied_by = excluded.applied_by, applied_at = excluded.applied_at, duration_ms = excluded.duration_ms" } else { "" }
+            let _ = sql.exec("INSERT INTO bl_migrations (owner, version, name, checksum, applied_by, applied_at, duration_ms) VALUES (?, ?, ?, ?, $user, ${now()}, $took)$again", [owner, version, sql.text(step.name), sql.text(step.checksum)])?
+        }
     }
-    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { 0 }
-    fn commit(_tx_id: u64) fails { sql.Error } {}
-    fn rollback(_tx_id: u64) fails { sql.Error } {}
-    ..
 }

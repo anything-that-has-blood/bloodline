@@ -8,26 +8,34 @@ pub enum CommandError {
     Migration(bl.db.MigrationError)
 }
 
-priv const USAGE: str = "usage: migrate                          applies the pending migrations
-       migrate status                   lists all migrations
-       migrate down <owner> <version>   undoes the migrations of an owner after this version, or all of them with 0"
+priv const USAGE: str = "usage: migrate                              applies the pending migrations
+       migrate info                         lists all migrations
+       migrate validate                     fails unless all migrations are applied and unchanged
+       migrate undo <owner> <version>       undoes the migrations of an owner after this version, or all of them with 0
+       migrate baseline <owner> <version>   records the migrations of an owner up to this version as applied, without running them
+       migrate repair                       accepts the SQL of applied migrations that were changed since"
 
-/// Runs `migrate`, `migrate status` or `migrate down`, if `args` ask for it, and returns whether they did. Call it before
-/// the application starts, and return when it is true:
+/// Runs `migrate` or one of its commands, if `args` ask for it, and returns whether they did. Call it before the
+/// application starts, and return when it is true:
 ///
 ///   if bl.migrate.command(std.os.args(), migrations())? { return }
 ///
 /// It writes what it does to standard output, and the reason of a failure to standard error.
 pub fn command(args: [str], sets: [bl.db.Migrations]) -> bool needs { sql.Db, std.sys.Stdio } fails { CommandError } {
     if args.len() == 0 || args[0] != "migrate" { return false }
-    let done: Result<(), bl.db.MigrationError> = if args.len() == 1 {
-        try { change(sets, .None)? }
-    } else if args.len() == 2 && args[1] == "status" {
-        try { for one in bl.db.status(sets)? { say(line(name_of(one.state), one)) } }
-    } else if args.len() == 4 && args[1] == "down" && is_number(args[3]) {
-        let to = std.num.parse_i64(args[3]) ?? fail usage()
-        try { change(sets, .Some((args[2].clone(), to)))? }
-    } else { fail usage() }
+    let what = if args.len() == 1 { "" } else { args[1].clone() }
+    let done: Result<(), bl.db.MigrationError> = if args.len() == 4 && (what == "undo" || what == "baseline") {
+        let to = number(args[3]) ?? fail usage()
+        try { change(sets, if what == "undo" { .Undo { owner: args[2].clone(), to } } else { .Baseline { owner: args[2].clone(), to } })? }
+    } else if args.len() > 2 { fail usage() } else {
+        match what {
+            "" => try { change(sets, .Up)? }
+            "repair" => try { change(sets, .Repair)? }
+            "info" => try { for one in bl.db.info(sets)? { say("${line(name_of(one.state), one)}${details(one)}") } }
+            "validate" => try { bl.db.validate(sets)?; say("all migrations are applied") }
+            _ => fail usage()
+        }
+    }
     if done is .Err(e) {
         std.sys.Stdio.eprintln("$e")
         fail .Migration(e)
@@ -37,32 +45,53 @@ pub fn command(args: [str], sets: [bl.db.Migrations]) -> bool needs { sql.Db, st
 
 priv fn usage() -> CommandError needs { std.sys.Stdio } { std.sys.Stdio.eprintln(USAGE); .Usage }
 
-priv fn is_number(text: str) -> bool {
-    for b in std.bytes.of_str(text) { if b < 48 || b > 57 { return false } }
-    text != ""
+priv fn number(text: str) -> Option<i64> {
+    for b in std.bytes.of_str(text) { if b < 48 || b > 57 { return .None } }
+    let value: Option<i64> = try { std.num.parse_i64(text)? }
+    value
 }
 
-/// Applies, or undoes down to a version. It says what is different afterwards, also when it failed: a migration without a
-/// transaction divides the work, and what was done before it stays.
-priv fn change(sets: [bl.db.Migrations], down: Option<(str, i64)>) needs { sql.Db, std.sys.Stdio } fails { bl.db.MigrationError } {
-    let before = bl.db.status(sets)?
-    let ran = if down is .Some((owner, to)) { try bl.db.rollback(sets, owner, to) } else { try bl.db.migrate(sets) }
-    let after = if ran is .Err(_) { bl.db.status(sets) ?? before.clone() } else { bl.db.status(sets)? }
+priv enum Change { Up, Undo { owner: str, to: i64 }, Baseline { owner: str, to: i64 }, Repair }
+
+/// Changes something, and says what is different afterwards, also when it failed: a migration without a transaction divides
+/// the work, and what was done before it stays.
+priv fn change(sets: [bl.db.Migrations], what: Change) needs { sql.Db, std.sys.Stdio } fails { bl.db.MigrationError } {
+    let before = bl.db.info(sets)?
+    let ran = match what {
+        .Up => try bl.db.migrate(sets)
+        .Undo { owner, to } => try bl.db.undo(sets, owner, to)
+        .Baseline { owner, to } => try bl.db.baseline(sets, owner, to)
+        .Repair => try bl.db.repair(sets)
+    }
+    let after = if ran is .Err(_) { bl.db.info(sets) ?? before.clone() } else { bl.db.info(sets)? }
+    let did = match what { .Up => "applied", .Undo { .. } => "undone", .Baseline { .. } => "recorded", .Repair => "repaired" }
     let count: u64 = 0
     for old in before {
         for new in after {
-            if old.owner != new.owner || old.version != new.version || old.state == new.state { continue }
-            say(line(if new.state is .Pending { "undone" } else { name_of(new.state) }, new))
+            if old.owner != new.owner || old.version != new.version || old.name != new.name || old.state == new.state { continue }
+            say(line(did, new))
             count += 1
         }
     }
     if ran is .Err(e) { fail e.clone() }
-    let what = if down is .Some(_) { "undone" } else { "applied" }
-    say(if count == 0 { "nothing to do" } else if count == 1 { "1 migration $what" } else { "$count migrations $what" })
+    say(if count == 0 { "nothing to do" } else if count == 1 { "1 migration $did" } else { "$count migrations $did" })
 }
 
 priv fn name_of(state: bl.db.MigrationState) -> str { match state { .Applied => "applied", .Pending => "pending", .Changed => "changed", .Unknown => "unknown" } }
 
-priv fn line(state: str, one: bl.db.MigrationStatus) -> str { "$state  ${one.owner} ${one.version}  ${one.name}" }
+/// `R` stands for a repeatable migration, as in the names of the files.
+priv fn line(state: str, one: bl.db.MigrationInfo) -> str {
+    let version = if one.version is .Some(number) { "$number" } else { "R" }
+    "$state  ${one.owner} $version  ${one.name}"
+}
+
+/// When it was applied, by whom, and how long it took, as far as that is known.
+priv fn details(one: bl.db.MigrationInfo) -> str {
+    let s = ""
+    if one.applied_at is .Some(ms) { s.push("  ${std.time.format_rfc3339(std.time.Timestamp { ns: ms / 1000 * 1_000_000_000 })}") }
+    if one.applied_by is .Some(user) { s.push("  by $user") }
+    if one.duration_ms is .Some(ms) { s.push("  $ms ms") }
+    s
+}
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }

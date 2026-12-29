@@ -13,6 +13,7 @@ priv fn read(files: [(str, str)]) -> str {
                     if m.down is .Some(down) { all.push(" down $down") }
                     all.push(if m.transaction { "; " } else { " alone; " })
                 }
+                for m in set.repeatable { all.push("R ${m.name} ${m.up}${if m.transaction { "; " } else { " alone; " }}") }
                 all
             }
             .Err(e) => "$e"
@@ -40,7 +41,7 @@ test "a file with a wrong name is not passed over" {
 }
 
 test "two files with one version must be the two databases of one migration" {
-    assert read([("1_a.sql", "x"), ("1_b.sql", "x")]) == "1_a.sql and 1_b.sql do not belong together, but have the same version"
+    assert read([("1_a.sql", "x"), ("1_b.sql", "x")]) == "1_a.sql and 1_b.sql do not belong together, but have the same version or name"
     for (one, other) in [("1_a.sql", "1_a.sqlite.sql"), ("1_a.sql", "1_a.postgres.sql"), ("1_a.postgres.sql", "1_b.sqlite.sql"), ("01_a.sqlite.sql", "1_a.sqlite.sql"), ("1_a.sql", "001_a.sql")] {
         assert read([(one.clone(), "x"), (other.clone(), "x")]).contains("do not belong together")
     }
@@ -71,4 +72,24 @@ test "a migration can have files that undo it, and run without a transaction" {
     assert read([("1_a.sql", "x"), ("1_b.down.sql", "y")]).contains("do not belong together")
     assert read([("1_a.sql", "x"), ("1_a.down.sql", "y"), ("1_a.sqlite.down.sql", "z")]).contains("do not belong together")
     assert read([("1_a.down.postgres.sql", "x")]).contains("is not named like")
+}
+
+test "files can be named as in Flyway" {
+    assert read([("V10__later.sql", "c"), ("V2__add_pages.sql", "b"), ("V001__create_notes.sql", "a"), ("U2__add_pages.sql", "u")]) == "1 create notes ${bl.db.Up.Both("a")}; 2 add pages ${bl.db.Up.Both("b")} down ${bl.db.Up.Both("u")}; 10 later ${bl.db.Up.Both("c")}; "
+    assert read([("V1__a.sqlite.sql", "s"), ("V1__a.postgres.sql", "p"), ("U1__a.postgres.sql", "u")]) == "1 a ${bl.db.Up.Each { postgres: "p", sqlite: "s" }} down ${bl.db.Up.Postgres("u")}; "
+    // Both ways to name them can be in one folder.
+    assert read([("001_a.sql", "a"), ("V2__b.sql", "b")]) == "1 a ${bl.db.Up.Both("a")}; 2 b ${bl.db.Up.Both("b")}; "
+    assert read([("001_a.sql", "a"), ("V1__b.sql", "b")]).contains("do not belong together")
+    assert read([("U1__a.sql", "u")]) == "U1__a.sql undoes a migration that has no file"
+}
+
+test "repeatable files come in the order of their names" {
+    assert read([("R__b_view.sql", "b"), ("V1__a.sql", "a"), ("R__a_view.sqlite.sql", "s"), ("R__a_view.postgres.sql", "p"), ("R__c.sql", "-- no transaction\nc")]) == "1 a ${bl.db.Up.Both("a")}; R a view ${bl.db.Up.Each { postgres: "p", sqlite: "s" }}; R b view ${bl.db.Up.Both("b")}; R c ${bl.db.Up.Both("-- no transaction\nc")} alone; "
+    assert read([("R__a.sql", "a"), ("R__a.sqlite.sql", "s")]).contains("do not belong together")
+}
+
+test "a name that is almost right is not passed over" {
+    for bad in ["V1_a.sql", "V__a.sql", "V1__.sql", "V1.sql", "V1.1__a.sql", "V1_1__a.sql", "V0__a.sql", "v1__a.sql", "U__a.sql", "U1__a.down.sql", "V1__a.down.sql", "R_a.sql", "R__.sql", "R1__a.sql", "R__a.down.sql", "V-1__a.sql"] {
+        assert read([(bad.clone(), "x")]).starts_with("$bad is not named like")
+    }
 }

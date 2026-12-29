@@ -1,8 +1,39 @@
 namespace migrations
 
-// docs: migrations-folder
+// docs: migrations-command
 priv fn all() -> Vec<bl.db.Migrations> needs { std.sys.Fs } fails { bl.migrate.FolderError } {
+    [bl.migrate.folder("notes", "migrations")?]
+}
+
+pub fn main() needs { std.sys.Host } fails { sql.Error, bl.migrate.FolderError, bl.migrate.CommandError, bl.db.MigrationError, std.sys.IoError, http.RouteConflict } {
+    let sets = all() catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+    provide { bl.Log.Stderr, sql.sqlite.Open("notes.db", sql.sqlite.OpenOptions {}) } {
+        if bl.migrate.command(std.os.args(), sets)? { return }
+        bl.db.validate(sets) catch { e => { bl.Log.error("$e"); fail e } }
+        provide { App } { bl.server.serve(8080)? }
+    }
+}
+// docs: end
+
+// docs: migrations-user
+priv fn database_url(args: [str]) -> str needs { std.sys.Env } fails { std.sys.IoError } {
+    let app = std.sys.Env.var("DATABASE_URL") ?? fail std.sys.io(.NotFound, "DATABASE_URL")
+    if args.len() > 0 && args[0] == "migrate" { std.sys.Env.var("MIGRATION_DATABASE_URL") ?? app } else { app }
+}
+// docs: end
+
+// docs: migrations-packages
+priv fn with_packages() -> Vec<bl.db.Migrations> needs { std.sys.Fs } fails { bl.migrate.FolderError } {
     [bl.jobs.migrations(), bl.migrate.folder("notes", "migrations")?]
+}
+// docs: end
+
+// docs: migrations-repeatable
+priv fn view() -> bl.db.Repeatable {
+    bl.db.Repeatable {
+        name: "notes view"
+        up: .Both("DROP VIEW IF EXISTS long_notes; CREATE VIEW long_notes AS SELECT id FROM notes WHERE length(body) > 1000")
+    }
 }
 // docs: end
 
@@ -49,17 +80,6 @@ priv fn index() -> bl.db.Migration {
 }
 // docs: end
 
-// docs: migrations-command
-pub fn main() needs { std.sys.Host } fails { sql.Error, bl.migrate.FolderError, bl.migrate.CommandError, bl.db.MigrationError, std.sys.IoError, http.RouteConflict } {
-    let sets = all() catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
-    provide { bl.Log.Stderr, sql.sqlite.Open("notes.db", sql.sqlite.OpenOptions {}) } {
-        if bl.migrate.command(std.os.args(), sets)? { return }
-        bl.db.require(sets) catch { e => { bl.Log.error("$e"); fail e } }
-        provide { App } { bl.server.serve(8080)? }
-    }
-}
-// docs: end
-
 priv layer App: bl.Web needs { sql.Db } {
     fn respond(_req: bl.Req) -> bl.Resp { if (try sql.exec("SELECT 1", [])) is .Ok(_) { bl.Resp.text(200, "ok") } else { bl.recover(.Err(bl.Fail.ServiceUnavailable)) } }
 }
@@ -67,14 +87,22 @@ priv layer App: bl.Web needs { sql.Db } {
 test "the migrations of the folder and of the packages apply together" {
     provide { std.sys.Clock.Live, std.sys.MemFs, sql.sqlite.Memory } {
         std.sys.Fs.make_dir_all("migrations")?
-        std.sys.Fs.write("migrations/001_create_notes.sql", std.slice.to_vec(b"CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL)"))?
-        let sets = all()?
+        std.sys.Fs.write("migrations/V1__create_notes.sql", std.slice.to_vec(b"CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL)"))?
+        let sets = with_packages()?
         sets.push(search())
         sets[1].list.push(tags())
         sets[1].list.push(index())
+        sets[1].repeatable.push(view())
         let _ = bl.db.migrate(sets)?
-        bl.db.require(sets)?
+        bl.db.validate(sets)?
         assert sql.exec("INSERT INTO notes (id, body) VALUES (1, 'milk')", [])? == 1
         assert sql.exec("INSERT INTO pages (body) VALUES ('milk')", [])? == 1
     }
+}
+
+test "only the command migrate uses the URL for migrations" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("DATABASE_URL", "app"), ("MIGRATION_DATABASE_URL", "owner")])?) } {
+        assert database_url([])? == "app" && database_url(["migrate"])? == "owner" && database_url(["migrate", "info"])? == "owner"
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("DATABASE_URL", "app")])?) } { assert database_url(["migrate"])? == "app" }
 }

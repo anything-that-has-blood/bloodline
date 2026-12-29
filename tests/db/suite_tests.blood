@@ -48,6 +48,18 @@ test "migrations can be undone, and run outside of a transaction" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert undoing()? == "" }
 }
 
+test "a database that Bloodline 0.17 migrated goes on with one table for all owners" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert upgrading()? == "" }
+}
+
+test "repeatable migrations, baseline and repair" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert recording()? == "" }
+}
+
+test "SQL is split where a statement ends" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert splitting()? == "" }
+}
+
 test "a test can undo what it did" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert undone()? == "" }
 }

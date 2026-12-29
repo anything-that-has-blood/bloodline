@@ -6,9 +6,9 @@ namespace bl.migrate
 pub enum FolderError {
     /// The folder or a file in it cannot be read as text.
     Unreadable { path: str }
-    /// The name of a file is not like `001_create_notes.sql`, `001_create_notes.postgres.sql` or `001_create_notes.down.sql`.
+    /// The name of a file is not like `V1__create_notes.sql`, `U1__create_notes.sql` or `R__notes_view.sql`.
     Name { file: str }
-    /// Two files have the same version, and are for the same database or have different names.
+    /// Two files have the same version or the same name without one, and are for the same database or have different names.
     Twice { file: str, other: str }
     /// It undoes a migration that has no file.
     NoUp { file: str }
@@ -22,8 +22,8 @@ impl std.Show for FolderError {
     fn show(e: FolderError, mut s: str) {
         s.push(match e {
             .Unreadable { path } => "cannot read $path"
-            .Name { file } => "$file is not named like 001_create_notes.sql, 001_create_notes.postgres.sql or 001_create_notes.down.sql"
-            .Twice { file, other } => "$file and $other do not belong together, but have the same version"
+            .Name { file } => "$file is not named like V1__create_notes.sql, U1__create_notes.sql, R__notes_view.sql or V1__create_notes.postgres.sql"
+            .Twice { file, other } => "$file and $other do not belong together, but have the same version or name"
             .NoUp { file } => "$file undoes a migration that has no file"
             .Transaction { file, other } => "$file starts with \"$MARK\", but $other does not"
             .Empty { path } => "there are no .sql files in $path"
@@ -37,15 +37,19 @@ priv const MARK: str = "-- no transaction"
 @derive(Copy, Eq)
 priv enum For { Both, Postgres, Sqlite }
 
+/// The version of a repeatable migration is 0.
 priv struct File { file: str, version: i64, name: str, of: For, down: bool, text: str }
 
-/// Reads the migrations of `owner` from the `.sql` files in the folder `path`. A file for all databases is named
-/// `001_create_notes.sql`. If they need different SQL, there are two files, `001_create_notes.postgres.sql` and
-/// `001_create_notes.sqlite.sql`. With only one of the two, the migration is only for that database.
+/// Reads the migrations of `owner` from the `.sql` files in the folder `path`:
 ///
-/// The SQL that undoes a migration is in a file whose name ends with `.down.sql`, such as `001_create_notes.down.sql` or
-/// `001_create_notes.postgres.down.sql`. If the first line of its files is `-- no transaction`, a migration runs outside
-/// of a transaction. Files that are hidden or do not end with `.sql` are left out.
+///   V1__create_notes.sql   the migration with version 1
+///   U1__create_notes.sql   undoes it
+///   R__notes_view.sql      a repeatable migration, which runs again each time the file changes, in the order of the names
+///
+/// If the databases need different SQL, there are two files, `V1__create_notes.postgres.sql` and
+/// `V1__create_notes.sqlite.sql`. With only one of the two, the migration is only for that database. If the first line of
+/// its files is `-- no transaction`, a migration runs outside of a transaction. Files that are hidden or do not end with
+/// `.sql` are left out. `001_create_notes.sql` and `001_create_notes.down.sql` are other names for the first two.
 pub fn folder(owner: str, path: str) -> bl.db.Migrations needs { std.sys.Fs } fails { FolderError } {
     let files: Vec<File> = []
     let entries = std.sys.Fs.list(path) ?? fail .Unreadable { path: path.clone() }
@@ -54,19 +58,21 @@ pub fn folder(owner: str, path: str) -> bl.db.Migrations needs { std.sys.Fs } fa
     }
     if files.len() == 0 { fail .Empty { path: path.clone() } }
     // First what applies it, then what undoes it, each with the file for PostgreSQL before the one for SQLite.
-    files.sort_by { a, b => if a.version != b.version { a.version.cmp(b.version) } else if rank(a) != rank(b) { rank(a).cmp(rank(b)) } else { a.file.cmp(b.file) } }
+    files.sort_by { a, b => if a.version != b.version { a.version.cmp(b.version) } else if a.version == 0 && a.name != b.name { a.name.cmp(b.name) } else if rank(a) != rank(b) { rank(a).cmp(rank(b)) } else { a.file.cmp(b.file) } }
     let list: Vec<bl.db.Migration> = []
+    let repeatable: Vec<bl.db.Repeatable> = []
     let start: u64 = 0
     while start < files.len() {
         let end = start + 1
-        while end < files.len() && files[end].version == files[start].version { end += 1 }
-        list.push(migration(files[start..end])?)
+        while end < files.len() && files[end].version == files[start].version && (files[start].version != 0 || files[end].name == files[start].name) { end += 1 }
+        let one = migration(files[start..end])?
+        if one.version == 0 { repeatable.push(bl.db.Repeatable { name: one.name.clone(), up: one.up.clone(), transaction: one.transaction }) } else { list.push(one) }
         start = end
     }
-    bl.db.Migrations { owner: owner.clone(), list }
+    bl.db.Migrations { owner: owner.clone(), list, repeatable }
 }
 
-/// The files of one version.
+/// The files of one version, or of one repeatable migration.
 priv fn migration(files: [File]) -> bl.db.Migration fails { FolderError } {
     let first = files[0]
     let ups: u64 = 0
@@ -109,11 +115,21 @@ priv fn read(path: str, file: str) -> File needs { std.sys.Fs } fails { FolderEr
     let of: For = .Both
     if stem.ends_with(".postgres") { of = .Postgres; stem = stem[0..stem.len() - 9] } else if stem.ends_with(".sqlite") { of = .Sqlite; stem = stem[0..stem.len() - 7] }
     let cut = std.text.find_byte_in(stem, 0, stem.len(), '_')
-    if cut == 0 || cut + 1 >= stem.len() || stem.contains(".") { fail .Name { file: file.clone() } }
-    for b in std.bytes.of_str(stem[0..cut]) { if b < 48 || b > 57 { fail .Name { file: file.clone() } } }
-    let version = std.num.parse_i64(stem[0..cut]) ?? fail .Name { file: file.clone() }
-    if version == 0 { fail .Name { file: file.clone() } }
+    let number = stem[0..cut].clone()
+    let name = cut + 1
+    let repeats = number == "R"
+    if repeats || number.starts_with("V") || number.starts_with("U") {
+        // Two underscores follow, and what a file does is in its first letter only.
+        if down || !stem[cut..].starts_with("__") { fail .Name { file: file.clone() } }
+        down = number.starts_with("U")
+        number = if repeats { "0" } else { number[1..].clone() }
+        name += 1
+    }
+    if number == "" || name >= stem.len() || stem.contains(".") { fail .Name { file: file.clone() } }
+    for b in std.bytes.of_str(number) { if b < 48 || b > 57 { fail .Name { file: file.clone() } } }
+    let version = std.num.parse_i64(number) ?? fail .Name { file: file.clone() }
+    if version == 0 && !repeats { fail .Name { file: file.clone() } }
     let text = std.sys.Fs.read_text("$path/$file") catch { _ => fail .Unreadable { path: "$path/$file" } }
     // Git can check out the same file with other line ends, which must not make it another migration.
-    File { file: file.clone(), version, name: stem[cut + 1..].clone().replace("_", " "), of, down, text: text.replace("\r\n", "\n") }
+    File { file: file.clone(), version, name: stem[name..].clone().replace("_", " "), of, down, text: text.replace("\r\n", "\n") }
 }

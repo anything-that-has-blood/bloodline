@@ -1,6 +1,31 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.17 to 0.18
+
+Version 0.18 records all [migrations](migrations) in one table. Change `tag` to `"v0.18.0"` for all Bloodline packages, and run `blood pkg lock`.
+
+Rename what your application uses:
+
+| Until 0.17 | From 0.18 |
+|---|---|
+| `bl.db.status` | `bl.db.info` |
+| `bl.db.require` | `bl.db.validate` |
+| `bl.db.rollback` | `bl.db.undo` |
+| `bl.db.MigrationStatus` | `bl.db.MigrationInfo` |
+| `migrate status` | `migrate info` |
+| `migrate down` | `migrate undo` |
+
+If you match on the errors `.Failed`, `.NoSql` or `.Pending`, `version` is now an `Option<i64>`. The names of your SQL files can stay.
+
+Existing databases need no work. The first migration that runs creates the table `bl_migrations` and copies the history from the tables `<owner>_migrations`. The old tables stay, so instances with version 0.17 can keep running during the deployment. After all instances run 0.18, you can drop them with a migration:
+
+```text
+DROP TABLE notes_migrations;
+```
+
+An owner can no longer be named `bl`.
+
 ## From 0.16 to 0.17
 
 Change `tag` to `"v0.17.0"` for all Bloodline packages, and run `blood pkg lock`.

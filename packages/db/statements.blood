@@ -1,0 +1,180 @@
+/// Splits SQL into statements, because a database runs one at a time.
+namespace bl.db
+
+/// One statement, and the line of the SQL that it starts in.
+@derive(Eq, Show)
+priv struct Statement { sql: str, line: u64 }
+
+/// Why SQL cannot be split, or must not run.
+priv struct Broken { reason: str }
+
+/// The statements of `script`, without empty ones. It knows quotes, comments, and the bodies of functions and triggers,
+/// which contain `;` themselves. It fails with the reason when a quote or comment does not end, and when a statement
+/// would end or begin the transaction that the migration runs in.
+priv fn statements(script: str, postgres: bool) -> Vec<Statement> fails { Broken } {
+    let bs = std.bytes.of_str(script)
+    let n = script.len()
+    let all: Vec<Statement> = []
+    let i: u64 = if script.starts_with("\u{feff}") { 3 } else { 0 }
+    let at: Option<u64> = .None
+    let words = Words.new(postgres)
+    while i < n {
+        let b = bs[i]
+        if b == 32 || (b >= 9 && b <= 13) { i += 1; continue }
+        if (b == 45 && i + 1 < n && bs[i + 1] == 45) || (b == 47 && i + 1 < n && bs[i + 1] == 42) {
+            i = if b == 45 { line_comment(script, i)? } else { block_comment(script, i, postgres)? }
+            continue
+        }
+        if b == 59 && !words.body {
+            if at is .Some(start) { all.push(Statement { sql: script[start..i].clone(), line: line_of(script, start) }) }
+            at = .None
+            words = Words.new(postgres)
+            i += 1
+            continue
+        }
+        if at is .None { at = .Some(i) }
+        if is_word(b) && b != 36 {
+            let start = i
+            while i < n && is_word(bs[i]) { i += 1 }
+            let word = std.text.ascii_upper_str(script[start..i].clone())
+            // PostgreSQL's E'...' is the only string in which a backslash hides the quote after it.
+            if postgres && word == "E" && i < n && bs[i] == 39 { i = quote(script, i, 39, true)? }
+            Words.word(mut words, word)
+            if words.count <= 2 && Words.ends_transaction(words) { fail Broken { reason: "line ${line_of(script, start)} contains ${words.first}, but it runs in a transaction already. Remove it" } }
+        } else if b == 39 || b == 34 || (!postgres && b == 96) {
+            i = quote(script, i, b, false)?
+            Words.other(mut words, b)
+        } else if !postgres && b == 91 {
+            i = quote(script, i, 93, false)?
+            Words.other(mut words, b)
+        } else if postgres && b == 36 && dollar(script, i) is .Some(tag) {
+            let end = std.text.find_sub_in(script, i + tag.len(), n, tag) ?? fail broken(script, i)
+            i = end + tag.len()
+            Words.other(mut words, b)
+        } else {
+            i += 1
+            Words.other(mut words, b)
+        }
+    }
+    if at is .Some(start) { all.push(Statement { sql: std.text.trim_end(script[start..n]), line: line_of(script, start) }) }
+    if words.body { fail Broken { reason: "line ${all[all.len() - 1].line} begins a body that has no END" } }
+    if all.len() == 0 { fail Broken { reason: "it contains no SQL" } }
+    all
+}
+
+/// What the words of a statement say about where it ends: at the first `;`, unless it has a body. That is `BEGIN ...; END`
+/// of a trigger in SQLite, and `BEGIN ATOMIC ...; END` of a function in PostgreSQL. The body ends with the first `END`
+/// that a statement could start with, as that of a `CASE` never does.
+priv struct Words {
+    postgres: bool
+    count: u64
+    first: str
+    last: str
+    trigger: bool
+    /// 0 before `ON`, 1 after it, and 2 after the name of the table, from where on `BEGIN` is not a name.
+    on: u8
+    /// Open brackets and `CASE`s, in which `BEGIN` does not start the body.
+    depth: u64
+    body: bool
+    /// Within a body, whether the next word starts a statement.
+    fresh: bool
+}
+
+priv fn Words.new(postgres: bool) -> Words {
+    Words { postgres, count: 0, first: "", last: "", trigger: false, on: 0, depth: 0, body: false, fresh: false }
+}
+
+priv fn Words.word(mut w: Words, word: str) {
+    w.count += 1
+    if w.count == 1 { w.first = word.clone() }
+    if w.body {
+        if w.fresh && word == "END" { w.body = false; w.trigger = false }
+        w.fresh = false
+    } else if w.postgres {
+        if w.first == "CREATE" && w.last == "BEGIN" && word == "ATOMIC" { w.body = true; w.fresh = true }
+    } else if w.trigger {
+        if w.last == "." {} else if w.on == 0 { if word == "ON" { w.on = 1 } }
+        else if w.on == 1 { w.on = 2 }
+        else if word == "CASE" { w.depth += 1 }
+        else if word == "END" && w.depth > 0 { w.depth -= 1 }
+        else if word == "BEGIN" && w.depth == 0 { w.body = true; w.fresh = true }
+    } else if word == "TRIGGER" && w.first == "CREATE" && (w.count == 2 || (w.count == 3 && (w.last == "TEMP" || w.last == "TEMPORARY"))) {
+        w.trigger = true
+    }
+    w.last = word.clone()
+}
+
+/// Anything that is not a word, a space or a comment, by its first byte.
+priv fn Words.other(mut w: Words, b: u8) {
+    if w.body { w.fresh = b == 59 }
+    else if w.trigger {
+        if b == 40 { w.depth += 1 }
+        if b == 41 && w.depth > 0 { w.depth -= 1 }
+        // The name of the table can be quoted.
+        if w.on == 1 && (b == 34 || b == 39 || b == 96 || b == 91) { w.on = 2 }
+    }
+    w.last = if b == 46 { "." } else { "" }
+}
+
+priv fn Words.ends_transaction(w: Words) -> bool {
+    if w.count == 2 { return w.first == "PREPARE" && w.last == "TRANSACTION" }
+    ["BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE"].any({ word => word == w.first })
+}
+
+/// Letters, digits, `_`, `$` and everything outside of ASCII.
+priv fn is_word(b: u8) -> bool { (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 36 || b >= 128 }
+
+/// The position after the quote that starts at `from`. Two quotes within it stand for one, and are read as the end of one
+/// part and the start of the next.
+priv fn quote(script: str, from: u64, close: u8, backslash: bool) -> u64 fails { Broken } {
+    let bs = std.bytes.of_str(script)
+    let i = from + 1
+    while i < script.len() {
+        if backslash && bs[i] == 92 { i += 2; continue }
+        if bs[i] == close {
+            if backslash && i + 1 < script.len() && bs[i + 1] == close { i += 2; continue }
+            return i + 1
+        }
+        i += 1
+    }
+    fail broken(script, from)
+}
+
+priv fn line_comment(script: str, from: u64) -> u64 fails { Broken } {
+    let end = std.text.find_byte_in(script, from, script.len(), 10)
+    // Some databases end the comment here and others do not, so they would run different SQL.
+    let cr = std.text.find_byte_in(script, from, end, 13)
+    if cr + 1 < end || (cr < end && end == script.len()) { fail Broken { reason: "the comment in line ${line_of(script, from)} contains a carriage return without a new line" } }
+    end
+}
+
+priv fn block_comment(script: str, from: u64, nested: bool) -> u64 fails { Broken } {
+    let bs = std.bytes.of_str(script)
+    let depth: u64 = 1
+    let i = from + 2
+    while i + 1 < script.len() {
+        if bs[i] == 42 && bs[i + 1] == 47 {
+            depth -= 1
+            i += 2
+            if depth == 0 { return i }
+        } else if nested && bs[i] == 47 && bs[i + 1] == 42 { depth += 1; i += 2 } else { i += 1 }
+    }
+    fail broken(script, from)
+}
+
+/// `$$` or `$name$`, which starts a string in PostgreSQL. `$1` does not.
+priv fn dollar(script: str, from: u64) -> Option<str> {
+    let bs = std.bytes.of_str(script)
+    let i = from + 1
+    while i < script.len() && is_word(bs[i]) && bs[i] != 36 { i += 1 }
+    if i >= script.len() || bs[i] != 36 || (bs[from + 1] >= 48 && bs[from + 1] <= 57) { return .None }
+    .Some(script[from..i + 1].clone())
+}
+
+priv fn broken(script: str, from: u64) -> Broken { Broken { reason: "the quote or comment that starts in line ${line_of(script, from)} does not end" } }
+
+priv fn line_of(script: str, at: u64) -> u64 {
+    let line: u64 = 1
+    for b in std.bytes.of_str(script[0..at]) { if b == 10 { line += 1 } }
+    line
+}

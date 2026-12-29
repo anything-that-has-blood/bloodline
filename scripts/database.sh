@@ -40,16 +40,33 @@ for db in "$url" "$tmp/m.db"; do
     grep -q "is not applied yet" "$tmp/command.out" || fail "a database without tables: the reason"
     run migrate && grep -q "^applied  trial 2  create pages$" "$tmp/command.out" || fail "migrate"
     run migrate && [ "$(cat "$tmp/command.out")" = "nothing to do" ] || fail "migrate twice"
-    run migrate status && ! grep -qv "^applied  " "$tmp/command.out" || fail "migrate status"
+    run migrate info && ! grep -qv "^applied  " "$tmp/command.out" || fail "migrate info"
     run require || fail "a database with all tables was refused"
-    run migrate down trial 1 && grep -q "^3 migrations undone$" "$tmp/command.out" && grep -q "^undone  trial 2  create pages$" "$tmp/command.out" || fail "migrate down"
-    run migrate down trial 0 && fail "a migration without a way back was undone"
+    run migrate undo trial 1 && grep -q "^4 migrations undone$" "$tmp/command.out" && grep -q "^undone  trial 2  create pages$" "$tmp/command.out" || fail "migrate undo"
+    run migrate undo trial 0 && fail "a migration without a way back was undone"
     grep -q "cannot be undone" "$tmp/command.out" || fail "a migration without a way back: the reason"
-    run migrate && grep -q "^3 migrations applied$" "$tmp/command.out" || fail "migrate after migrate down"
+    run migrate && grep -q "^4 migrations applied$" "$tmp/command.out" || fail "migrate after migrate undo"
+    run migrate validate || fail "migrate validate"
 done
 "$migrate" "$tmp/m.db" tests/migrate/sql embed > "$tmp/embedded.blood" || fail "SQL files as code: other migrations"
 cmp "$tmp/embedded.blood" tests/migrate/embedded.blood || fail "SQL files as code: run migratetrial with embed, and keep its output"
 echo "ok: the migrate command, on both databases, and SQL files as code"
+
+# The tables belong to one user, and the application runs as another one that cannot change them, as in the docs.
+sql() { "$bin/psql" -qtA -h 127.0.0.1 -p "$port" -v ON_ERROR_STOP=1 "$@"; }
+sql -U postgres -c "CREATE ROLE notes_owner LOGIN" -c "CREATE ROLE notes_app LOGIN" -c "CREATE DATABASE notes OWNER notes_owner"
+sql -U postgres -d notes -c "REVOKE CREATE ON SCHEMA public FROM PUBLIC" -c "GRANT CREATE ON SCHEMA public TO notes_owner"
+sql -U notes_owner -d notes -c "ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO notes_app" -c "ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO notes_app"
+as() { "$migrate" "postgres://$1@127.0.0.1:$port/notes?sslmode=disable" tests/migrate/sql "${@:2}" > "$tmp/users.out" 2>&1; }
+as notes_app migrate && fail "a user without the right to create tables created them"
+as notes_owner migrate || fail "the user for migrations"
+as notes_app require || fail "the application checks its migrations as another user"
+as notes_app migrate info && grep -q "  by notes_owner  " "$tmp/users.out" || fail "the user who applied a migration"
+as notes_app migrate && [ "$(cat "$tmp/users.out")" = "nothing to do" ] || fail "migrate as the application, with nothing to do"
+as notes_app migrate undo trial 4 && fail "the application undid a migration"
+sql -U notes_app -d notes -c "INSERT INTO trial_pages (body) VALUES ('by the application')" || fail "the application writes to its tables"
+sql -U notes_app -d notes -c "DROP TABLE trial_pages" 2>/dev/null && fail "the application dropped a table"
+echo "ok: one user migrates, and the application runs as another one"
 
 # One process migrates at a time, and the others wait for it. One migration builds an index concurrently, for which
 # PostgreSQL waits until all older transactions have ended, so nobody may wait inside of one.

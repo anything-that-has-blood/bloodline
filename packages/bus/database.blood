@@ -88,7 +88,7 @@ priv fn nothing() -> Option<Reading> { .None }
 /// The message of the database does not say what to do when the table is missing.
 priv fn reason(e: sql.Error) -> TransportError needs { sql.Db } {
     if e is .Connection | .Timeout | .Busy { return .Database(e) }
-    if (try bl.db.require([migrations()])) is .Err(.Pending { .. }) { .NoTable } else { .Database(e) }
+    if (try bl.db.validate([migrations()])) is .Err(.Pending { .. }) { .NoTable } else { .Database(e) }
 }
 
 @derive(Copy)

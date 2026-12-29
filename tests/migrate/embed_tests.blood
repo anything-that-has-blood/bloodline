@@ -9,6 +9,7 @@ test "embed writes every kind of migration, with what is special in a string esc
             bl.db.Migration { version: 2, name: "each", up: .Each { postgres: "p", sqlite: "s" }, transaction: false }
             bl.db.Migration { version: 3, name: "one", up: .Postgres("p") }
         ]
+        repeatable: [bl.db.Repeatable { name: "view", up: .Both("v") }]
     }
     let code = bl.migrate.embed(set, "app.embedded")
     assert code.contains("\nnamespace app.embedded\n") && code.contains("owner: \"app\"")
@@ -16,5 +17,6 @@ test "embed writes every kind of migration, with what is special in a string esc
     assert code.contains("down: .Some(.Sqlite(\"s\"))")
     assert code.contains("up: .Each { postgres: \"p\", sqlite: \"s\" }\n                transaction: false\n")
     assert code.contains("up: .Postgres(\"p\")\n            }")
+    assert code.contains("        ]\n        repeatable: [\n            bl.db.Repeatable {\n                name: \"view\"\n                up: .Both(\"v\")\n            }\n        ]\n")
     assert code.split("down: ").len() == 2 && code.split("transaction: ").len() == 2
 }

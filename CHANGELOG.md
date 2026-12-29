@@ -4,6 +4,23 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- Migrations as in Flyway: SQL files named `V1__create_notes.sql`, `U1__create_notes.sql` to undo and `R__notes_view.sql` for repeatable migrations, which run again each time the file changes. The earlier names keep working. See [Migrations](https://anything-that-has-blood.github.io/bloodline/migrations).
+- `migrate info` shows when each migration was applied, by which user of the database, and how long it took.
+- `migrate baseline` starts with a database whose tables exist already, and `migrate repair` accepts the current SQL of a changed migration. `migrate validate` fails unless everything is applied.
+- A failed migration names the line of the statement that failed. SQL that cannot run, for example because a quote does not end, is refused before anything runs.
+- The documentation shows how to run migrations as [a separate database user](https://anything-that-has-blood.github.io/bloodline/migrations#a-separate-database-user), so that the application cannot change its tables.
+
+### Changed
+
+- All migrations are recorded in one table, `bl_migrations`, instead of one table for each package. The existing history is copied, and nothing runs twice. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-17-to-0-18).
+- The functions have the names of the commands: `bl.db.info` replaces `status`, `bl.db.validate` replaces `require`, and `bl.db.undo` replaces `rollback`.
+- The commands `migrate status` and `migrate down` are now `migrate info` and `migrate undo`.
+- `version` is an `Option<i64>` in `bl.db.MigrationInfo`, which was `MigrationStatus`, and in the errors `.Failed`, `.NoSql` and `.Pending`.
+
 ## 0.17.0 - 2026-12-29
 
 ### Added
@@ -52,7 +69,7 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - A migration can have different SQL for PostgreSQL and SQLite, or be for one of them only. See [SQL for each database](https://anything-that-has-blood.github.io/bloodline/migrations#sql-for-each-database).
 - Migrations can be undone with `down` and `bl.db.rollback`. See [Undoing migrations](https://anything-that-has-blood.github.io/bloodline/migrations#undoing-migrations).
 - Migrations can run without a transaction, for example for `CREATE INDEX CONCURRENTLY`. See [Migrations without a transaction](https://anything-that-has-blood.github.io/bloodline/migrations#migrations-without-a-transaction).
-- `bl.migrate`, a new package, reads migrations from SQL files or compiles them into the program, and adds the commands `migrate`, `migrate status` and `migrate down` to an application. See [Migrations](https://anything-that-has-blood.github.io/bloodline/migrations#sql-files).
+- `bl.migrate`, a new package, reads migrations from SQL files or compiles them into the program, and adds the commands `migrate`, `migrate status` and `migrate down` to an application. See [Migrations](https://anything-that-has-blood.github.io/bloodline/migrations#file-names).
 - `bl.db.status` lists all migrations and their state. `bl.db.require` fails if one is missing.
 - `bl.bus` says in the log when its table is missing.
 

@@ -29,6 +29,18 @@ pub fn migrations() -> bl.db.Migrations {
                 up: .Both("INSERT INTO trial_pages (body) VALUES ('\"quoted\" \\ $$name $${n}\ttab');\n")
                 down: .Some(.Both("DELETE FROM trial_pages;\n"))
             }
+            bl.db.Migration {
+                version: 5
+                name: "page sizes"
+                up: .Both("ALTER TABLE trial_pages ADD COLUMN size BIGINT;\n")
+                down: .Some(.Both("ALTER TABLE trial_pages DROP COLUMN size;\n"))
+            }
+        ]
+        repeatable: [
+            bl.db.Repeatable {
+                name: "page count"
+                up: .Both("-- It is replaced each time this file changes.\nDROP VIEW IF EXISTS trial_page_count;\nCREATE VIEW trial_page_count AS SELECT count(*) AS pages FROM trial_notes_all;\n")
+            }
         ]
     }
 }
