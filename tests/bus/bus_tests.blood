@@ -147,3 +147,14 @@ test "bl.bus.a queue carries messages between the threads of a process" {
         assert Heard.all().split(" ").len() == 50
     }
 }
+
+test "bl.bus.a statement sends its message, and refuses one without a topic" {
+    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.bus.migrations()])?
+        let _ = bl.bus.sending(message("x"), 5).exec()?
+        assert (try bl.bus.sending(bl.bus.Message { topic: "" }, 5).exec()) == .Err(.Usage)
+        let sent: Option<()> = try bl.bus.send_on_commit(bl.bus.Message { topic: "" })
+        assert sent is .None
+        assert sql.scalar<str>("SELECT max(topic || data || sent_ms) || '/' || count(*) FROM bl_bus", [])? == "ax5/1"
+    }
+}

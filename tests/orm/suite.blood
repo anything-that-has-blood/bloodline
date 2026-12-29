@@ -165,6 +165,9 @@ fn json(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "sorted by json", list(bl.orm.from<Item>().order(i.details.int("size.w").desc()).all()?.map { x => x.id }), "3 2 1")
     same(mut c, "a bad path", result(try found(i.details.text("a'b").is("x"))), "Error.Usage")
     same(mut c, "whole json is not compared", result(try found(i.details.is(red.details))), "Error.Usage")
+    let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (4, '{\"color\": 5}', NULL)", [])?
+    same(mut c, "json that does not fit", result(try bl.orm.from<Item>().filter(i.id.is(4)).all()), "Error.Decode")
+    let _ = bl.orm.delete<Item>().filter(i.id.is(4)).run()?
     let changed = bl.orm.update<Item>().set(i.more, .Some(bl.orm.Json { value: Size { w: 1 } })).filter(i.id.is(1)).rows()?
     same(mut c, "json is replaced", std.text.show(changed[0].more), "Option.Some { value: Json { value: Size { w: 1 } } }")
 }

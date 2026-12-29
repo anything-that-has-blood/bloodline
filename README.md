@@ -84,7 +84,7 @@ CI also measures which lines the tests run, with [Bloodwork](https://github.com/
 
 ```sh
 bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/orm packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt \
-    --exclude packages/core/bench.blood --exclude packages/server/bench.blood
+    --exclude packages/core/bench.blood --exclude packages/server/bench.blood --exclude packages/orm/derive.blood
 ```
 
 Build the documentation and serve it at `http://127.0.0.1:8090`:

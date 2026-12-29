@@ -25,7 +25,8 @@ jobs:
       - name: Check and test
         run: sh scripts/check.sh tests
 
-      # Bloodwork is pinned to a commit, and built from source.
+      # Bloodwork is pinned to a commit, and built from source. The derive of bl.orm runs in the compiler, where
+      # nothing can be counted.
       - name: Measure coverage
         env:
           BLOODWORK_COMMIT: f600c53e6798f55d6eb96d93033f19b14bdd8547
@@ -35,7 +36,7 @@ jobs:
           git -C "$RUNNER_TEMP/bloodwork" checkout -q FETCH_HEAD
           (cd "$RUNNER_TEMP/bloodwork" && blood build bloodwork.main --release -o bloodwork)
           mkdir "$RUNNER_TEMP/badges"
-          "$RUNNER_TEMP/bloodwork/bloodwork" packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/orm packages/mcp packages/jobs --exclude packages/core/bench.blood --exclude packages/server/bench.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
+          "$RUNNER_TEMP/bloodwork/bloodwork" packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/orm packages/mcp packages/jobs --exclude packages/core/bench.blood --exclude packages/server/bench.blood --exclude packages/orm/derive.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
