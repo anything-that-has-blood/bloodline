@@ -33,7 +33,8 @@ priv fn push_rest<M>(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, s: Sel
         // PostgreSQL sorts empty values as the largest. SQLite would sort them as the smallest.
         if s.order[i].at.optional && d is .Sqlite { b.lit(if s.order[i].down { " NULLS FIRST" } else { " NULLS LAST" }) }
     }
-    if s.most is .Some(n) { b.lit(" LIMIT "); b.push_val(sql.int(n)) } else if s.skip > 0 && d is .Sqlite { b.lit(" LIMIT -1") }
+    // As a number in the statement, so that PostgreSQL knows how few rows it needs when it plans.
+    if s.most is .Some(n) { b.lit(" LIMIT "); b.lit("${std.num.max<i64>(n, 0)}") } else if s.skip > 0 && d is .Sqlite { b.lit(" LIMIT -1") }
     if s.skip > 0 { b.lit(" OFFSET "); b.push_val(sql.int(s.skip)) }
 }
 
@@ -41,9 +42,7 @@ priv fn select<M: Model>(s: Select<M>, d: sql.Dialect) -> sql.Query {
     let b = sql.begin(16, 64)
     b.lit("SELECT ")
     push_columns(mut b, "", Model.names<M>())
-    b.lit(" FROM ")
-    b.push_query(sql.internal.table_ident(Model.table<M>()))
-    push_where(mut b, d, "", s.filter)
+    push_from(mut b, d, "", Model.table<M>(), Model.names<M>(), s.filter)
     push_rest(mut b, d, "", s)
     b.finish()
 }
@@ -63,9 +62,8 @@ pub fn Select.first<M: Model + sql.Row>(s: Select<M>) -> Option<M> needs { sql.D
 /// How many rows match. It takes no notice of `limit` and `skip`.
 pub fn Select.count<M: Model>(s: Select<M>) -> i64 needs { sql.Db } fails { sql.Error } {
     let b = sql.begin(8, 32)
-    b.lit("SELECT count(*) FROM ")
-    b.push_query(sql.internal.table_ident(Model.table<M>()))
-    push_where(mut b, sql.Db.dialect(), "", s.filter)
+    b.lit("SELECT count(*)")
+    push_from(mut b, sql.Db.dialect(), "", Model.table<M>(), Model.names<M>(), s.filter)
     b.finish().scalar<i64>()?
 }
 

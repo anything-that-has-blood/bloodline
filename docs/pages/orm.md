@@ -1,13 +1,19 @@
-title: Models and queries
-lead: Read and write the tables of your application with typed queries, joins and hooks, on PostgreSQL and SQLite.
+title: ORM
+lead: Read and write the tables of your application through typed models with `bl.orm`, on PostgreSQL and SQLite.
 
-`bl.orm` turns a struct into a table. The compiler checks the names, the types and the table of every column, and a query returns the same rows on both databases.
+`bl.orm` turns a struct into a table. The compiler checks the names, types and tables of the columns, and a query returns the same rows on both databases.
 
-It does not hide the database. A query runs when you call a function that returns its rows, never because you read a field. Relations are not loaded unless you ask for them, and the package never changes your schema. SQL and `bl.orm` work side by side, also in the same transaction.
+It does not hide the database. A query runs when you call a function that returns its rows, never because you read a field. The package does not change your schema, and you can mix it with SQL, also in the same transaction.
+
+| To | Read |
+|---|---|
+| filter, sort, join, search in JSON, or go through a large table | [Queries](orm-queries) |
+| insert, update, delete, write in batches, or handle conflicts | [Writes](orm-writes) |
+| react to changes, or push them to the browser | [Hooks and live updates](orm-hooks) |
 
 ## Installation
 
-`bl.orm` is a separate package, available from version 0.17.0:
+`bl.orm` is a separate package, available from version 0.17.0. Add it to your `package.blood`, next to [`bl.db`](database#installation), `sql` and a database client:
 
 ```text package.blood
 Dep {
@@ -21,7 +27,25 @@ Dep {
 }
 ```
 
-It works with every `sql.Db` for PostgreSQL or SQLite. See [Databases](database) for how to provide one.
+## Quick Start
+
+This is a complete application with one table and two routes. It creates `app.db` and its table when it starts:
+
+```blood orm-start
+```
+
+Create a task and list the open ones:
+
+```sh
+curl -X POST -d '{"title":"Buy milk"}' http://127.0.0.1:8080/tasks
+curl http://127.0.0.1:8080/tasks
+```
+
+```json
+[{"id":1,"title":"Buy milk","done":false}]
+```
+
+For PostgreSQL, change only the client in `main`. See [Databases](database#postgresql).
 
 ## Defining Models
 
@@ -33,154 +57,66 @@ Derive `bl.orm.Model` for a struct with one field for each column:
 | Annotation | On | Description |
 |---|---|---|
 | `table` | the struct | the name of the table. Required |
-| `hooks: true` | the struct | runs your [hooks](orm#hooks) for every row that is written |
+| `hooks: true` | the struct | runs your [hooks](orm-hooks) for every row that is written |
 | `key: true` | a field | part of the primary key. At least one field needs it |
 | `generated: true` | a field | the database makes the value. Inserts leave it out |
 | `column` | a field | the name of the column, if it differs from the name of the field |
 
-A column that can be `NULL` is an `Option`. A column that contains JSON is a `bl.orm.Json<T>`.
+The derive adds `Note.c()`, which returns the columns for use in queries. It also implements `sql.Row`, so `sql.query_as<Note>` works too.
 
-The derive also adds `Note.c()`, which returns the columns for use in queries, and `sql.Row`, so `sql.query_as<Note>` works too.
+### Column Types
 
-Create the tables with [migrations](migrations):
+| Field | PostgreSQL | SQLite |
+|---|---|---|
+| `i64` | `BIGINT` | `BIGINT`, or `INTEGER` for a primary key |
+| `f64` | `DOUBLE PRECISION` | `REAL` |
+| `bool` | `BOOLEAN` | `BOOLEAN` |
+| `str` | `TEXT` | `TEXT` |
+| `Option<T>` | a column without `NOT NULL` | a column without `NOT NULL` |
+| `bl.orm.Json<T>` | `JSONB` | `TEXT` |
 
-```blood orm-migrations
+`Json<T>` stores any type that implements `std.Json`. In the JSON of your API, it appears as the value itself.
+
+### Creating the Tables
+
+Write the tables as [migrations](migrations). This one belongs to the models above:
+
+```blood orm-model-migrations
 ```
 
-## Reading Rows
+## Using SQL
 
-`bl.orm.from` starts a query, and `all` runs it:
+Use SQL for joins of more than two tables, aggregates and reports. `sql.query_as` reads the rows into any struct with `@derive(sql.Row)`. Models, SQL and [transactions](orm-writes#transactions) use the same `sql.Db`.
 
-```blood orm-read
-```
+## Performance
 
-| Function | Returns |
-|---|---|
-| `all()` | every row, as a `Vec` |
-| `first()` | the first row, or `None` |
-| `count()` | the number of rows that match, regardless of `limit` and `skip` |
-| `each(batch)` | nothing. Runs a block for [every row](orm#many-rows) |
+Statements are prepared once per connection and reused. Compared with the same statement written by hand, on an M4 Pro with a local database:
 
-### Conditions
+| | PostgreSQL | SQLite |
+|---|---|---|
+| one row | 49 µs instead of 48 | 3.3 µs instead of 1.7 |
+| 50 rows | the same | the same |
+| a sorted join, 50 rows of 20,000 | 92 µs instead of 91 | 36 µs instead of 1,614 |
+| `one_of` with 100 ids | the same | 43 µs instead of 10,016 |
+| `upsert_all` with 1,000 rows | 2.1 ms instead of 24.6 for single statements | 1.2 ms instead of 2.2 |
 
-Several calls of `filter` all have to match. Use `any_of`, `all_of` and `not` for other combinations:
+Blood's SQLite does not use an index for `IN`, and sorts a whole join before it applies `LIMIT`. `bl.orm` writes these statements in a form that avoids both.
 
-```blood orm-conditions
-```
-
-| Condition | Matches |
-|---|---|
-| `is`, `is_not` | equal and different values |
-| `above`, `at_least`, `below`, `at_most` | larger and smaller values |
-| `one_of` | any value of a list |
-| `contains`, `starts_with` | part of a text. Upper and lower case differ, and there are no wildcards |
-
-A column of another table, or a value of another type, does not compile. Values are always sent separately from the SQL, so they cannot change the statement.
-
-Missing values behave as in Blood, not as in SQL:
-
-- `is(.None)` finds rows without a value.
-- `is_not(.Some("a"))` and `not` include rows without a value.
-- `asc` sorts them last, and `desc` first, on both databases.
-
-`filled()` turns an optional column into one that always has a value, for example to compare it without `.Some`.
-
-## Joins
-
-`join` returns each row together with the matching rows of another table, as a `Pair` with `first` and `second`:
-
-```blood orm-join
-```
-
-`left_join` keeps the rows that have no match. Its `second` is an `Option`. Conditions before the join are about the first table, conditions after it about the second.
-
-To load the rows that belong to several others, use `children`. It runs one query for every 500 ids, and returns the rows in the order of the ids:
-
-```blood orm-children
-```
-
-For joins of more than two tables, aggregates and reports, write SQL and read it with `sql.query_as`.
-
-## JSON
-
-`bl.orm.Json<T>` stores any type with `std.Json` in a `JSONB` column on PostgreSQL and in a `TEXT` column on SQLite. In the JSON of your API, it appears as the value itself.
-
-Filter and sort by the fields inside it with `text`, `int`, `real` and `bool`. Separate nested fields with a dot, as in `int("size.width")`:
-
-```blood orm-json
-```
-
-The compiler does not check these paths. A field that is absent, or that has another type, counts as a missing value.
-
-`set` replaces the whole value. If you often filter by a field, store it in a column of its own with an index, because a condition on JSON reads every row that the other conditions leave.
-
-## Many Rows
-
-`all` keeps the whole result in memory. `each` reads the table in batches and runs a block for every row:
-
-```blood orm-each
-```
-
-- Rows arrive in the order of the primary key. Every batch is a query that continues after the last row, so later batches are as fast as the first one.
-- No connection or transaction is held between batches.
-- Rows that are added or removed in the meantime may or may not be included.
-- `each` cannot be combined with `order`, `limit` or `skip`.
-
-## Writing Rows
-
-```blood orm-write
-```
-
-| Function | Description |
-|---|---|
-| `insert(row)` | adds a row and returns it with its generated values |
-| `insert_all(rows)` | adds all rows or none |
-| `insert_if_new(row)` | adds a row, or returns `None` if it violates a unique constraint |
-| `upsert(row)` | adds a row, or replaces the one with the same primary key |
-| `save(row)` | replaces the row with the same primary key, or returns `None` if there is none |
-| `update<M>()` | changes columns of all rows that match |
-| `delete<M>()` | removes all rows that match |
-
-`run()` returns the number of rows, and `rows()` the rows themselves. An update or delete without a filter fails with `sql.Error.Usage`. If you want to change the whole table, call `everything()`.
-
-`save` writes every field and overwrites what other requests have changed since you read the row. Use `update` to change single columns, and `add` for counters.
-
-To combine several writes, use a transaction as with SQL: `sql.tx_write` and `provide { sql.InTx(t.id()) }`.
-
-## Hooks
-
-A model with `hooks: true` implements `bl.orm.Hooks`. `changed` is called for each row that is added, changed or removed, and returns further statements:
-
-```blood orm-hooks
-```
-
-The statements run in the same transaction as the write. If one of them fails, or `changed` itself fails, the write is undone and returns the error.
-
-A hook cannot do anything else: it has no access to the database, the network or the clock. To send an email or call another service, return a statement that stores the work, and do it after the commit.
-
-`bl.orm.adding(row)` returns the statement that inserts a row, for example into a table that records changes. The hooks of other models do not run for these statements.
-
-> Hooks only see writes that go through `bl.orm`. They do not run for SQL statements, for other programs, or for rows that the database removes because of `ON DELETE CASCADE`.
-
-### Live Updates
-
-The hook above sends a message with [`bl.bus`](bus) for each change. `bl.bus.sending` returns the statement for it, so the message goes out when the transaction commits, and never if it is rolled back.
-
-With `bl.bus.ToLive`, the messages reach the browsers that listen to the topic `notes`, on all [processes](processes). See [Live updates across processes](bus#live-updates-across-processes). To react on the server, implement a [listener](bus#your-own-messages).
-
-A bulk update with hooks sends one message for each row. If thousands of rows change at once, send a single message yourself instead.
+- Create an index for the columns that you filter, sort and join by.
+- With SQLite, declare a numeric key as `INTEGER PRIMARY KEY`. Reading rows in the order of the key is then about 7 times as fast as with `BIGINT PRIMARY KEY`.
+- [`bl.db.Watch`](diagnostics) logs slow statements and queries in a loop.
 
 ## Testing
 
-Use an SQLite database in memory. `bl.bus.deliver` passes on the messages that the hooks have sent:
+Use an SQLite database in memory. Each test has its own:
 
-```blood orm-test
+```blood orm-start-test
 ```
+
+The package does not compare your models with the tables. A model that does not match its table fails when a query runs, so read and write each model in a test.
 
 ## Limitations
 
 - MySQL is not supported, because Blood has no client for it.
-- Conditions cannot search inside JSON arrays.
-- PostgreSQL sorts text by the language settings of the database, and SQLite by the bytes. The order of text can therefore differ between them.
-- The package does not compare models with the tables. A model that does not match its table fails when a query runs, so cover each model with a test.
-- With hooks, `upsert` on a row that several requests add and remove at the same moment can fail with `sql.Error.Busy`.
+- PostgreSQL sorts text by the language settings of the database, and SQLite by the bytes. The order of text can therefore differ.
+- A model that is `priv` can only be used in its own file, because its columns are private too.

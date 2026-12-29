@@ -1,4 +1,4 @@
-namespace orm
+namespace ormqueries
 
 // docs: orm-model
 @derive(bl.orm.Model, std.Json)
@@ -9,7 +9,7 @@ struct User {
 }
 
 @derive(bl.orm.Model, std.Json)
-@bl.orm.Model(table: "notes", hooks: true)
+@bl.orm.Model(table: "notes")
 struct Note {
     @bl.orm.Model(key: true, generated: true) id: i64
     user_id: i64
@@ -19,12 +19,12 @@ struct Note {
     details: bl.orm.Json<Details>
 }
 
-/// Kept as JSON in one column.
+/// Stored as JSON in one column.
 @derive(std.Json)
 struct Details { color: Option<str>, pages: i64 }
 // docs: end
 
-// docs: orm-migrations
+// docs: orm-model-migrations
 fn migrations() -> bl.db.Migrations {
     bl.db.Migrations {
         owner: "notes"
@@ -48,6 +48,10 @@ fn newest(user_id: i64) -> Vec<Note> needs { sql.Db } fails { sql.Error } {
     let n = Note.c()
     bl.orm.from<Note>().filter(n.user_id.is(user_id)).order(n.id.desc()).limit(20).all()?
 }
+
+fn find(id: i64) -> Option<Note> needs { sql.Db } fails { sql.Error } {
+    bl.orm.from<Note>().filter(Note.c().id.is(id)).first()?
+}
 // docs: end
 
 // docs: orm-conditions
@@ -62,12 +66,42 @@ fn important() -> Vec<Note> needs { sql.Db } fails { sql.Error } {
 }
 // docs: end
 
+// docs: orm-optional
+/// A search form in which both fields can be left out.
+fn search(tag: Option<str>, least: Option<i64>) -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    let query = bl.orm.from<Note>().order(n.id.asc())
+    if tag is .Some(_) { query = query.filter(n.tag.is(tag)) }
+    if least is .Some(stars) { query = query.filter(n.stars.at_least(stars)) }
+    query.all()?
+}
+// docs: end
+
+// docs: orm-pages
+/// The notes after the last one of the previous page. Start with `0`.
+fn page(after: i64) -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    bl.orm.from<Note>().filter(n.id.above(after)).order(n.id.asc()).limit(50).all()?
+}
+// docs: end
+
 // docs: orm-join
 fn with_authors() -> Vec<str> needs { sql.Db } fails { sql.Error } {
     let n = Note.c()
     let u = User.c()
     let pairs = bl.orm.from<Note>().order(n.id.asc()).join(n.user_id, u.id).all()?
     pairs.map { p => "${p.first.body} by ${p.second.name}" }
+}
+// docs: end
+
+// docs: orm-left-join
+fn users_without_notes() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let u = User.c()
+    let out: Vec<str> = []
+    for p in bl.orm.from<User>().order(u.id.asc()).left_join(u.id, Note.c().user_id).all()? {
+        if p.second is .None { out.push(p.first.name.clone()) }
+    }
+    out
 }
 // docs: end
 
@@ -97,70 +131,24 @@ fn total_stars() -> i64 needs { sql.Db } fails { sql.Error } {
 }
 // docs: end
 
-// docs: orm-write
-fn write() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let details = bl.orm.Json { value: Details { color: .Some("red"), pages: 12 } }
-    // `id` is generated, so its value here is not used.
-    let note = bl.orm.insert(Note { id: 0, user_id: 1, body: "milk", tag: .None, stars: 0, details })?
-
-    let n = Note.c()
-    let _ = bl.orm.update<Note>().set(n.tag, .Some("shop")).add(n.stars, 1).filter(n.id.is(note.id)).run()?
-    let _ = bl.orm.delete<Note>().filter(n.stars.below(1)).run()?
-}
-// docs: end
-
-// docs: orm-hooks
-@derive(std.Json)
-struct NoteEvent { kind: str, id: i64, body: str }
-
-impl bl.orm.Hooks for Note {
-    fn changed(change: bl.orm.Change<Note>, at_ms: i64) -> Vec<sql.Query> fails { sql.Error } {
-        let event = match change {
-            .Added { row } => NoteEvent { kind: "added", id: row.id, body: row.body.clone() }
-            .Changed { row } => NoteEvent { kind: "changed", id: row.id, body: row.body.clone() }
-            .Removed { row } => NoteEvent { kind: "removed", id: row.id, body: "" }
-        }
-        [bl.bus.sending(bl.bus.Message { topic: "notes", data: std.json.encode(event) }, at_ms)]
-    }
-}
-// docs: end
-
-// docs: orm-test
-test "every change of a note is sent" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem } {
-        let _ = bl.db.migrate([migrations(), bl.bus.migrations()])?
-        provide { bl.bus.Database } {
-            let _ = bl.bus.deliver()? // starts to listen
-            write()?
-            let _ = bl.bus.deliver()?
-        }
-        assert Heard.all() == [
-            "{\"kind\":\"added\",\"id\":1,\"body\":\"milk\"}"
-            "{\"kind\":\"changed\",\"id\":1,\"body\":\"milk\"}"
-        ]
-    }
-}
-// docs: end
-
-priv shareable service Heard { fn all() -> Vec<str> }
-
-priv layer HeardMem: Heard, bl.bus.Listener {
-    let kept: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(Vec.new<str>())
-    fn heard(m: bl.bus.Message) { std.sync.Mutex.with(kept) { mut all => all.push(m.data.clone()) } }
-    fn all() -> Vec<str> { std.sync.Mutex.with(kept) { mut all => all.clone() } }
-}
-
-test "the queries of the page about bl.orm" {
+test "the queries of the documentation" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } {
-        let _ = bl.db.migrate([migrations(), bl.bus.migrations()])?
+        let _ = bl.db.migrate([migrations()])?
         let _ = bl.orm.insert_all([User { id: 1, name: "ann" }, User { id: 2, name: "bob" }])?
-        write()?
-        assert newest(1)?.len() == 1
-        assert newest(2)?.is_empty()
-        assert important()?.is_empty()
-        assert with_authors()? == ["milk by ann"]
-        assert notes_of(bl.orm.from<User>().all()?)?.map { x => x.len() } == [1, 0]
+        let details = bl.orm.Json { value: Details { color: .Some("red"), pages: 12 } }
+        let _ = bl.orm.insert_all([
+            Note { id: 0, user_id: 1, body: "milk", tag: .Some("shop"), stars: 3, details: details.clone() }
+            Note { id: 0, user_id: 1, body: "bread", tag: .None, stars: 1, details: bl.orm.Json { value: Details { color: .None, pages: 1 } } }
+        ])?
+        assert newest(1)?.map { n => n.id } == [2, 1]
+        assert find(1)?.is_some() && find(9)?.is_none()
+        assert important()?.map { n => n.id } == [1]
+        assert search(.None, .None)?.len() == 2 && search(.Some("shop"), .Some(4))?.is_empty()
+        assert page(1)?.map { n => n.id } == [2]
+        assert with_authors()? == ["milk by ann", "bread by ann"]
+        assert users_without_notes()? == ["bob"]
+        assert notes_of(bl.orm.from<User>().order(User.c().id.asc()).all()?)?.map { x => x.len() } == [2, 0]
         assert long_red_notes()?.len() == 1
-        assert total_stars()? == 1
+        assert total_stars()? == 4
     }
 }

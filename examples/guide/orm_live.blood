@@ -1,0 +1,88 @@
+namespace ormlive
+
+// docs: orm-live
+@derive(bl.orm.Model, std.Json)
+@bl.orm.Model(table: "prices", hooks: true)
+struct Price {
+    @bl.orm.Model(key: true) name: str
+    cents: i64
+}
+
+impl bl.orm.Hooks for Price {
+    fn changed(change: bl.orm.Change<Price>, at_ms: i64) -> Vec<sql.Query> fails { sql.Error } {
+        let (event, row) = match change {
+            .Added { row } => ("added", row.clone())
+            .Changed { row } => ("changed", row.clone())
+            .Removed { row } => ("removed", row.clone())
+        }
+        [bl.bus.sending(bl.bus.Message { topic: "prices", event, data: std.json.encode(row) }, at_ms)]
+    }
+}
+// docs: end
+
+// docs: orm-live-app
+pub layer App: bl.Web needs { sql.Db } {
+    fn respond(req: bl.Req) -> bl.Resp { bl.recover(try handle(req)) }
+}
+
+fn handle(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+    match (req.method, req.path) {
+        ("GET", "/prices/live") => bl.Resp.live("prices")
+        ("PUT", "/prices") => {
+            let price = bl.orm.upsert(req.json<Price>()?) catch { _ => fail .Internal }
+            bl.Resp.json(200, price)
+        }
+        _ => fail .NotFound
+    }
+}
+// docs: end
+
+// docs: orm-live-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError, http.RouteConflict } {
+    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.bus.ToLive } {
+        let _ = bl.db.migrate([bl.bus.migrations(), migrations()])?
+        bl.server.graceful() {
+            bl.db.share(bl.db.ShareOptions {}) { shared =>
+                provide { Messages(shared), bl.db.FromShared(shared), App } {
+                    bl.bus.with_receiver() { bl.server.serve_live_on([127, 0, 0, 1], 8080, bl.server.Limits {})? }
+                }
+            }
+        }
+    }
+}
+
+/// Reads the messages on a thread of its own.
+layer Messages(shared: bl.db.Shared): bl.bus.Receiver needs { std.sys.Clock, bl.Log, bl.bus.Listener } {
+    fn run(stop: bl.bus.Stop) {
+        provide { bl.db.FromShared(shared), bl.bus.Database } { bl.bus.receive(stop, bl.bus.Options {}) }
+    }
+}
+// docs: end
+
+priv fn migrations() -> bl.db.Migrations {
+    bl.db.Migrations { owner: "prices", list: [bl.db.Migration { version: 1, name: "prices", up: .Both("CREATE TABLE prices (name TEXT PRIMARY KEY, cents BIGINT NOT NULL)") }] }
+}
+
+// docs: orm-live-test
+test "a new price is sent" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem, App } {
+        let _ = bl.db.migrate([bl.bus.migrations(), migrations()])?
+        provide { bl.bus.Database } {
+            let _ = bl.bus.deliver()? // starts to listen
+            assert bl.Web.respond(bl.Req { method: "PUT", ..bl.Req.post("/prices", "{\"name\":\"tea\",\"cents\":120}") }).status == 200
+            let _ = bl.bus.deliver()?
+        }
+        assert Heard.all() == ["added {\"name\":\"tea\",\"cents\":120}"]
+    }
+}
+// docs: end
+
+/// Keeps what was heard.
+priv shareable service Heard { fn all() -> Vec<str> }
+
+priv layer HeardMem: Heard, bl.bus.Listener {
+    let kept: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(Vec.new<str>())
+    fn heard(m: bl.bus.Message) { std.sync.Mutex.with(kept) { mut all => all.push("${m.event} ${m.data}") } }
+    fn all() -> Vec<str> { std.sync.Mutex.with(kept) { mut all => all.clone() } }
+}

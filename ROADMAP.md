@@ -69,7 +69,7 @@ packages/
   db/        bl.db       pools, retries, migrations       needs core
   migrate/   bl.migrate  SQL files, a migrate command     needs db
   orm/       bl.orm      typed queries, joins, hooks
-  auth/      bl.auth     Google and GitHub login          needs db
+  auth/      bl.auth     Google and GitHub login          needs db, orm
   jobs/      bl.jobs     background jobs, cron            needs db
   bus/       bl.bus      pub/sub, by default over the database needs core, db
   events/    bl.events   lasting events                   needs jobs
@@ -205,7 +205,7 @@ An adapter provides `sql.Db`, and a small service with `ping`, `stats` and `main
 - **Count connections across processes** (documented). The limit is per process, so an app divides what PostgreSQL allows by the number of its processes. Ten processes with ten connections each already reach the default of 100.
 - **SQLite as a serious choice** (done, with several processes or with `bl.db.share`). Four processes that only write reach 13,000 transactions a second without losing an update, and 40 killed writers left the file intact. `scripts/database.sh` repeats a shorter version. With eight writers, single writes waited for up to 0.8 seconds.
 - **Migrations** for each package on its own, run by one process at a time (done: `bl.db.migrate`). A migration states its SQL for each database, and a failure names the package and the migration. Migrations can be undone, and can run without a transaction (done). `bl.migrate` (done) reads SQL files, compiles them into the program, and gives an application the command `migrate`.
-- **Typed queries** (done: `bl.orm`). A struct stands for a table, and the compiler checks columns and values. Conditions, joins, fields within JSON, batches for large tables, and hooks. One suite expects the same results from both databases. Nothing is loaded without a call, and a hook is a pure function that returns statements for the same transaction, so it cannot hide a slow call. One row costs about 1 µs more than with `sql"..."`. Migrations stay handwritten. Open: a check that compares models with the tables, and `bl.auth` as its first user within the framework.
+- **Typed queries** (done: `bl.orm`). A struct stands for a table, and the compiler checks columns and values. Conditions, joins, fields within JSON, batches for large tables, and hooks. One suite expects the same results from both databases. Nothing is loaded without a call, and a hook is a pure function that returns statements for the same transaction, so it cannot hide a slow call. Queries cost about as much as handwritten ones, and on SQLite the package avoids `IN` and sorted joins that read whole tables. `bl.auth` uses it, with one statement left in SQL that locks a row. Migrations stay handwritten. Open: a check that compares models with the tables, and a way to lock rows.
 - **Tests** that run each test in a transaction and roll it back (done with `sql.InTx`, documented and tested).
 
 PostgreSQL and SQLite come first. MySQL needs a wire protocol client that Blood does not have, so it waits for stage 7.

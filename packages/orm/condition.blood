@@ -150,7 +150,13 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
             b.lit("(")
             if or_none { push_place(mut b, d, alias, at); b.lit(" IS NULL") }
             if or_none && !there.is_empty() { b.lit(" OR ") }
-            if !there.is_empty() { push_place(mut b, d, alias, at); b.lit(" IN "); b.push_query(sql.list(there)) }
+            if there.len() == 1 {
+                push_place(mut b, d, alias, at); b.lit(" = "); b.push_val(there[0].clone())
+            } else if !there.is_empty() {
+                push_place(mut b, d, alias, at)
+                // Blood's SQLite compares each row with every value of a list, but looks it up in a subquery.
+                if d is .Sqlite { b.lit(" IN ("); push_values(mut b, there); b.lit(")") } else { b.lit(" IN "); b.push_query(sql.list(there)) }
+            }
             b.lit(")")
         }
         .All { of } => push_nodes(mut b, d, alias, of, " AND ", "1 = 1")
@@ -178,6 +184,60 @@ priv fn push_nodes(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec
         push_node(mut b, d, alias, all[i])
     }
     b.lit(")")
+}
+
+priv fn push_values(mut b: sql.QueryBuilder, vals: Vec<sql.Val>) {
+    b.lit("VALUES ")
+    for i in 0..vals.len() { b.lit(if i == 0 { "(" } else { ", (" }); b.push_val(vals[i].clone()); b.lit(")") }
+}
+
+/// Writes the table with its filters: ` FROM .. WHERE ..`.
+///
+/// Blood's SQLite reads the whole table for `IN`, even if the column has an index, but uses the index to join a list of
+/// values. So the first `one_of` becomes such a join, unless another filter already leads to few rows.
+priv fn push_from(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, table: str, names: Vec<str>, filter: Vec<Node>) {
+    let listed: Option<u64> = if d is .Sqlite && !has(names, "column1") { listed_in(filter) } else { .None }
+    b.lit(" FROM ")
+    if listed is .Some(i) {
+        if filter[i] is .OneOf { at, vals } {
+            b.lit("("); push_values(mut b, distinct(vals)); b.lit(") AS bl_listed JOIN ")
+            push_table(mut b, alias, table)
+            b.lit(" ON "); push_place(mut b, d, alias, at); b.lit(" = bl_listed.column1")
+        }
+    } else { push_table(mut b, alias, table) }
+    let rest: Vec<Node> = []
+    for i in 0..filter.len() { if listed != .Some(i) { rest.push(filter[i].clone()) } }
+    push_where(mut b, d, alias, rest)
+}
+
+priv fn push_table(mut b: sql.QueryBuilder, alias: str, table: str) {
+    b.push_query(sql.internal.table_ident(table))
+    if alias != "" { b.lit(" AS "); b.lit(alias) }
+}
+
+/// Which filter is a list of several values, if none of them asks for a single value.
+priv fn listed_in(filter: Vec<Node>) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..filter.len() {
+        match filter[i] {
+            .Compare { op, .. } => if op == "=" { return .None }
+            .OneOf { vals, .. } => {
+                let empty = false
+                for v in vals { if v.is_null() { empty = true } }
+                if found is .None && !empty && vals.len() > 1 { found = .Some(i) }
+            }
+            _ => ()
+        }
+    }
+    found
+}
+
+/// A value that is there twice would return its rows twice.
+priv fn distinct(vals: Vec<sql.Val>) -> Vec<sql.Val> {
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<sql.Val> = []
+    for v in vals { if seen.insert(std.text.show(v)) { out.push(v.clone()) } }
+    out
 }
 
 priv fn push_where(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec<Node>) {

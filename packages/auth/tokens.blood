@@ -2,7 +2,7 @@
 namespace bl.auth
 
 /// A token of a user, without its secret, which is not stored.
-@derive(std.Json, sql.Row, Eq)
+@derive(std.Json, Eq)
 pub struct ApiToken {
     pub id: str
     /// What the user called it.
@@ -27,6 +27,23 @@ priv const HOUR_S: i64 = 3_600
 
 priv const TOKENS: str = "CREATE TABLE bl_auth_tokens (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES bl_auth_users (id), name TEXT NOT NULL, scopes TEXT NOT NULL, created_s BIGINT NOT NULL, seen_s BIGINT NOT NULL, expires_s BIGINT NOT NULL); CREATE INDEX bl_auth_tokens_user ON bl_auth_tokens (user_id)"
 
+/// `id` is the hash of the token.
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "bl_auth_tokens")
+priv struct Token {
+    @bl.orm.Model(key: true) id: str
+    user_id: str
+    name: str
+    scopes: str
+    created_s: i64
+    seen_s: i64
+    expires_s: i64
+}
+
+priv fn delete_tokens(user_id: str) -> u64 needs { sql.Db } fails { sql.Error } {
+    bl.orm.delete<Token>().filter(Token.c().user_id.is(user_id)).run()?
+}
+
 /// Makes a token that ends after `days`, at most 3650. Call it after `require_user`, which no token passes, so that a
 /// token cannot make others.
 pub fn create_token(user_id: str, name: str, scopes: [str], days: i64) -> NewToken needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
@@ -37,24 +54,28 @@ pub fn create_token(user_id: str, name: str, scopes: [str], days: i64) -> NewTok
     let key = secret()?
     let id = hash(key)
     let now = now_s()
-    let _ = sql.exec("INSERT INTO bl_auth_tokens (id, user_id, name, scopes, created_s, seen_s, expires_s) VALUES (?, ?, ?, ?, ?, 0, ?)", [sql.text(id), sql.text(user_id), sql.text(name.trim()), sql.text(std.text.join(std.slice.to_vec(scopes), " ")), sql.int(now), sql.int(now + days * DAY_S)]) catch { e => fail db_failure(e) }
+    let row = Token { id: id.clone(), user_id: user_id.clone(), name: name.trim(), scopes: std.text.join(std.slice.to_vec(scopes), " "), created_s: now, seen_s: 0, expires_s: now + days * DAY_S }
+    let _ = bl.orm.insert(row) catch { e => fail db_failure(e) }
     NewToken { id, token: "$TOKEN_PREFIX$key" }
 }
 
 /// The tokens of a user that have not ended, the newest first.
 pub fn tokens(user_id: str) -> Vec<ApiToken> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
-    sql.query_as<ApiToken>("SELECT id, name, scopes, created_s, seen_s, expires_s FROM bl_auth_tokens WHERE user_id = ? AND expires_s > ? ORDER BY created_s DESC, id", [sql.text(user_id), sql.int(now_s())]) catch { e => fail db_failure(e) }
+    let t = Token.c()
+    let rows = bl.orm.from<Token>().filter(t.user_id.is(user_id)).filter(t.expires_s.above(now_s())).order(t.created_s.desc()).order(t.id.asc()).all() catch { e => fail db_failure(e) }
+    rows.map { r => ApiToken { id: r.id.clone(), name: r.name.clone(), scopes: r.scopes.clone(), created_s: r.created_s, seen_s: r.seen_s, expires_s: r.expires_s } }
 }
 
 /// Ends a token. The user's id is needed so that nobody can end the token of another.
 pub fn revoke_token(user_id: str, id: str) needs { sql.Db } fails { bl.Fail } {
-    let ended = sql.exec("DELETE FROM bl_auth_tokens WHERE user_id = ? AND id = ?", [sql.text(user_id), sql.text(id)]) catch { e => fail db_failure(e) }
+    let t = Token.c()
+    let ended = bl.orm.delete<Token>().filter(t.user_id.is(user_id)).filter(t.id.is(id)).run() catch { e => fail db_failure(e) }
     if ended == 0 { fail .NotFound }
 }
 
 /// Ends all tokens of a user.
 pub fn revoke_tokens(user_id: str) needs { sql.Db } fails { bl.Fail } {
-    let _ = sql.exec("DELETE FROM bl_auth_tokens WHERE user_id = ?", [sql.text(user_id)]) catch { e => fail db_failure(e) }
+    let _ = delete_tokens(user_id) catch { e => fail db_failure(e) }
 }
 
 /// Lets a request through that has a token with this scope in `authorization: Bearer <token>`, or a session. Gives the
@@ -73,21 +94,19 @@ pub fn require_scope(req: bl.Req, scope: str) -> User needs { sql.Db, std.sys.Cl
     }
     let key = std.text.strip_prefix(value.trim(), TOKEN_PREFIX) ?? fail .Unauthorized
     let .Some(row) = token_row(key)? else { fail .Unauthorized }
-    if !row.scopes.split(" ").contains(scope) { fail .Forbidden }
-    User { id: row.id.clone(), name: row.name.clone(), email: row.email.clone(), picture: row.picture.clone(), role: row.role.clone() }
+    if !row.first.scopes.split(" ").contains(scope) { fail .Forbidden }
+    user_of(row.second)
 }
 
-@derive(sql.Row)
-priv struct TokenRow { id: str, name: str, email: str, picture: str, role: str, scopes: str, seen_s: i64 }
-
-priv fn token_row(key: str) -> Option<TokenRow> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+priv fn token_row(key: str) -> Option<bl.orm.Pair<Token, Account>> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     if !is_secret(key) { return .None }
     let id = hash(key)
     let now = now_s()
-    let row = sql.query_opt<TokenRow>("SELECT u.id, u.name, u.email, u.picture, u.role, t.scopes, t.seen_s FROM bl_auth_tokens t JOIN bl_auth_users u ON u.id = t.user_id WHERE t.id = ? AND t.expires_s > ?", [sql.text(id), sql.int(now)]) catch { e => fail db_failure(e) }
+    let t = Token.c()
+    let row = bl.orm.from<Token>().filter(t.id.is(id)).filter(t.expires_s.above(now)).join(t.user_id, account_id()).first() catch { e => fail db_failure(e) }
     if row is .Some(r) {
         // The token is good either way, and the next request tries again.
-        if now - r.seen_s >= HOUR_S { let _ = sql.exec("UPDATE bl_auth_tokens SET seen_s = ? WHERE id = ?", [sql.int(now), sql.text(id)]) ?? 0 }
+        if now - r.first.seen_s >= HOUR_S { let _ = bl.orm.update<Token>().set(t.seen_s, now).filter(t.id.is(id)).run() ?? 0 }
     }
     row
 }

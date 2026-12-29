@@ -8,8 +8,16 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 
 ### Added
 
-- `bl.orm` reads and writes tables with typed queries: conditions, joins, fields within JSON, large tables in batches, and hooks for rows that are added, changed or removed. It works the same on PostgreSQL and SQLite. See [Models and queries](https://anything-that-has-blood.github.io/bloodline/orm).
-- `bl.bus.sending` returns the statement that sends a message, so that a hook can send live updates in the transaction of the change.
+- `bl.orm`, a new package that reads and writes tables through typed models. It returns the same results on PostgreSQL and SQLite. See [ORM](https://anything-that-has-blood.github.io/bloodline/orm).
+- [Queries](https://anything-that-has-blood.github.io/bloodline/orm-queries) with `bl.orm`: conditions, sorting, joins, related rows, fields within JSON, and large tables in batches.
+- [Writes](https://anything-that-has-blood.github.io/bloodline/orm-writes) with `bl.orm`: inserts, updates, deletes and upserts, for one row or many, with ways to handle conflicts, concurrent changes and repeated deliveries.
+- [Hooks](https://anything-that-has-blood.github.io/bloodline/orm-hooks) of `bl.orm`: statements that run in the same transaction when a row is added, changed or removed, for example to send live updates.
+- `bl.bus.sending` returns the statement that sends a message, for use in hooks.
+
+### Changed
+
+- `bl.auth` uses `bl.orm`, so an application with `bl.auth` has to add `bl.orm` to its `package.blood`. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-16-to-0-17). The tables and functions stay the same.
+- Checking the token of a request with `bl.auth.require_scope` takes about 30% less time.
 
 ## 0.16.0 - 2026-12-28
 

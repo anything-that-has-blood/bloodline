@@ -45,10 +45,15 @@ impl bl.orm.Hooks for Watched {
             .Changed { row } => "changed ${row.name}"
             .Removed { row } => "removed ${row.name}"
         }
-        if line.ends_with("forbidden") || at_ms < 1_700_000_000_000 { fail .Constraint }
+        if line.ends_with("forbidden") || at_ms < 1_700_000_000_000 || at_ms > 4_000_000_000_000 { fail .Constraint }
         [bl.orm.adding(Log { id: 0, line })]
     }
 }
+
+/// A generated key, and a unique constraint on other columns.
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_contacts")
+struct Contact { @bl.orm.Model(key: true, generated: true) id: i64, team: str, email: Option<str>, name: str, version: i64 }
 
 struct Checks { failed: Vec<str> }
 
@@ -72,25 +77,27 @@ fn tables() needs { sql.Db } fails { sql.Error } {
         "CREATE TABLE orm_notes (id $id, user_id BIGINT, \"order\" BIGINT NOT NULL, body TEXT NOT NULL, tag TEXT)"
         "CREATE TABLE orm_items (id BIGINT PRIMARY KEY, details $json NOT NULL, more $json)"
         "CREATE TABLE orm_pages (site TEXT NOT NULL, number BIGINT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (site, number))"
-        "CREATE TABLE orm_watched (id BIGINT PRIMARY KEY, name TEXT NOT NULL)"
+        "CREATE TABLE orm_watched (id BIGINT PRIMARY KEY, name TEXT NOT NULL UNIQUE)"
+        "CREATE TABLE orm_contacts (id $id, team TEXT NOT NULL, email TEXT, name TEXT NOT NULL, version BIGINT NOT NULL, UNIQUE (team, email))"
         "CREATE TABLE orm_log (id $id, line TEXT NOT NULL)"
     ] { sql.exec_script(t)? }
 }
 
 /// Returns what does not hold.
-pub fn suite() -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn suite() -> Vec<str> needs { sql.Db } fails { sql.Error } {
     tables()?
     let c = Checks { failed: [] }
     reading(mut c)?
     joining(mut c)?
     json(mut c)?
     writing(mut c)?
+    conflicts(mut c)?
     batches(mut c)?
     hooks(mut c)?
     c.failed
 }
 
-fn reading(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn reading(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let _ = bl.orm.insert_all([User { id: 1, name: "ann" }, User { id: 2, name: "bob" }, User { id: 3, name: "eve" }])?
     let first = bl.orm.insert(Note { id: 0, user_id: .Some(1), place: 3, body: "Milk", tag: .Some("shop") })?
     same(mut c, "an insert returns the row", std.text.show(first), "Note { id: 1, user_id: Option.Some { value: 1 }, place: 3, body: Milk, tag: Option.Some { value: shop } }")
@@ -110,6 +117,15 @@ fn reading(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "limits", bodies(by_id().filter(n.place.at_least(2)).filter(n.place.at_most(2)).all()?), "bread säge")
     same(mut c, "below", bodies(by_id().filter(n.place.below(2)).all()?), "milk 100%")
     same(mut c, "one of", bodies(by_id().filter(n.place.one_of([1, 3])).all()?), "Milk milk 100%")
+    same(mut c, "one of, given twice", bodies(by_id().filter(n.place.one_of([1, 3, 1])).all()?), "Milk milk 100%")
+    same(mut c, "one of a single value", bodies(by_id().filter(n.place.one_of([3])).all()?), "Milk")
+    same(mut c, "one of texts", bodies(by_id().filter(n.body.one_of(["bread", "Milk", "none"])).all()?), "Milk bread")
+    same(mut c, "one of twice", bodies(by_id().filter(n.place.one_of([1, 2])).filter(n.id.one_of([2, 3])).all()?), "milk 100% bread")
+    same(mut c, "one of, and others", bodies(by_id().filter(n.place.one_of([1, 2])).filter(n.id.above(2)).filter(n.tag.is_not(.None)).all()?), "bread")
+    same(mut c, "one of, and an equal", bodies(by_id().filter(n.place.one_of([1, 2])).filter(n.id.is(3)).all()?), "bread")
+    same(mut c, "one of, within not", bodies(by_id().filter(bl.orm.not(n.place.one_of([1, 2]))).all()?), "Milk")
+    same(mut c, "one of, sorted and limited", bodies(bl.orm.from<Note>().filter(n.place.one_of([1, 2, 3])).order(n.id.desc()).limit(2).skip(1).all()?), "bread milk 100%")
+    same(mut c, "one of, counted", "${by_id().filter(n.place.one_of([2, 3, 2])).count()?}", "3")
     same(mut c, "one of nothing", bodies(by_id().filter(n.place.one_of([])).all()?), "")
     same(mut c, "one of, or empty", bodies(by_id().filter(n.user_id.one_of([.Some(2i64), .None])).all()?), "bread säge")
     same(mut c, "one of only empty", bodies(by_id().filter(n.user_id.one_of([Option<i64>.None])).all()?), "säge")
@@ -125,13 +141,14 @@ fn reading(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "empty values come last", bodies(bl.orm.from<Note>().order(n.tag.asc()).order(n.id.asc()).all()?), "bread Milk milk 100% säge")
     same(mut c, "and first from the largest", bodies(bl.orm.from<Note>().order(n.tag.desc()).order(n.id.asc()).all()?), "milk 100% säge Milk bread")
     same(mut c, "limit and skip", bodies(by_id().limit(2).skip(1).all()?), "milk 100% bread")
+    same(mut c, "a limit below zero", bodies(by_id().limit(-1).all()?), "")
     same(mut c, "skip alone", bodies(by_id().skip(3).all()?), "säge")
     same(mut c, "first", (by_id().first()? ?? first).body, "Milk")
     same(mut c, "first of nothing", std.text.show(by_id().filter(n.id.is(99)).first()?), "Option.None")
     same(mut c, "count", "${by_id().filter(n.place.is(2)).count()?}", "2")
 }
 
-fn joining(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn joining(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let n = Note.c()
     let u = User.c()
     let pairs = by_id().join(n.user_id.filled(), u.id).all()?
@@ -140,13 +157,31 @@ fn joining(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "join with filters", list(some.map { p => p.first.body.clone() }), "Milk")
     let left = by_id().limit(9).left_join(n.user_id.filled(), u.id).filter(u.name.is("bob")).all()?
     same(mut c, "left join", list(left.map { p => match p.second { .Some(x) => "${p.first.body}/${x.name}", .None => "${p.first.body}/-" } }), "Milk/- milk 100%/- bread/bob säge/-")
+    let two = by_id().limit(2).join(n.user_id.filled(), u.id).all()?
+    same(mut c, "the first pairs", list(two.map { p => "${p.first.body}/${p.second.name}" }), "Milk/ann milk 100%/ann")
+    let last = bl.orm.from<Note>().order(n.id.desc()).limit(2).join(n.user_id.filled(), u.id).all()?
+    same(mut c, "a limit counts pairs, and not rows without one", list(last.map { p => "${p.first.body}/${p.second.name}" }), "bread/bob milk 100%/ann")
+    let later = by_id().limit(2).skip(1).join(n.user_id.filled(), u.id).all()?
+    same(mut c, "skip counts pairs", list(later.map { p => p.first.body.clone() }), "milk 100% bread")
+    let left_page = bl.orm.from<Note>().order(n.id.desc()).limit(2).skip(1).left_join(n.user_id.filled(), u.id).all()?
+    same(mut c, "a page of a left join", list(left_page.map { p => p.first.body.clone() }), "bread milk 100%")
+    let of_user = bl.orm.from<User>().order(u.id.asc()).limit(2).left_join(u.id, n.user_id.filled()).all()?
+    same(mut c, "a limit with several matches", list(of_user.map { p => "${p.first.name}${p.second.is_some()}" }), "anntrue anntrue")
+    let listed = bl.orm.from<User>().filter(u.id.one_of([3, 1, 3])).order(u.id.desc()).limit(5).left_join(u.id, n.user_id.filled()).filter(n.place.above(2)).all()?
+    same(mut c, "a join with one of", list(listed.map { p => "${p.first.name}${p.second.is_some()}" }), "evefalse anntrue")
+    let one = by_id().join(n.user_id.filled(), u.id).filter(u.name.is("bob")).first()?
+    same(mut c, "the first of a join", std.text.show(one.map { move p => p.first.body.clone() }), "Option.Some { value: bread }")
+    let none = by_id().join(n.user_id.filled(), u.id).filter(u.name.is("eve")).first()?
+    same(mut c, "the first of an empty join", "${none.is_none()}", "true")
+    let alone = by_id().filter(n.body.is("säge")).left_join(n.user_id.filled(), u.id).first()?
+    same(mut c, "the first of a left join", std.text.show(alone.map { move p => p.second.is_none() }), "Option.Some { value: true }")
     let own = bl.orm.from<User>().join(u.id, u.id).all()?
     same(mut c, "a table with itself", "${own.len()}", "3")
     let kids = bl.orm.children([2i64, 1, 3, 1], n.user_id.filled()) { x => x.user_id ?? 0 }?
     same(mut c, "children", list(kids.map { k => "[${bodies(k)}]" }), "[bread] [Milk milk 100%] [] [Milk milk 100%]")
 }
 
-fn json(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn json(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let red = Item { id: 1, details: bl.orm.Json { value: Details { color: .Some("red"), size: .Some(Size { w: 10 }), price: .Some(1.5), sold: .Some(true) } }, more: .None }
     let blue = Item { id: 2, details: bl.orm.Json { value: Details { color: .Some("it's blue"), size: .Some(Size { w: 30 }), price: .Some(2.0), sold: .Some(false) } }, more: .Some(bl.orm.Json { value: Size { w: 7 } }) }
     let bare = Item { id: 3, details: bl.orm.Json { value: Details { color: .None, size: .None, price: .None, sold: .None } }, more: .None }
@@ -176,7 +211,7 @@ fn found(cond: bl.orm.Cond<Item>) -> str needs { sql.Db } fails { sql.Error } {
     list(bl.orm.from<Item>().filter(cond).order(Item.c().id.asc()).all()?.map { x => x.id })
 }
 
-fn writing(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn writing(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let p = Page.c()
     let page = Page { site: "a", number: 1, body: "one" }
     same(mut c, "a new row", std.text.show((bl.orm.insert_if_new(page)?).is_some()), "true")
@@ -203,7 +238,37 @@ fn writing(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "none", "${bl.orm.from<Page>().filter(p.site.is("b")).count()?}", "0")
 }
 
-fn batches(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn contact(email: str, name: str) -> Contact { Contact { id: 0, team: "t", email: if email == "" { .None } else { .Some(email.clone()) }, name: name.clone(), version: 1 } }
+fn names(rows: Vec<Contact>) -> str { list(rows.map { r => "${r.id}${r.name}" }) }
+fn contacts() -> str needs { sql.Db } fails { sql.Error } { names(bl.orm.from<Contact>().order(Contact.c().id.asc()).all()?) }
+
+fn conflicts(mut c: Checks) needs { sql.Db } fails { sql.Error } {
+    let k = Contact.c()
+    let by = [k.team.unique(), k.email.unique()]
+    let ann = bl.orm.upsert_by(contact("a", "ann"), by)?
+    same(mut c, "upsert by other columns adds", contacts()?, "${ann.id}ann")
+    let again = bl.orm.upsert_by(contact("a", "anna"), by)?
+    same(mut c, "upsert by other columns keeps the key", "${again.id == ann.id} ${again.name}", "true anna")
+    let rows = bl.orm.upsert_all_by([contact("a", "anne"), contact("b", "bob"), contact("", "x"), contact("", "y")], by)?
+    same(mut c, "upsert many", "${rows.len()} ${rows[0].id == ann.id}", "4 true")
+    same(mut c, "upsert many again", "${(bl.orm.upsert_all_by([contact("b", "bo"), contact("c", "cy")], by)?).len()}", "2")
+    same(mut c, "what is there", list(bl.orm.from<Contact>().order(k.name.asc()).all()?.map { r => r.name.clone() }), "anne bo cy x y")
+    same(mut c, "the same key twice", result(try bl.orm.upsert_all_by([contact("z", "1"), contact("z", "2")], by)), "Error.Usage")
+    same(mut c, "columns without a constraint", if (try bl.orm.upsert_by(contact("a", "n"), [k.name.unique()])) is .Err(_) { "fails" } else { "works" }, "fails")
+    same(mut c, "no columns", result(try bl.orm.upsert_by(contact("a", "n"), [])), "Error.Usage")
+    same(mut c, "a generated key", result(try bl.orm.upsert(contact("a", "n"))), "Error.Usage")
+    same(mut c, "only new ones", list(bl.orm.insert_all_if_new([contact("a", "no"), contact("d", "dan"), contact("d", "no")])?.map { r => r.name.clone() }), "dan")
+    let pages = bl.orm.upsert_all([Page { site: "u", number: 1, body: "1" }, Page { site: "u", number: 2, body: "2" }])?
+    let changed = bl.orm.upsert_all([Page { site: "u", number: 2, body: "3" }, Page { site: "u", number: 3, body: "4" }])?
+    same(mut c, "upsert many by key", list(bl.orm.from<Page>().filter(Page.c().site.is("u")).order(Page.c().number.asc()).all()?.map { p => p.body.clone() }), "1 3 4")
+    same(mut c, "upsert many returns them", "${pages.len()} ${changed.len()}", "2 2")
+    let _ = bl.orm.delete<Page>().filter(Page.c().site.is("u")).run()?
+    // Two people change version 1. The second one finds nothing.
+    let save = bl.orm.update<Contact>().set(k.name, "first").add(k.version, 1).filter(k.id.is(ann.id)).filter(k.version.is(1))
+    same(mut c, "a version", "${save.run()?} ${save.run()?}", "1 0")
+}
+
+fn batches(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let rows: Vec<Page> = []
     for i in 0i64..12_000i64 { rows.push(Page { site: "s${i % 3}", number: i, body: "x" }) }
     same(mut c, "many rows", "${(bl.orm.insert_all(rows)?).len()}", "12000")
@@ -227,7 +292,7 @@ fn batches(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "batches of nothing", result(try bl.orm.from<Page>().each(0) { _ => () }), "Error.Usage")
 }
 
-fn hooks(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn hooks(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let w = Watched.c()
     let _ = bl.orm.insert(Watched { id: 1, name: "a" })?
     let _ = bl.orm.insert_all([Watched { id: 2, name: "b" }, Watched { id: 3, name: "c" }])?
@@ -240,6 +305,13 @@ fn hooks(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "a hook refuses", result(try bl.orm.insert(Watched { id: 9, name: "forbidden" })), "Error.Constraint")
     same(mut c, "a hook refuses one of two", result(try bl.orm.insert_all([Watched { id: 8, name: "x" }, Watched { id: 9, name: "forbidden" }])), "Error.Constraint")
     same(mut c, "nothing of it stays", "${bl.orm.from<Watched>().filter(w.id.above(7)).count()?} ${log()?.contains("added x")}", "0 false")
+    let there = bl.orm.upsert_by(Watched { id: 50, name: "f" }, [w.name.unique()])?
+    same(mut c, "upsert by a name keeps the key", "${there.id}", "1")
+    let _ = bl.orm.upsert_all([Watched { id: 4, name: "g" }, Watched { id: 5, name: "h" }])?
+    same(mut c, "hooks of an upsert", "${log()?.ends_with("removed b, changed f, changed g, added h")}", "true")
+    same(mut c, "one of an upsert is refused", result(try bl.orm.upsert_all([Watched { id: 5, name: "i" }, Watched { id: 6, name: "forbidden" }])), "Error.Constraint")
+    same(mut c, "and none is saved", bl.orm.from<Watched>().filter(w.id.is(5)).first()?.map { move x => x.name.clone() } ?? "", "h")
+    let _ = bl.orm.delete<Watched>().filter(w.id.is(5)).run()?
     // In a transaction of the app, both go with it.
     let tx = sql.Db.begin(.Immediate)?
     provide { sql.InTx(tx) } { within()? }
@@ -247,7 +319,7 @@ fn hooks(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     same(mut c, "undone with the transaction around it", "${bl.orm.from<Watched>().filter(w.id.above(7)).count()?} ${log()?.contains("added y")}", "0 false")
 }
 
-fn within() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn within() needs { sql.Db } fails { sql.Error } {
     let _ = bl.orm.insert(Watched { id: 8, name: "y" })?
     // A refused write must not end the transaction.
     if (try bl.orm.insert(Watched { id: 9, name: "forbidden" })) is .Ok(_) { fail .Internal }

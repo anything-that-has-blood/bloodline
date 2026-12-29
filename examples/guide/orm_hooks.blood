@@ -1,0 +1,62 @@
+namespace ormhooks
+
+// docs: orm-hooks
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "notes", hooks: true)
+struct Note {
+    @bl.orm.Model(key: true) id: i64
+    body: str
+}
+
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "history")
+struct Entry {
+    @bl.orm.Model(key: true, generated: true) id: i64
+    note_id: i64
+    what: str
+    at_ms: i64
+}
+
+/// Records every change of a note.
+impl bl.orm.Hooks for Note {
+    fn changed(change: bl.orm.Change<Note>, at_ms: i64) -> Vec<sql.Query> fails { sql.Error } {
+        let (id, what) = match change {
+            .Added { row } => (row.id, "added")
+            .Changed { row } => (row.id, "changed")
+            .Removed { row } => (row.id, "removed")
+        }
+        [bl.orm.adding(Entry { id: 0, note_id: id, what, at_ms })]
+    }
+}
+// docs: end
+
+// docs: orm-hooks-test
+test "the history has every change" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([migrations()])?
+        let n = Note.c()
+        let _ = bl.orm.insert(Note { id: 1, body: "milk" })?
+        let _ = bl.orm.update<Note>().set(n.body, "bread").filter(n.id.is(1)).run()?
+        let _ = bl.orm.delete<Note>().filter(n.id.is(1)).run()?
+        let entries = bl.orm.from<Entry>().order(Entry.c().id.asc()).all()?
+        assert entries.map { e => e.what.clone() } == ["added", "changed", "removed"]
+    }
+}
+// docs: end
+
+priv fn migrations() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "notes"
+        list: [
+            bl.db.Migration { version: 1, name: "notes", up: .Both("CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL)") }
+            bl.db.Migration {
+                version: 2
+                name: "history"
+                up: .Each {
+                    postgres: "CREATE TABLE history (id BIGSERIAL PRIMARY KEY, note_id BIGINT NOT NULL, what TEXT NOT NULL, at_ms BIGINT NOT NULL)"
+                    sqlite: "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id BIGINT NOT NULL, what TEXT NOT NULL, at_ms BIGINT NOT NULL)"
+                }
+            }
+        ]
+    }
+}

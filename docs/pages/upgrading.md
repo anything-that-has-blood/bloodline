@@ -1,6 +1,26 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.16 to 0.17
+
+Change `tag` to `"v0.17.0"` for all Bloodline packages, and run `blood pkg lock`.
+
+[`bl.auth`](login) now uses [`bl.orm`](orm). If your application uses `bl.auth`, add this next to it in `package.blood`:
+
+```text package.blood
+Dep {
+    name: "bl.orm"
+    source: .Git {
+        url: "https://github.com/anything-that-has-blood/bloodline.git"
+        tag: "v0.17.0"
+        path: "packages/orm"
+    }
+    caps: [.Clock]
+}
+```
+
+The tables, functions and sessions of `bl.auth` stay the same. No code has to change, and nobody is logged out.
+
 ## From 0.15 to 0.16
 
 Change `tag` to `"v0.16.0"` for all Bloodline packages, and run `blood pkg lock`.

@@ -7,7 +7,7 @@ lead: Log users in with Google, GitHub or any other OpenID Connect provider, and
 
 ## Installation
 
-`bl.auth` is a separate package. Add it to your `package.blood`, next to [`bl.db`](database), `sql` and a database client:
+`bl.auth` is a separate package. Add it to your `package.blood`, next to [`bl.db`](database#installation), [`bl.orm`](orm#installation), `sql` and a database client:
 
 ```text package.blood
 Dep {

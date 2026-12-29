@@ -111,7 +111,7 @@ priv fn model_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
         std.meta.Item.Struct { name: "${info.name}.Cols", fields: cols }
         std.meta.Item.Fn { name: "${info.name}.c", params: [], return_type: cols_ty, needs: [], overflow: .Default, body: all_cols }
         std.meta.Item.Impl { trait_def: s.trait_def, self_type: me, fns: [
-            body("table", std.meta.str_lit(mut b, table)), body("names", texts(mut b, names)), body("keys", texts(mut b, keys))
+            body("table", std.meta.str_lit(mut b, table)), body("names", texts(mut b, names)), body("width", std.meta.u64_lit(mut b, names.len())), body("keys", texts(mut b, keys))
             body("generated", texts(mut b, generated)), body("values", all_values)
             body("hooked", std.meta.bool_lit(mut b, hooked)), body("changed", changed)
         ] }

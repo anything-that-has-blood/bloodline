@@ -30,6 +30,8 @@ pub struct ModelAttrs {
 pub trait Model {
     fn table() -> str from {}
     fn names() -> Vec<str> from {}
+    /// How many names there are, without making a list of them for every row.
+    fn width() -> u64 from {}
     fn keys() -> Vec<str> from {}
     fn generated() -> Vec<str> from {}
     fn values(row: Self) -> Vec<sql.Val> from {} fails { sql.Error }
@@ -46,7 +48,8 @@ pub enum Change<M> {
 
 /// For a model with `hooks: true`: what else to write when a row is written through this package.
 ///
-/// `changed` gets the row as it was written, and the time. The statements that it returns run in the transaction of the
+/// `changed` gets the row as it was written, and the time of the database in milliseconds
+/// since 1970. The statements that it returns run in the transaction of the
 /// write, so all of it is saved or nothing. If it fails, the write is undone and fails with the same error. The hooks of
 /// other models do not run for these statements.
 pub trait Hooks {

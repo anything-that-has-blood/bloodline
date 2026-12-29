@@ -1,0 +1,78 @@
+title: ORM: Writes
+lead: Insert, update and delete rows, one at a time or in batches, and handle conflicts with `bl.orm`.
+
+## Quick Start
+
+The examples use this model. Its table has a unique constraint on `email`:
+
+```blood orm-contact
+```
+
+`insert` adds a row, and returns it with its generated values:
+
+```blood orm-insert
+```
+
+| Function | Description |
+|---|---|
+| `insert(row)`, `insert_all(rows)` | adds rows. Fails with `sql.Error.UniqueViolation` if one exists |
+| `insert_if_new(row)`, `insert_all_if_new(rows)` | adds the rows that violate no unique constraint, and returns those |
+| `upsert(row)`, `upsert_all(rows)` | adds rows, or replaces those with the same primary key |
+| `upsert_by(row, columns)`, `upsert_all_by(rows, columns)` | the same, by [other unique columns](orm-writes#batches) |
+| `save(row)` | replaces the row with the same primary key, or returns `None` if there is none |
+| `update<M>()` | changes columns of all rows that match |
+| `delete<M>()` | removes all rows that match |
+
+## Updating Rows
+
+`update` changes single columns of the rows that match. `add` changes a number in the database, so requests at the same time do not overwrite each other:
+
+```blood orm-update
+```
+
+Use `set(column, value)` for all other changes. A [JSON](orm-queries#json) column is replaced as a whole.
+
+`save` writes every field, and overwrites what other requests have changed since you read the row.
+
+## Deleting Rows
+
+```blood orm-delete
+```
+
+`run()` returns the number of rows, and `rows()` the rows themselves, for updates and deletes alike.
+
+An update or delete without a filter fails with `sql.Error.Usage`. To change the whole table, call `everything()`.
+
+## Transactions
+
+Combine several writes as with SQL:
+
+```blood orm-transaction
+```
+
+## Batches
+
+The functions that take several rows send them with as few statements as possible, and save all of them or none. If a table has a generated key, find existing rows by another column with a unique constraint:
+
+```blood orm-upsert
+```
+
+A replaced row keeps its primary key. If several columns are unique together, list all of them. Two rows with the same values in one call fail with `sql.Error.Usage`, because it would not be clear which one to keep.
+
+On PostgreSQL, two batches that change the same rows in a different order can block each other, and PostgreSQL cancels one of them. Sort large batches by their key.
+
+## Concurrent Changes
+
+If two users edit the same row, the second one overwrites the changes of the first. To prevent that, add a column for the version, and only update the version that the user has seen:
+
+```blood orm-version
+```
+
+## Repeated Deliveries
+
+Webhooks and queues can deliver the same event several times. Insert its id with `insert_if_new` in the transaction of the change, and skip the event if the id was there:
+
+```blood orm-once
+```
+
+For HTTP requests that a client repeats, use [`bl.idempotency`](idempotency), which also returns the first response again.

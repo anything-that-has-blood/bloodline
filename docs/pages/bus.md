@@ -52,7 +52,7 @@ Use `send_on_commit` if the message is about a change in the database:
 ```blood bus-send
 ```
 
-The [hooks](orm#hooks) of `bl.orm` return statements instead of running them. Use `bl.bus.sending(message, at_ms)` there, which returns the statement for a message.
+The [hooks](orm-hooks) of `bl.orm` return statements instead of running them. Use `bl.bus.sending(message, at_ms)` there, which returns the statement for a message.
 
 To react to messages, implement `bl.bus.Listener` and provide it instead of `bl.bus.ToLive`:
 

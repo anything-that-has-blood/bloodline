@@ -2,7 +2,7 @@
 namespace bl.auth
 
 /// Someone with an account in this app.
-@derive(std.Json, sql.Row, Eq)
+@derive(std.Json, Eq)
 pub struct User {
     /// Random, so it reveals neither how many users there are nor who came before.
     pub id: str
@@ -28,11 +28,11 @@ pub struct Person {
 }
 
 /// A provider that a user can log in with.
-@derive(std.Json, sql.Row, Eq)
+@derive(std.Json, Eq)
 pub struct Connection { pub provider: str, pub email: str }
 
 /// A browser that is logged in.
-@derive(std.Json, sql.Row, Eq)
+@derive(std.Json, Eq)
 pub struct Device {
     pub id: str
     /// The `User-Agent` header at login.
@@ -85,6 +85,61 @@ priv fn db_failure(e: sql.Error) -> bl.Fail {
     if e is .Connection | .Timeout | .Busy { .ServiceUnavailable } else { .Internal }
 }
 
+// The tables. What the app sees are types of their own, without the times and hashes of these.
+
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "bl_auth_users")
+priv struct Account {
+    @bl.orm.Model(key: true) id: str
+    name: str
+    email: str
+    picture: str
+    role: str
+    created_s: i64
+}
+
+/// What a user logs in with.
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "bl_auth_identities")
+priv struct Identity {
+    @bl.orm.Model(key: true) provider: str
+    @bl.orm.Model(key: true) subject: str
+    user_id: str
+    email: str
+    created_s: i64
+}
+
+/// `id` is the hash of the secret in the cookie.
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "bl_auth_sessions")
+priv struct Session {
+    @bl.orm.Model(key: true) id: str
+    user_id: str
+    agent: str
+    created_s: i64
+    seen_s: i64
+    expires_s: i64
+}
+
+/// A login that has started. The secret is in a cookie, and everything else that has to be unguessable is derived from
+/// it, so the database only has its hash, as `id`.
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "bl_auth_attempts")
+priv struct Attempt {
+    @bl.orm.Model(key: true) id: str
+    provider: str
+    return_to: str
+    user_id: str
+    expires_s: i64
+}
+
+/// For joins in other files, where the columns of a private struct are out of reach.
+priv fn account_id() -> bl.orm.Col<Account, str> { Account.c().id }
+
+priv fn user_of(a: Account) -> User {
+    User { id: a.id.clone(), name: a.name.clone(), email: a.email.clone(), picture: a.picture.clone(), role: a.role.clone() }
+}
+
 // Accounts
 
 priv enum Found {
@@ -95,46 +150,48 @@ priv enum Found {
     EmailTaken
 }
 
-priv const USER: str = "SELECT u.id, u.name, u.email, u.picture, u.role FROM bl_auth_users u"
-
 priv fn find_person(person: Person) -> Found needs { sql.Db } fails { sql.Error } {
     if find_identity(person)? is .Some(u) { return .User(u.clone()) }
     if person.email == "" { return .Nobody }
     // Accounts are never joined by email address: whoever controls an address at one provider would
     // get into the account that somebody opened with another.
-    let same = sql.query_as<User>("$USER WHERE u.email = ? LIMIT 1", [sql.text(person.email)])?
-    if same.is_empty() { return .Nobody }
+    let same = bl.orm.from<Account>().filter(Account.c().email.is(person.email)).first()?
+    if same is .None { return .Nobody }
     // It may be their own account, opened by another request since the first look.
     if find_identity(person)? is .Some(u) { .User(u.clone()) } else { .EmailTaken }
 }
 
 priv fn find_identity(person: Person) -> Option<User> needs { sql.Db } fails { sql.Error } {
-    sql.query_opt<User>("$USER JOIN bl_auth_identities i ON i.user_id = u.id WHERE i.provider = ? AND i.subject = ?", [sql.text(person.provider), sql.text(person.subject)])?
+    let i = Identity.c()
+    let found = bl.orm.from<Identity>().filter(i.provider.is(person.provider)).filter(i.subject.is(person.subject)).join(i.user_id, Account.c().id).first()?
+    found.map { move p => user_of(p.second) }
 }
 
 priv fn add_user(person: Person, id: str, now: i64) -> User needs { sql.Db } fails { sql.Error } {
-    let user = User { id: id.clone(), name: person.name.clone(), email: person.email.clone(), picture: person.picture.clone(), role: "" }
+    let account = Account { id: id.clone(), name: person.name.clone(), email: person.email.clone(), picture: person.picture.clone(), role: "", created_s: now }
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
-            let _ = sql.exec("INSERT INTO bl_auth_users (id, name, email, picture, role, created_s) VALUES (?, ?, ?, ?, '', ?)", [sql.text(user.id), sql.text(user.name), sql.text(user.email), sql.text(user.picture), sql.int(now)])?
-            add_identity(user.id, person, now)?
+            let _ = bl.orm.insert(account)?
+            add_identity(id, person, now)?
         }
     }?
-    user
+    user_of(account)
 }
 
 priv fn add_identity(user_id: str, person: Person, now: i64) needs { sql.Db } fails { sql.Error } {
-    let _ = sql.exec("INSERT INTO bl_auth_identities (provider, subject, user_id, email, created_s) VALUES (?, ?, ?, ?, ?)", [sql.text(person.provider), sql.text(person.subject), sql.text(user_id), sql.text(person.email), sql.int(now)])?
+    let _ = bl.orm.insert(Identity { provider: person.provider.clone(), subject: person.subject.clone(), user_id: user_id.clone(), email: person.email.clone(), created_s: now })?
 }
 
 /// The user with this id.
 pub fn find_user(id: str) -> Option<User> needs { sql.Db } fails { bl.Fail } {
-    sql.query_opt<User>("$USER WHERE u.id = ?", [sql.text(id)]) catch { e => fail db_failure(e) }
+    let found = bl.orm.from<Account>().filter(Account.c().id.is(id)).first() catch { e => fail db_failure(e) }
+    found.map { move a => user_of(a) }
 }
 
 /// Gives a user a role, which `require_role` checks. It applies from the next request on.
 pub fn set_role(user_id: str, role: str) needs { sql.Db } fails { bl.Fail } {
-    let changed = sql.exec("UPDATE bl_auth_users SET role = ? WHERE id = ?", [sql.text(role), sql.text(user_id)]) catch { e => fail db_failure(e) }
+    let a = Account.c()
+    let changed = bl.orm.update<Account>().set(a.role, role).filter(a.id.is(user_id)).run() catch { e => fail db_failure(e) }
     if changed == 0 { fail .NotFound }
 }
 
@@ -143,8 +200,10 @@ pub fn delete_user(user_id: str) needs { sql.Db } fails { bl.Fail } {
     let done: Result<(), sql.Error> = try {
         sql.tx_write() { mut t =>
             provide { sql.InTx(t.id()) } {
-                for table in ["bl_auth_tokens", "bl_auth_sessions", "bl_auth_identities"] { let _ = sql.exec("DELETE FROM $table WHERE user_id = ?", [sql.text(user_id)])? }
-                let _ = sql.exec("DELETE FROM bl_auth_users WHERE id = ?", [sql.text(user_id)])?
+                let _ = delete_tokens(user_id)?
+                let _ = bl.orm.delete<Session>().filter(Session.c().user_id.is(user_id)).run()?
+                let _ = bl.orm.delete<Identity>().filter(Identity.c().user_id.is(user_id)).run()?
+                let _ = bl.orm.delete<Account>().filter(Account.c().id.is(user_id)).run()?
             }
         }?
     }
@@ -153,17 +212,21 @@ pub fn delete_user(user_id: str) needs { sql.Db } fails { bl.Fail } {
 
 /// The providers that the user can log in with.
 pub fn connections(user_id: str) -> Vec<Connection> needs { sql.Db } fails { bl.Fail } {
-    sql.query_as<Connection>("SELECT provider, email FROM bl_auth_identities WHERE user_id = ? ORDER BY provider", [sql.text(user_id)]) catch { e => fail db_failure(e) }
+    let i = Identity.c()
+    let rows = bl.orm.from<Identity>().filter(i.user_id.is(user_id)).order(i.provider.asc()).all() catch { e => fail db_failure(e) }
+    rows.map { r => Connection { provider: r.provider.clone(), email: r.email.clone() } }
 }
 
 /// Removes a provider from the account. The last one is a 409, because nobody could log in any more.
 pub fn disconnect(user_id: str, provider: str) needs { sql.Db } fails { bl.Fail } {
-    let removed: Result<i64, sql.Error> = try {
+    let i = Identity.c()
+    let removed: Result<u64, sql.Error> = try {
         sql.tx_write() { mut t =>
             provide { sql.InTx(t.id()) } {
                 // Locks the account, so that two requests cannot each leave the other's provider.
                 let _ = sql.exec("UPDATE bl_auth_users SET role = role WHERE id = ?", [sql.text(user_id)])?
-                sql.exec("DELETE FROM bl_auth_identities WHERE user_id = ? AND provider = ? AND EXISTS (SELECT 1 FROM bl_auth_identities o WHERE o.user_id = ? AND o.provider <> ?)", [sql.text(user_id), sql.text(provider), sql.text(user_id), sql.text(provider)])?
+                let others = bl.orm.from<Identity>().filter(i.user_id.is(user_id)).filter(i.provider.is_not(provider)).count()?
+                if others == 0 { 0 } else { bl.orm.delete<Identity>().filter(i.user_id.is(user_id)).filter(i.provider.is(provider)).run()? }
             }
         }?
     }
@@ -175,17 +238,14 @@ pub fn disconnect(user_id: str, provider: str) needs { sql.Db } fails { bl.Fail 
 
 // Sessions
 
-@derive(sql.Row)
-priv struct Row { id: str, name: str, email: str, picture: str, role: str, seen_s: i64 }
-
 /// Ends sessions and logins that are over, starts a session and returns its secret.
 priv fn start_session(user_id: str, agent: str, days: i64) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
     let token = secret()?
     let now = now_s()
     let short = if agent.len() > 200 { std.text.from_utf8_lossy(std.bytes.of_str(agent)[0..200]) } else { agent.clone() }
     let done: Result<(), sql.Error> = try {
-        let _ = sql.exec("DELETE FROM bl_auth_sessions WHERE expires_s <= ?", [sql.int(now)])?
-        let _ = sql.exec("INSERT INTO bl_auth_sessions (id, user_id, agent, created_s, seen_s, expires_s) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(hash(token)), sql.text(user_id), sql.text(short), sql.int(now), sql.int(now), sql.int(now + days * DAY_S)])?
+        let _ = bl.orm.delete<Session>().filter(Session.c().expires_s.at_most(now)).run()?
+        let _ = bl.orm.insert(Session { id: hash(token), user_id: user_id.clone(), agent: short, created_s: now, seen_s: now, expires_s: now + days * DAY_S })?
     }
     if done is .Err(e) { fail db_failure(e) }
     token
@@ -196,18 +256,21 @@ priv fn session_user(token: str, days: i64) -> Option<User> needs { sql.Db, std.
     if !is_secret(token) { return .None }
     let id = hash(token)
     let now = now_s()
-    let row = sql.query_opt<Row>("SELECT u.id, u.name, u.email, u.picture, u.role, s.seen_s FROM bl_auth_sessions s JOIN bl_auth_users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_s > ?", [sql.text(id), sql.int(now)]) catch { e => fail db_failure(e) }
-    let .Some(r) = row else { return .None }
-    if now - r.seen_s >= DAY_S {
+    let s = Session.c()
+    let found = bl.orm.from<Session>().filter(s.id.is(id)).filter(s.expires_s.above(now)).join(s.user_id, Account.c().id).first() catch { e => fail db_failure(e) }
+    let .Some(r) = found else { return .None }
+    if now - r.first.seen_s >= DAY_S {
         // The session is good either way, and the next request tries again.
-        let _ = sql.exec("UPDATE bl_auth_sessions SET seen_s = ?, expires_s = ? WHERE id = ?", [sql.int(now), sql.int(now + days * DAY_S), sql.text(id)]) ?? 0
+        let _ = bl.orm.update<Session>().set(s.seen_s, now).set(s.expires_s, now + days * DAY_S).filter(s.id.is(id)).run() ?? 0
     }
-    .Some(User { id: r.id.clone(), name: r.name.clone(), email: r.email.clone(), picture: r.picture.clone(), role: r.role.clone() })
+    .Some(user_of(r.second))
 }
 
 /// The browsers in which a user is logged in, the most recent first.
 pub fn devices(user_id: str) -> Vec<Device> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
-    sql.query_as<Device>("SELECT id, agent, created_s, seen_s FROM bl_auth_sessions WHERE user_id = ? AND expires_s > ? ORDER BY created_s DESC, id", [sql.text(user_id), sql.int(now_s())]) catch { e => fail db_failure(e) }
+    let s = Session.c()
+    let rows = bl.orm.from<Session>().filter(s.user_id.is(user_id)).filter(s.expires_s.above(now_s())).order(s.created_s.desc()).order(s.id.asc()).all() catch { e => fail db_failure(e) }
+    rows.map { r => Device { id: r.id.clone(), agent: r.agent.clone(), created_s: r.created_s, seen_s: r.seen_s } }
 }
 
 /// The id of the device that sent this request, to mark it in the list.
@@ -218,21 +281,17 @@ pub fn this_device(req: bl.Req) -> Option<str> {
 
 /// Logs a user out in one browser. The user's id is needed so that nobody can end the session of another.
 pub fn log_out(user_id: str, device_id: str) needs { sql.Db } fails { bl.Fail } {
-    let ended = sql.exec("DELETE FROM bl_auth_sessions WHERE user_id = ? AND id = ?", [sql.text(user_id), sql.text(device_id)]) catch { e => fail db_failure(e) }
+    let s = Session.c()
+    let ended = bl.orm.delete<Session>().filter(s.user_id.is(user_id)).filter(s.id.is(device_id)).run() catch { e => fail db_failure(e) }
     if ended == 0 { fail .NotFound }
 }
 
 /// Logs a user out in every browser.
 pub fn log_out_everywhere(user_id: str) needs { sql.Db } fails { bl.Fail } {
-    let _ = sql.exec("DELETE FROM bl_auth_sessions WHERE user_id = ?", [sql.text(user_id)]) catch { e => fail db_failure(e) }
+    let _ = bl.orm.delete<Session>().filter(Session.c().user_id.is(user_id)).run() catch { e => fail db_failure(e) }
 }
 
 // Logins in progress
-
-/// A login that has started. `secret` is in a cookie, and everything else that has to be
-/// unguessable is derived from it, so the database only has its hash.
-@derive(sql.Row)
-priv struct Attempt { provider: str, return_to: str, user_id: str, expires_s: i64 }
 
 priv const ATTEMPT_S: i64 = 600
 
@@ -243,8 +302,8 @@ priv fn start_attempt(provider: str, return_to: str, user_id: str) -> str needs 
     let key = secret()?
     let now = now_s()
     let done: Result<(), sql.Error> = try {
-        let _ = sql.exec("DELETE FROM bl_auth_attempts WHERE expires_s <= ?", [sql.int(now)])?
-        let _ = sql.exec("INSERT INTO bl_auth_attempts (id, provider, return_to, user_id, expires_s) VALUES (?, ?, ?, ?, ?)", [sql.text(hash(key)), sql.text(provider), sql.text(return_to), sql.text(user_id), sql.int(now + ATTEMPT_S)])?
+        let _ = bl.orm.delete<Attempt>().filter(Attempt.c().expires_s.at_most(now)).run()?
+        let _ = bl.orm.insert(Attempt { id: hash(key), provider: provider.clone(), return_to: return_to.clone(), user_id: user_id.clone(), expires_s: now + ATTEMPT_S })?
     }
     if done is .Err(e) { fail db_failure(e) }
     key
@@ -252,8 +311,9 @@ priv fn start_attempt(provider: str, return_to: str, user_id: str) -> str needs 
 
 /// Takes the attempt out of the database, so that it works once, even if two requests bring it at the same time.
 priv fn take_attempt(key: str, provider: str) -> Option<Attempt> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
-    let found = sql.returning_opt<Attempt>("DELETE FROM bl_auth_attempts WHERE id = ? RETURNING provider, return_to, user_id, expires_s", [sql.text(hash(key))]) catch { e => fail db_failure(e) }
-    let .Some(a) = found else { return .None }
+    let taken = bl.orm.delete<Attempt>().filter(Attempt.c().id.is(hash(key))).rows() catch { e => fail db_failure(e) }
+    if taken.is_empty() { return .None }
+    let a = taken[0].clone()
     if a.provider != provider || a.expires_s <= now_s() { return .None }
-    .Some(a.clone())
+    .Some(a)
 }

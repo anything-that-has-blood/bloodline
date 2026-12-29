@@ -9,4 +9,4 @@ pub fn main() needs { std.sys.Host } fails { sql.Error } {
     provide { sql.pg.Pooled(pool) } { report()? }
 }
 
-fn report() needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } { for line in suite()? { std.sys.Stdio.eprintln(line) } }
+fn report() needs { sql.Db, std.sys.Stdio } fails { sql.Error } { for line in suite()? { std.sys.Stdio.eprintln(line) } }

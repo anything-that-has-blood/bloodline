@@ -5,53 +5,163 @@ namespace bl.orm
 priv enum How { Add, Change, Remove }
 
 /// Adds a row, and returns it with the values that the database made.
-pub fn insert<M: Model + sql.Row + std.Clone>(row: M) -> M needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn insert<M: Model + sql.Row + std.Clone>(row: M) -> M needs { sql.Db } fails { sql.Error } {
     let made = perform<M>([insert_of([row.clone()], "")], .Add)?
     if made.len() != 1 { fail sql.Error.Internal }
     made[0].clone()
 }
 
 /// Adds rows, all or none, with as few statements as possible.
-pub fn insert_all<M: Model + sql.Row + std.Clone>(rows: [M]) -> Vec<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn insert_all<M: Model + sql.Row + std.Clone>(rows: [M]) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    perform<M>(inserts(rows, "", sql.Db.dialect()), .Add)?
+}
+
+/// As few statements as the database allows for the number of values in one.
+priv fn inserts<M: Model>(rows: [M], conflict: str, d: sql.Dialect) -> Vec<sql.Query> {
     let width = std.num.max<u64>((Model.names<M>()).len(), 1)
     // SQLite only takes one row without any value at a time.
-    let most = if width == (Model.generated<M>()).len() { 1 } else { std.num.max<u64>(std.num.min<u64>(sql.Db.dialect().caps().max_bind_params, 30_000) / width, 1) }
+    let most = if width == (Model.generated<M>()).len() { 1 } else { std.num.max<u64>(std.num.min<u64>(d.caps().max_bind_params, 30_000) / width, 1) }
     let queries: Vec<sql.Query> = []
     let start: u64 = 0
     while start < rows.len {
         let end = std.num.min<u64>(rows.len, start + most)
-        queries.push(insert_of(rows[start..end], ""))
+        queries.push(insert_of(rows[start..end], conflict))
         start = end
     }
-    perform<M>(queries, .Add)?
+    queries
 }
 
 /// Adds a row unless it breaks a unique constraint, such as that of the primary key. Returns `None` if it does.
-pub fn insert_if_new<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn insert_if_new<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db } fails { sql.Error } {
     let made = perform<M>([insert_of([row.clone()], " ON CONFLICT DO NOTHING")], .Add)?
     if made.is_empty() { .None } else { .Some(made[0].clone()) }
 }
 
-/// Adds a row, or replaces the one with the same primary key.
-pub fn upsert<M: Model + sql.Row + std.Clone>(row: M) -> M needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    for k in Model.keys<M>() { if has(Model.generated<M>(), k) { fail sql.Error.Usage } }
-    // A hook has to know whether the row was there, so the two cases are separate writes. The row can come or go between them.
-    for _ in 0..3 {
-        if save(row)? is .Some(saved) { return saved.clone() }
-        let made = perform<M>([insert_of([row.clone()], on_key<M>())], .Add)?
-        if !made.is_empty() { return made[0].clone() }
-    }
-    fail sql.Error.Busy
+/// Adds the rows that break no unique constraint, and returns those. Either all of them are saved or none.
+pub fn insert_all_if_new<M: Model + sql.Row + std.Clone>(rows: [M]) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    perform<M>(inserts(rows, " ON CONFLICT DO NOTHING", sql.Db.dialect()), .Add)?
 }
 
-priv fn on_key<M: Model>() -> str {
-    let keys: Vec<str> = []
-    for k in Model.keys<M>() { keys.push("\"$k\"") }
-    " ON CONFLICT (${std.text.join(keys, ", ")}) DO NOTHING"
+/// A column with a unique constraint, for [[upsert_by]].
+pub struct Unique<M> { priv name: str }
+
+pub fn Col.unique<M, T>(c: Col<M, T>) -> Unique<M> { Unique { name: if c.at.path.is_empty() { c.at.name.clone() } else { "" } } }
+
+/// Adds a row, or replaces the one with the same primary key.
+pub fn upsert<M: Model + sql.Row + std.Clone>(row: M) -> M needs { sql.Db } fails { sql.Error } {
+    only_one(replace_all([row.clone()], Model.keys<M>())?)?
+}
+
+/// Adds rows, or replaces those with the same primary keys. Either all of them are saved or none. It fails with `Usage` if
+/// two of the rows have the same key.
+pub fn upsert_all<M: Model + sql.Row + std.Clone>(rows: [M]) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    replace_all(rows, Model.keys<M>())?
+}
+
+/// Adds a row, or replaces the one with the same values in these columns, which need a unique constraint together:
+/// `upsert_by(contact, [c.email.unique()])`. A row that was there keeps its primary key.
+pub fn upsert_by<M: Model + sql.Row + std.Clone>(row: M, unique: [Unique<M>]) -> M needs { sql.Db } fails { sql.Error } {
+    only_one(replace_all([row.clone()], names_of(unique))?)?
+}
+
+/// As [[upsert_all]], by columns with a unique constraint as in [[upsert_by]].
+pub fn upsert_all_by<M: Model + sql.Row + std.Clone>(rows: [M], unique: [Unique<M>]) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    replace_all(rows, names_of(unique))?
+}
+
+priv fn names_of<M>(unique: [Unique<M>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for u in unique { out.push(u.name.clone()) }
+    out
+}
+
+priv fn only_one<M: std.Clone>(rows: Vec<M>) -> M fails { sql.Error } {
+    if rows.len() != 1 { fail .Internal }
+    rows[0].clone()
+}
+
+/// The values of a row in these columns.
+priv fn values_of<M: Model>(row: M, columns: Vec<str>) -> Vec<sql.Val> fails { sql.Error } {
+    let names = Model.names<M>()
+    let values = Model.values(row)?
+    let out: Vec<sql.Val> = []
+    for c in columns { for i in 0..names.len() { if names[i] == c { out.push(values[i].clone()) } } }
+    out
+}
+
+/// What a replaced row gets: everything but its primary key, the columns that found it, and what the database makes.
+priv fn replaced_columns<M: Model>(on: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in Model.names<M>() { if !has(on, n) && !has(Model.keys<M>(), n) && !has(Model.generated<M>(), n) { out.push(n.clone()) } }
+    // Without any, the statement still has to return the row.
+    if out.is_empty() { out.push(on[0].clone()) }
+    out
+}
+
+priv fn replace_all<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    if on.is_empty() { fail .Usage }
+    for c in on { if c == "" || has(Model.generated<M>(), c) { fail .Usage } }
+    // PostgreSQL refuses the same key twice in one statement, and SQLite would keep the last one.
+    let seen: std.Set<str> = std.Set.new()
+    for row in rows {
+        let key = values_of(row, on)?
+        if any_null(key) { continue }
+        let text = std.text.show(key)
+        if seen.contains(text) { fail .Usage }
+        let _ = seen.insert(text)
+    }
+    if Model.hooked<M>() { return one_by_one(rows, on)? }
+    let quoted: Vec<str> = []
+    for c in on { quoted.push("\"$c\"") }
+    let sets: Vec<str> = []
+    for c in replaced_columns<M>(on) { sets.push("\"$c\" = excluded.\"$c\"") }
+    perform<M>(inserts(rows, " ON CONFLICT (${std.text.join(quoted, ", ")}) DO UPDATE SET ${std.text.join(sets, ", ")}", sql.Db.dialect()), .Add)?
+}
+
+/// Empty values are never equal for a unique constraint.
+priv fn any_null(values: Vec<sql.Val>) -> bool {
+    for v in values { if v.is_null() { return true } }
+    false
+}
+
+/// A hook has to know whether the row was there, so the two cases are statements of their own.
+priv fn one_by_one<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    let tx = sql.Db.begin(.Immediate)?
+    let done = false
+    defer { if !done { sql.Db.rollback(tx) ?? () } }
+    let out: Vec<M> = []
+    for row in rows { out.push(replace_in<M>(tx, row, on)?) }
+    sql.Db.commit(tx)?
+    done = true
+    out
+}
+
+priv fn replace_in<M: Model + sql.Row + std.Clone>(tx: u64, row: M, on: Vec<str>) -> M needs { sql.Db } fails { sql.Error } {
+    provide { sql.InTx(tx) } { replace_one(row, on)? }
+}
+
+priv fn replace_one<M: Model + sql.Row + std.Clone>(row: M, on: Vec<str>) -> M needs { sql.Db } fails { sql.Error } {
+    let key = values_of(row, on)?
+    if any_null(key) { return insert(row)? }
+    let columns = replaced_columns<M>(on)
+    let values = values_of(row, columns)?
+    let u = update<M>()
+    for i in 0..on.len() { u.filter.push(.Compare { at: plain(on[i]), op: "=", val: key[i].clone() }) }
+    for i in 0..columns.len() { u.sets.push(Set { name: columns[i].clone(), add: false, val: values[i].clone() }) }
+    let quoted: Vec<str> = []
+    for c in on { quoted.push("\"$c\"") }
+    // Another request can add or remove the row between the two.
+    for _ in 0..3 {
+        let changed = u.rows()?
+        if !changed.is_empty() { return changed[0].clone() }
+        let made = perform<M>([insert_of([row.clone()], " ON CONFLICT (${std.text.join(quoted, ", ")}) DO NOTHING")], .Add)?
+        if !made.is_empty() { return made[0].clone() }
+    }
+    fail .Busy
 }
 
 /// Writes every field of a row that is there already, found by its primary key. Returns `None` if there is no such row.
-pub fn save<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn save<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db } fails { sql.Error } {
     let names = Model.names<M>()
     let values = Model.values(row)?
     let u = update<M>()
@@ -103,11 +213,11 @@ priv fn updated<M: Model>(u: Update<M>, d: sql.Dialect) -> sql.Query {
 }
 
 /// Returns how many rows matched.
-pub fn Update.run<M: Model + sql.Row + std.Clone>(u: Update<M>) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn Update.run<M: Model + sql.Row + std.Clone>(u: Update<M>) -> u64 needs { sql.Db } fails { sql.Error } {
     count<M>(updated(u, sql.Db.dialect()), .Change)?
 }
 /// Returns the rows as they are now.
-pub fn Update.rows<M: Model + sql.Row + std.Clone>(u: Update<M>) -> Vec<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn Update.rows<M: Model + sql.Row + std.Clone>(u: Update<M>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     perform<M>([returning<M>(updated(u, sql.Db.dialect()))], .Change)?
 }
 
@@ -128,11 +238,11 @@ priv fn deleted<M: Model>(x: Delete<M>, d: sql.Dialect) -> sql.Query {
 }
 
 /// Returns how many rows it removed.
-pub fn Delete.run<M: Model + sql.Row + std.Clone>(x: Delete<M>) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn Delete.run<M: Model + sql.Row + std.Clone>(x: Delete<M>) -> u64 needs { sql.Db } fails { sql.Error } {
     count<M>(deleted(x, sql.Db.dialect()), .Remove)?
 }
 /// Returns the rows that it removed.
-pub fn Delete.rows<M: Model + sql.Row + std.Clone>(x: Delete<M>) -> Vec<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn Delete.rows<M: Model + sql.Row + std.Clone>(x: Delete<M>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     perform<M>([returning<M>(deleted(x, sql.Db.dialect()))], .Remove)?
 }
 
@@ -178,7 +288,7 @@ priv fn returning<M: Model>(q: sql.Query) -> sql.Query {
 }
 
 /// Runs writes that return their rows. Hooks need a transaction around both, and so do several statements.
-priv fn perform<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how: How) -> Vec<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn perform<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how: How) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     if queries.is_empty() { return [] }
     if queries.len() == 1 && !Model.hooked<M>() { return queries[0].returning_all<M>()? }
     let tx = sql.Db.begin(.Immediate)?
@@ -190,17 +300,20 @@ priv fn perform<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how: Ho
     rows
 }
 
-priv fn inside<M: Model + sql.Row + std.Clone>(tx: u64, queries: Vec<sql.Query>, how: How) -> Vec<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn inside<M: Model + sql.Row + std.Clone>(tx: u64, queries: Vec<sql.Query>, how: How) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     provide { sql.InTx(tx) } { with_hooks<M>(queries, how)? }
 }
 
-priv fn with_hooks<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how: How) -> Vec<M> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn with_hooks<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how: How) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     let all: Vec<M> = []
+    let at_ms: Option<i64> = .None
     for q in queries {
         for row in q.returning_all<M>()? {
             if Model.hooked<M>() {
+                let now = match at_ms { .Some(ms) => ms, .None => now_ms()? }
+                at_ms = .Some(now)
                 let change: Change<M> = match how { .Add => .Added { row: row.clone() }, .Change => .Changed { row: row.clone() }, .Remove => .Removed { row: row.clone() } }
-                for more in Model.changed(change, std.sys.Clock.wall().ns / 1_000_000)? { let _ = more.exec()? }
+                for more in Model.changed(change, now)? { let _ = more.exec()? }
             }
             all.push(row.clone())
         }
@@ -208,7 +321,15 @@ priv fn with_hooks<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how:
     all
 }
 
-priv fn count<M: Model + sql.Row + std.Clone>(q: sql.Query, how: How) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// The time of the database, so that all servers of an app agree, and writes need nothing but the database.
+priv fn now_ms() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>(match sql.Db.dialect() {
+        .Postgres => "SELECT CAST(extract(epoch FROM clock_timestamp()) * 1000 AS BIGINT)"
+        _ => "SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
+    }, [])?
+}
+
+priv fn count<M: Model + sql.Row + std.Clone>(q: sql.Query, how: How) -> u64 needs { sql.Db } fails { sql.Error } {
     if !Model.hooked<M>() { return q.exec()?.to_u64() }
     (perform<M>([returning<M>(q)], how)?).len()
 }

@@ -48,6 +48,10 @@ Events are not stored. A client only receives what is sent while it is connected
 
 If this matters to your application, include a sequence number in each event. A client that detects a gap can then fetch the current state.
 
+## Changes in the Database
+
+To send an event for every row that is added, changed or removed, use a [hook of `bl.orm`](orm-hooks#live-updates).
+
 ## Testing
 
 Provide `bl.Live.Off`, which has no listeners, and check the `topic` of the response, such as `assert resp.topic == "chat"`.
