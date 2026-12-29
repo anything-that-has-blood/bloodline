@@ -1,7 +1,7 @@
 /// Records where the time of one request goes, and shows it as a flame graph.
 Package {
     name: "bl.profile"
-    version: "0.17.0"
+    version: "0.18.0"
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
