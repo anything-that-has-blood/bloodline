@@ -1,6 +1,15 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.18 to 0.19
+
+Version 0.19 requires Blood 0.0.26. Install it as described in [Getting started](start#installing-blood), change `tag` to `"v0.19.0"` for all Bloodline packages, and run `blood pkg lock`. Do not use an earlier version of Bloodline with Blood 0.0.26 and PostgreSQL: with `bl.db.DeadlineNet`, queries on reused connections fail with `Timeout`.
+
+- Blood now requires a `Dep` for every package that your code uses, also for those that it only used through another one. `blood check` names what is missing.
+- If you use [`bl.otel`](tracing), replace its entry in `grants` with the three entries from [Tracing](tracing). Blood moved the export to a package of its own, `otel.http`.
+- If you call `bl.otel.run` directly within `bl.server.graceful`, move it to a function that takes the telemetry as a parameter, as `serve` in [Tracing](tracing#quick-start). Otherwise the compiler refuses the call with `call_aliases`.
+- `bl.otel.open` fails if the address of the collector contains a user name, a query or a fragment.
+
 ## From 0.17 to 0.18
 
 Version 0.18 records all [migrations](migrations) in one table. Change `tag` to `"v0.18.0"` for all Bloodline packages, and run `blood pkg lock`.

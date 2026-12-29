@@ -20,9 +20,9 @@ pub struct Telemetry {
     priv lines: std.sync.Shared<std.sync.Mutex<Lines>>
     priv tracer: std.sync.Shared<std.sync.Mutex<otel.Tracer>>
     priv trust_parent: bool
-    priv traces_to: Option<otel.OtlpHttpConfig>
-    priv metrics_to: Option<otel.OtlpHttpConfig>
-    priv logs_to: Option<otel.OtlpHttpConfig>
+    priv traces_to: Option<otel.http.Config>
+    priv metrics_to: Option<otel.http.Config>
+    priv logs_to: Option<otel.http.Config>
     priv metrics_every_ms: u64
     priv since_ns: u64
 }
@@ -34,9 +34,9 @@ pub fn open(service: str, options: Options = Options {}) -> Telemetry needs { st
     if !names(resource, "service.name") { resource.attributes.push(otel.Attribute.str("service.name", service)) }
     // The metrics of two processes with the same name would overwrite each other without it.
     if !names(resource, "service.instance.id") { resource.attributes.push(otel.Attribute.str("service.instance.id", unrecorded().span.trace_id.to_hex())) }
-    let traces_to = target("TRACES", "/v1/traces")?
-    let metrics_to = target("METRICS", "/v1/metrics")?
-    let logs_to = target("LOGS", "/v1/logs")?
+    let traces_to = target("TRACES", .Traces)?
+    let metrics_to = target("METRICS", .Metrics)?
+    let logs_to = target("LOGS", .Logs)?
     let sample = match setting("OTEL_TRACES_SAMPLER_ARG") {
         .Some(text) => std.num.parse_f64(text) ?? fail otel.Error.InvalidConfig { detail: "OTEL_TRACES_SAMPLER_ARG: $text" }
         .None => options.sample
@@ -76,9 +76,10 @@ priv fn setting(name: str) -> Option<str> needs { std.sys.Env } {
     if text == "" { .None } else { .Some(text) }
 }
 
-/// Blood's `otel` only reads the variables for traces. Each kind of data can have its own address and headers, and the
-/// headers can hold a key, so the ones for traces must not be sent anywhere else.
-priv fn target(kind: str, path: str) -> Option<otel.OtlpHttpConfig> needs { std.sys.Env } fails { otel.Error } {
+/// Each kind of data can have its own address and headers, and the headers can hold a key, so the ones for traces must
+/// not be sent anywhere else. Blood's `otel.http` refuses JSON for metrics and logs, which `post` sends itself, so every
+/// kind is read as traces. The address in the result is complete.
+priv fn target(kind: str, signal: otel.http.Signal) -> Option<otel.http.Config> needs { std.sys.Env } fails { otel.Error } {
     if std.text.eq_ignore_ascii_case(setting("OTEL_SDK_DISABLED") ?? "", "true") { return .None }
     if std.text.eq_ignore_ascii_case(setting("OTEL_${kind}_EXPORTER") ?? "", "none") { return .None }
     let own = setting("OTEL_EXPORTER_OTLP_${kind}_ENDPOINT")
@@ -90,7 +91,16 @@ priv fn target(kind: str, path: str) -> Option<otel.OtlpHttpConfig> needs { std.
         vars.push((if name == "ENDPOINT" && own.is_some() { "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" } else { "OTEL_EXPORTER_OTLP_$name" }, value))
     }
     let map = std.sys.EnvMap.from(vars) catch { _ => fail otel.Error.InvalidConfig { detail: "the variables for $kind" } }
-    let config = provide { std.sys.Env.Fixed(map) } { otel.OtlpHttpConfig.from_env()? }
-    if own.is_none() { config.endpoint = config.endpoint.replace("/v1/traces", path) }
+    let config = provide { std.sys.Env.Fixed(map) } {
+        otel.http.Config.from_env() catch {
+            otel.http.Error.InvalidEndpoint { endpoint } => fail otel.Error.InvalidConfig { detail: "the address for $kind: $endpoint" }
+            otel.http.Error.UserinfoNotAllowed => fail otel.Error.InvalidConfig { detail: "the address for $kind has a user name or password" }
+            otel.http.Error.InvalidHeader { name } => fail otel.Error.InvalidConfig { detail: "the header $name for $kind" }
+            otel.http.Error.InvalidDuration { field } => fail otel.Error.InvalidConfig { detail: "the $field for $kind" }
+            otel.http.Error.UnsupportedProtocol | otel.http.Error.InvalidQueueCapacity | otel.http.Error.InvalidBatchSize | otel.http.Error.Transport { .. } => fail otel.Error.InvalidConfig { detail: "the variables for $kind" }
+            e => fail e
+        }
+    }
+    config.endpoint = .Exact(config.url(signal))
     .Some(config)
 }

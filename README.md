@@ -8,7 +8,7 @@
 [![Tests](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodline/tests.json)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/anything-that-has-blood/bloodline/badges/coverage.json)](https://github.com/gothammm/bloodwork)
 [![Docs](https://github.com/anything-that-has-blood/bloodline/actions/workflows/docs.yml/badge.svg?branch=main)](https://anything-that-has-blood.github.io/bloodline/)
-[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-b81937)](https://github.com/anomalyco/blood)
+[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b81937)](https://github.com/anomalyco/blood)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 A small web framework for [Blood](https://github.com/anomalyco/blood). A handler takes a request and returns a response, or fails. Layers wrap handlers to add sessions, logging and security headers. Tests call the app directly, without a server.
@@ -68,11 +68,11 @@ blood run hello.main    # or api.main, or tasks.main
 
 ## Status
 
-Blood is pre-alpha, and so is Bloodline. Both change without a compatibility promise, and Blood's cryptography has not been audited. Do not use Bloodline in production. It is tested on Blood 0.0.25 only, on Linux x86-64 and on macOS with Apple silicon. [Limitations](docs/pages/limits.md) lists what is missing.
+Blood is pre-alpha, and so is Bloodline. Both change without a compatibility promise, and Blood's cryptography has not been audited. Do not use Bloodline in production. It is tested on Blood 0.0.26 only, on Linux x86-64 and on macOS with Apple silicon. [Limitations](docs/pages/limits.md) lists what is missing.
 
 ## Work on Bloodline
 
-Install Blood 0.0.25 as described in [Getting started](docs/pages/start.md), including the `SDKROOT` step if you use macOS 27. Then, from the top of the repository:
+Install Blood 0.0.26 as described in [Getting started](docs/pages/start.md), including the `SDKROOT` step if you use macOS 27. Then, from the top of the repository:
 
 ```sh
 blood pkg fetch        # once, to download the locked packages

@@ -28,16 +28,23 @@ pub layer DeadlinePoll(at_ns: u64): std.sys.Poll needs { std.sys.Poll, std.sys.C
 
 /// Makes blocking reads wait in `std.sys.Poll`, where `DeadlinePoll` can end them.
 pub layer DeadlineNet: std.sys.Net needs { std.sys.Net, std.sys.Poll } {
-    // A client that made its socket non-blocking wants an answer at once, not a wait.
-    let nonblocking: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    // Only a socket that was opened here can still be blocking. The pool of Blood's client keeps its connections
+    // non-blocking, so on one from an earlier request a read has to return at once.
+    let blocking: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
+        let fd = std.sys.Net.connect(addr, timeout)?
+        blocking.store(true, std.sync.Ordering.Release)
+        fd
+    }
 
     fn set_nonblocking(fd: std.os.Fd, on: bool) fails { std.sys.IoError } {
         std.sys.Net.set_nonblocking(fd, on)?
-        nonblocking.store(on, std.sync.Ordering.Release)
+        blocking.store(!on, std.sync.Ordering.Release)
     }
 
     fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
-        if !nonblocking.load(std.sync.Ordering.Acquire) && std.sys.Net.readable(fd)? == 0 { wait_readable(fd)? }
+        if blocking.load(std.sync.Ordering.Acquire) && std.sys.Net.readable(fd)? == 0 { wait_readable(fd)? }
         std.sys.Net.recv_upto(fd, mut into, max_bytes)?
     }
     ..
