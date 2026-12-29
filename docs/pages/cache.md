@@ -17,7 +17,7 @@ Dep {
         tag: "v0.19.0"
         path: "packages/cache"
     }
-    caps: [.Clock, .Random, .Scheduler]
+    caps: [.Clock, .Random]
 }
 ```
 
