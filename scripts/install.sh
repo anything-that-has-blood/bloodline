@@ -59,7 +59,9 @@ Package {
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-        Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Random] }
+        Grant { via: ["bl.otel", "otel.http"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Grant { via: ["bl.otel", "otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
     ]
 }
 END

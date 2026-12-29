@@ -8,8 +8,12 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 
 ### Changed
 
-- Requires Blood 0.0.26. Applications with `bl.otel` need more entries in `grants`, and a function of its own around `bl.otel.run`. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-17-to-0-18).
+- Requires Blood 0.0.26. Applications with `bl.otel` need more entries in `grants`, and a function of its own around `bl.otel.run`.
 - `bl.otel.open` refuses collector addresses with a user name, a query or a fragment, because Blood's `otel.http` does.
+
+### Fixed
+
+- `bl.db.DeadlineNet` works with the PostgreSQL client of Blood 0.0.26. Without this change, every query on a reused connection fails with `Timeout`.
 
 ## 0.16.0 - 2026-12-28
 
