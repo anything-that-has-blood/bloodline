@@ -38,13 +38,13 @@ test "bl.otel.a request and its steps are one trace" {
             assert spans.len() == 4
             let top = named(spans, "GET /tasks/{id}")
             assert top.parent_span_id is .None
-            assert top.status.code == .Error
+            assert top.status is .Error(_)
             assert resp.body == top.context.span.trace_id.to_hex()
             assert resp.header("x-trace-id") == .Some(resp.body)
             let work = named(spans, "work")
             assert work.parent_span_id == .Some(top.context.span.span_id)
-            assert work.status.code == .Unset
-            assert named(spans, "broken").status.code == .Error
+            assert work.status == .Unset
+            assert named(spans, "broken").status is .Error(_)
             let inner = named(spans, "inner")
             assert inner.parent_span_id == .Some(work.context.span.span_id)
             for span in spans {
@@ -132,8 +132,8 @@ test "bl.otel.a call to another service carries the trace, and its address no se
                 assert (sent[i].headers.get("traceparent") ?? "") == "00-${spans[i].context.span.trace_id.to_hex()}-${spans[i].context.span.span_id.to_hex()}-01"
             }
             assert text_of(spans[0], "url.full") == "https://api.example.com:443/ok/1"
-            assert spans[0].status.code == .Unset
-            assert spans[0].name == "GET" && spans[1].name == "POST" && spans[1].status.code == .Error
+            assert spans[0].status == .Unset
+            assert spans[0].name == "GET" && spans[1].name == "POST" && spans[1].status is .Error(_)
             for span in spans {
                 for a in span.attributes { if a.value is .Str(text) { assert !text.contains("secret") } }
             }
@@ -203,11 +203,11 @@ test "bl.otel.the standard variables decide what goes where" {
             ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://a:1/base/"), ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://b:2/here"),
             ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "key=secret"), ("OTEL_LOGS_EXPORTER", "none"), ("OTEL_SERVICE_NAME", "shop"),
         ], Options {})?
-        let traces = own.traces_to ?? otel.OtlpHttpConfig.default()
-        let meters = own.metrics_to ?? otel.OtlpHttpConfig.default()
-        assert traces.endpoint == "http://b:2/here" && traces.headers.len() == 1
+        let traces = own.traces_to ?? otel.http.Config {}
+        let meters = own.metrics_to ?? otel.http.Config {}
+        assert traces.url(.Traces) == "http://b:2/here" && traces.headers.len() == 1
         // The key for the traces goes nowhere else.
-        assert meters.endpoint == "http://a:1/base/v1/metrics" && meters.headers.is_empty()
+        assert meters.url(.Traces) == "http://a:1/base/v1/metrics" && meters.headers.is_empty()
         assert own.logs_to is .None
         assert resource_json(own.spans.resource()).contains("service.instance.id")
         assert resource_json(own.spans.resource()).contains("shop") && !resource_json(own.spans.resource()).contains("test")

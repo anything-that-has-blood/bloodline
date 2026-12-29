@@ -22,7 +22,7 @@ Package {
         Dep { name: "bl.metrics", source: .Path { path: "../../packages/metrics" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "metrics", source: .Blood }
         Dep { name: "bl.otel", source: .Path { path: "../../packages/otel" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Random] }
         Dep { name: "bl.jwt", source: .Path { path: "../../packages/jwt" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "jwt", source: .Blood }
         Dep { name: "bl.mcp", source: .Path { path: "../../packages/mcp" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }

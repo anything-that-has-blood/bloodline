@@ -55,10 +55,13 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, sql.
     } {
         let _ = sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)", [])?
         let _ = sql.exec("INSERT INTO notes (body) VALUES ('milk'), ('bread')", [])?
-        bl.server.graceful() {
-            bl.otel.run(telemetry) { bl.server.serve(port())? }
-        }
+        bl.server.graceful() { serve(telemetry)? }
     }
+}
+
+/// A function of its own, because Blood 0.0.26 refuses `bl.otel.run` directly in the block of `graceful`.
+priv fn serve(telemetry: bl.otel.Telemetry) needs { std.sys.Host, std.tasks.Tasks, bl.Web, bl.Log } fails { std.sys.IoError, http.RouteConflict } {
+    bl.otel.run(telemetry) { bl.server.serve(port())? }
 }
 // docs: end
 
@@ -85,8 +88,8 @@ test "the calls and statements of a request are its steps, without values" {
                 }
             }
             let spans = telemetry.spans.drain_all()
-            assert spans[0].status.code == .Unset
-            assert spans[1].status.code == .Error
+            assert spans[0].status == .Unset
+            assert spans[1].status is .Error(_)
             for a in spans[0].attributes { if a.value is .Str(text) { assert !text.contains("hidden") } }
         }
     }

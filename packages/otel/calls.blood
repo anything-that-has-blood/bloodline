@@ -58,12 +58,12 @@ priv fn method_name(method: http.Method) -> str {
 priv fn answered(move span: otel.Span, status: u16) needs { Tracer } {
     span.set_int("http.response.status_code", status.to_i64())
     // For the one who calls, a refused request is a failure too.
-    if status >= 400 { span.set_status(.Error) }
+    if status >= 400 { span.set_status(.Error("")) }
     Tracer.finish(move span)
 }
 
 priv fn failed(move span: otel.Span, error: http.ClientError) needs { Tracer } {
     if error is .Response { status, .. } { span.set_int("http.response.status_code", status.to_i64()) }
-    span.set_status(.Error)
+    span.set_status(.Error(""))
     Tracer.finish(move span)
 }

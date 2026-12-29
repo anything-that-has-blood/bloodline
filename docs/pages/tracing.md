@@ -17,17 +17,19 @@ Dep {
     name: "bl.otel"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.16.0"
+        tag: "v0.17.0"
         path: "packages/otel"
     }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
 
-Add one more entry to the `grants` from [Getting started](start), which lets it use Blood's `otel`. Leave it out if your manifest has a `Dep` for `otel` itself, because Blood refuses both together:
+Add these entries to the `grants` from [Getting started](start). They let it use Blood's `otel` and `otel.http`. If your manifest has a `Dep` for one of these packages, leave out the entry whose `via` ends with it, because Blood refuses both together:
 
 ```text package.blood
-Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Random] }
+Grant { via: ["bl.otel", "otel.http"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+Grant { via: ["bl.otel", "otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
 ```
 
 ## Quick Start

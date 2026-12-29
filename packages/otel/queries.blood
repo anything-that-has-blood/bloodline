@@ -44,7 +44,7 @@ priv fn begin(parent: bl.Span, statement: str) -> Option<otel.Span> needs { Trac
 priv fn end(move span: Option<otel.Span>, statement: str, start_ns: u64, ok: bool) needs { Tracer, bl.metrics.Meter } {
     bl.metrics.Meter.queried(statement, Tracer.now_ns().saturating_sub(start_ns).to_f64() / 1_000_000_000.0)
     if move span is .Some(s) {
-        if !ok { s.set_status(.Error) }
+        if !ok { s.set_status(.Error("")) }
         Tracer.finish(move s)
     }
 }

@@ -43,7 +43,7 @@ priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
     needs { bl.Log, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
     // The address comes from the settings and never from a request. It is usually on this machine, without TLS.
     provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-        let exporter = otel.OtlpHttpExporter.new((telemetry.traces_to ?? otel.OtlpHttpConfig.default()).clone())
+        let exporter = otel.http.Exporter.new((telemetry.traces_to ?? otel.http.Config {}).clone())
         let spans = Lost { what: "spans" }
         let lines = Lost { what: "log lines" }
         let batches = Lost { what: "batches of metrics" }
@@ -56,13 +56,13 @@ priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
             let until = now + LAST_MS
             if telemetry.traces_to is .Some(to) {
                 // A collector that hangs must not hold up the end of the program.
-                if last { exporter = otel.OtlpHttpExporter.new(hurried(to, until)) }
+                if last { exporter = otel.http.Exporter.new(hurried(to, until)) }
                 if last || telemetry.spans.should_flush(now) {
                     let waiting = telemetry.spans.len()
-                    if (try exporter.flush_shared_all(telemetry.spans)) is .Err(e) { spans.add(waiting, std.text.show(e)) }
+                    if flush(mut exporter, telemetry.spans) is .Some(why) { spans.add(waiting, why) }
                     let all = telemetry.spans.stats().dropped
                     if all > dropped { spans.add(all - dropped, FULL); dropped = all }
-                    spans.say(to.endpoint, now, last)
+                    spans.say(to.url(.Traces), now, last)
                 }
             }
             if telemetry.logs_to is .Some(to) {
@@ -72,7 +72,7 @@ priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
                     if batch.dropped > 0 { lines.add(batch.dropped, FULL) }
                     if !batch.waiting.is_empty() {
                         if post(if last { hurried(to, until) } else { to.clone() }, logs_json(telemetry.spans.resource(), batch.waiting)) is .Some(why) { lines.add(batch.waiting.len(), why) }
-                        lines.say(to.endpoint, now, last)
+                        lines.say(to.url(.Traces), now, last)
                     }
                 }
             }
@@ -81,7 +81,7 @@ priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
                     metrics_at = now
                     let body = metrics_json(telemetry.spans.resource(), telemetry.meters.registry.gather(), telemetry.since_ns, wall_ns())
                     if post(if last { hurried(to, until) } else { to.clone() }, body) is .Some(why) { batches.add(1, why) }
-                    batches.say(to.endpoint, now, last)
+                    batches.say(to.url(.Traces), now, last)
                 }
             }
             if last { break }
@@ -90,18 +90,37 @@ priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
     }
 }
 
+/// Why the spans could not be sent, or `None`.
+priv fn flush(mut exporter: otel.http.Exporter, spans: otel.SharedBatchProcessor) -> Option<str> needs { http.Client, std.sys.Clock } {
+    try {
+        let _ = exporter.flush_shared_all(spans)?
+        .None
+    } catch {
+        otel.http.Error.Transport { status: .Some(status), .. } => .Some("status $status")
+        otel.http.Error.Transport { message, .. } => .Some(message)
+        // `open` has checked the settings.
+        otel.http.Error.InvalidEndpoint { .. } | otel.http.Error.UserinfoNotAllowed | otel.http.Error.InvalidHeader { .. } | otel.http.Error.InvalidDuration { .. } | otel.http.Error.UnsupportedProtocol | otel.http.Error.InvalidQueueCapacity | otel.http.Error.InvalidBatchSize => .Some("the settings are not valid")
+        otel.Error.InvalidTraceId { detail } | otel.Error.InvalidSpanId { detail } | otel.Error.InvalidTraceState { detail } | otel.Error.InvalidBaggage { detail } | otel.Error.Encode { detail } | otel.Error.InvalidConfig { detail } => .Some(detail)
+        otel.Error.Proto { err } => .Some(std.text.show(err))
+        otel.Error.Shutdown => .Some("the exporter is closed")
+    }
+}
+
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
-priv fn hurried(config: otel.OtlpHttpConfig, until_ms: u64) -> otel.OtlpHttpConfig needs { std.sys.Clock } {
+priv fn millis(time: std.time.Duration) -> u64 { (time.ns / 1_000_000).to_u64() }
+
+priv fn hurried(config: otel.http.Config, until_ms: u64) -> otel.http.Config needs { std.sys.Clock } {
     let left = std.num.max<u64>(until_ms.saturating_sub(now_ms()), 100)
-    otel.OtlpHttpConfig { timeout_ms: std.num.min<u64>(config.timeout_ms, left), max_retries: 0, ..config.clone() }
+    otel.http.Config { timeout: std.time.millis(std.num.min<u64>(millis(config.timeout), left).to_i64()), max_retries: 0, ..config.clone() }
 }
 
 /// Why it failed, or `None`. It is not repeated: metrics count from the start of the process, so the next ones have
 /// everything that these had, and log lines are in the log anyway.
-priv fn post(config: otel.OtlpHttpConfig, json: str) -> Option<str> needs { http.Client } {
-    let req = http.ClientRequest { body: .Json { data: json.clone() }, ..http.ClientRequest.post(config.endpoint).with_timeout(http.ClientTimeout { connect_ms: config.timeout_ms, headers_ms: config.timeout_ms, total_ms: config.timeout_ms, idle_ms: config.timeout_ms }) }
-    for pair in config.headers { if (try req.headers.set(pair.0, pair.1)) is .Err(e) { return .Some(std.text.show(e)) } }
+priv fn post(config: otel.http.Config, json: str) -> Option<str> needs { http.Client } {
+    let most = millis(config.timeout)
+    let req = http.ClientRequest { body: .Json { data: json.clone() }, ..http.ClientRequest.post(config.url(.Traces)).with_timeout(http.ClientTimeout { connect_ms: most, headers_ms: most, total_ms: most, idle_ms: most }) }
+    for header in config.headers { if (try req.headers.set(header.name, std.Redacted.expose<str>(header.value))) is .Err(e) { return .Some(std.text.show(e)) } }
     match try http.Client.execute(req) {
         .Ok(resp) => if resp.status < 300 { .None } else { .Some("status ${resp.status}") }
         .Err(e) => .Some(std.text.show(e))

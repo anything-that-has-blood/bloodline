@@ -88,7 +88,7 @@ pub fn requests(req: bl.Req, route: str, next: bl.Req -> bl.Resp from { next }) 
     let trace_id = own.trace_id.clone()
     let resp = bl.metrics.requests(bl.Req { trace_id: own.trace_id, span_id: own.id, ..req.clone() }, route, next)
     span.set_int("http.response.status_code", resp.status.to_i64())
-    if resp.status >= 500 { span.set_status(.Error) }
+    if resp.status >= 500 { span.set_status(.Error("")) }
     Tracer.finish(move span)
     resp.with_header("x-trace-id", trace_id)
 }
@@ -124,7 +124,7 @@ priv fn record<R>(name: str, kind: otel.SpanKind, parent: Option<otel.TraceConte
     let span = Tracer.start(name, kind, parent)
     let done = false
     defer {
-        if !done { span.set_status(.Error) }
+        if !done { span.set_status(.Error("")) }
         Tracer.finish(span.clone())
     }
     let result = body(mark(span))?
