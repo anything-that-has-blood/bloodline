@@ -16,7 +16,7 @@ Dep {
     name: "bl.metrics"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.16.0"
+        tag: "v0.17.0"
         path: "packages/metrics"
     }
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
