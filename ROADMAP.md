@@ -55,7 +55,7 @@ We build on these instead of writing our own:
 | HikariCP | Rules for pool lifetimes, keepalive and leak detection | Stage 2 |
 | Erlang | Let it crash, and start it again | Stage 1 |
 
-What we leave out: Redis or any other server besides your database, an ORM with lazy loading and callbacks, hidden global state, and magic that the compiler cannot check.
+What we leave out: Redis or any other server besides your database, an ORM that runs queries you do not see, hidden global state, and magic that the compiler cannot check.
 
 ## Packages
 
@@ -68,6 +68,7 @@ packages/
   settings/  bl.settings settings and .env files
   db/        bl.db       pools, retries, migrations       needs core
   migrate/   bl.migrate  SQL files, a migrate command     needs db
+  orm/       bl.orm      typed queries, joins, hooks
   auth/      bl.auth     Google and GitHub login          needs db
   jobs/      bl.jobs     background jobs, cron            needs db
   bus/       bl.bus      pub/sub, by default over the database needs core, db
@@ -204,6 +205,7 @@ An adapter provides `sql.Db`, and a small service with `ping`, `stats` and `main
 - **Count connections across processes** (documented). The limit is per process, so an app divides what PostgreSQL allows by the number of its processes. Ten processes with ten connections each already reach the default of 100.
 - **SQLite as a serious choice** (done, with several processes or with `bl.db.share`). Four processes that only write reach 13,000 transactions a second without losing an update, and 40 killed writers left the file intact. `scripts/database.sh` repeats a shorter version. With eight writers, single writes waited for up to 0.8 seconds.
 - **Migrations** for each package on its own, run by one process at a time (done: `bl.db.migrate`). A migration states its SQL for each database, and a failure names the package and the migration. Migrations can be undone, and can run without a transaction (done). `bl.migrate` (done) reads SQL files, compiles them into the program, and gives an application the command `migrate`.
+- **Typed queries** (done: `bl.orm`). A struct stands for a table, and the compiler checks columns and values. Conditions, joins, fields within JSON, batches for large tables, and hooks. One suite expects the same results from both databases. Nothing is loaded without a call, and a hook is a pure function that returns statements for the same transaction, so it cannot hide a slow call. One row costs about 1 µs more than with `sql"..."`. Migrations stay handwritten. Open: a check that compares models with the tables, and `bl.auth` as its first user within the framework.
 - **Tests** that run each test in a transaction and roll it back (done with `sql.InTx`, documented and tested).
 
 PostgreSQL and SQLite come first. MySQL needs a wire protocol client that Blood does not have, so it waits for stage 7.
@@ -342,7 +344,7 @@ These run from stage 1 on, and grow with it:
 
 - **Hostile input**: random and broken HTTP, JSON and routes, run every night.
 - **Chaos**: a script that kills processes, restarts the database and cuts the network under load, then checks that nothing was lost.
-- **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour. The memory includes what the system has swapped out. The first run measured only the resident size, which hid a slow growth of the PostgreSQL app, about 0.5 MB an hour. The cause is in Blood (#8824).
+- **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour. The memory includes what the system has swapped out. The first run measured only the resident size, which hid a slow growth of the PostgreSQL app, about 0.5 MB an hour. The cause is in Blood (#8824). Version 0.15.0 with `bl.db.PerThread` passed on 2026-12-29: 8.6 million requests for each database, no lost write, and the PostgreSQL app went from 4.3 to 5.0 MB.
 - **Simulated time** for retries, timeouts, cron and leases, so that hours are tested in milliseconds.
 - **One suite for all adapters**, which a new database or bus has to pass.
 - **Honest benchmarks** against Hono, Elysia, axum and Rails: same machine, same work, including a database, with scripts that anyone can run.

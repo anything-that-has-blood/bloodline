@@ -1,0 +1,5 @@
+namespace ormtrial
+
+test "everything holds on SQLite" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert std.text.join(suite()?, "\n") == "" }
+}

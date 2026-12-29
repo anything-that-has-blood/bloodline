@@ -41,6 +41,7 @@ Package {
         Dep { name: "bl.auth", $(from_repo auth), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.cache", $(from_repo cache), caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "bl.bus", $(from_repo bus), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.orm", $(from_repo orm), caps: [.Clock] }
         Dep { name: "bl.idempotency", $(from_repo idempotency), caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", $(from_repo mcp), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
@@ -72,6 +73,12 @@ struct Settings {
     port: u16 = 8080,
 }
 
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "notes")
+struct Note { @bl.orm.Model(key: true) id: i64, details: bl.orm.Json<i64>, tag: Option<str> }
+
+priv fn notes() -> Vec<Note> needs { sql.Db } fails { sql.Error } { bl.orm.from<Note>().filter(Note.c().tag.is(.None)).all()? }
+
 pub layer App: bl.Web needs { bl.profile.Profiler } { fn respond(req: bl.Req) -> bl.Resp { bl.profile.requests(req) { _ => bl.Resp.text(200, "ok") } } }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, config.Error } {
@@ -82,6 +89,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     provide { bl.ratelimit.Off } { bl.ratelimit.require(bl.ratelimit.Rule { name: "all", burst: 1, per_minute: 1 }, "ann") ?? () }
     assert bl.jobs.migrations().owner == "bl_jobs"
     provide { http.SseHub.None, bl.bus.ToLive } { bl.bus.Listener.heard(bl.bus.Message { topic: "a" }) }
+    provide { sql.Recorder(.Sqlite) } { let _ = try notes() }
     assert bl.idempotency.migrations().owner == "bl_idempotency"
     assert (try bl.migrate.folder("app", "nowhere")) is .Err(_)
     provide { bl.cache.Off } { assert bl.cache.get_or<i64>("a", 1_000) { 1 } == 1 }

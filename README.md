@@ -83,7 +83,7 @@ sh scripts/check.sh    # run the checks CI runs (`tests` or `builds` runs one ha
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt \
+bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/orm packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt \
     --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 
@@ -102,6 +102,7 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/server/` | serves an app over HTTP, with multiple processes and worker threads |
 | `packages/settings/` | settings from the environment and `.env` files |
 | `packages/db/` | deadlines, a circuit breaker, warnings and migrations for any `sql.Db`, and SQLite on worker threads |
+| `packages/orm/` | typed queries, joins, writes and hooks for the tables of an app |
 | `packages/migrate/` | migrations from SQL files, also compiled into the program, and the command `migrate` |
 | `packages/jobs/` | background jobs in the app's own database, with retries |
 | `packages/auth/` | login with Google, GitHub and other OpenID Connect providers |

@@ -10,6 +10,8 @@ Blood includes the clients: `sql.pg` for PostgreSQL, with a connection pool, and
 
 `bl.db` only relies on `sql.Db` and on the network services of the standard library, and works with other clients too.
 
+To read and write tables with typed queries instead of SQL, add [`bl.orm`](orm).
+
 ## Installation
 
 `bl.db` is a separate package. Add it to your `package.blood`, next to `sql` and the client you use:

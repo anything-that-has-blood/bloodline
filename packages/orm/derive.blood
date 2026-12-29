@@ -1,0 +1,123 @@
+/// `@derive(bl.orm.Model)`, which runs in the compiler.
+namespace bl.orm
+
+@budget(max_steps: 500000)
+pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { model_plan(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+priv fn refuse(field: str, reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason: reason.clone() } }
+
+priv fn is_name(name: str) -> bool {
+    if name == "" || name.len() > 63 { return false }
+    let bytes: [u8] = name
+    for i in 0..bytes.len {
+        let c = bytes[i]
+        let letter = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95
+        if !letter && !(i > 0 && c >= 48 && c <= 57) { return false }
+    }
+    true
+}
+
+priv fn only(attrs: Vec<std.meta.AttrArg>, allowed: [str], field: str) fails { std.meta.Refused } {
+    for a in attrs {
+        let known = false
+        for name in allowed { if a.key == name { known = true } }
+        if !known { fail refuse(field, if field == "" { "`${a.key}` belongs on a field" } else { "`${a.key}` belongs on the struct" }) }
+    }
+}
+
+priv fn texts(mut b: std.meta.Builder, names: Vec<str>) -> std.meta.Expr {
+    let all: Vec<std.meta.Expr> = []
+    for n in names { all.push(std.meta.str_lit(mut b, n)) }
+    quote { [..$all] }
+}
+
+/// Whether the type is an `Option`, and whether it is a `Json` or an `Option` of one.
+priv fn shape(s: std.meta.Schema, ty: std.meta.Ty) -> (bool, bool) {
+    match s.types[ty.id] {
+        .Named { def, args } => {
+            let info = s.defs[def.id].clone()
+            // The path of a generic type names its arguments too.
+            let path = if info.generic_path == "" { info.path } else { info.generic_path }
+            if path == "std.Option" && args.len() == 1 { let (_, json) = shape(s, args[0]); return (true, json) }
+            (false, path == "bl.orm.Json")
+        }
+        _ => (false, false)
+    }
+}
+
+priv fn body(name: str, expr: std.meta.Expr) -> std.meta.ImplFn { std.meta.ImplFn { name: name.clone(), overflow: .Default, body: expr } }
+
+priv fn model_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = s.defs[s.target.id].clone()
+    let fields = match info.shape {
+        .Struct { fields, .. } => fields.clone()
+        _ => fail refuse("", "bl.orm.Model needs a struct")
+    }
+    let head = s.def_attrs[s.target.id].clone()
+    only(head, ["table", "hooks"], "")?
+    let table = std.meta.attr_str(head, "table", "")?
+    if !is_name(table) { fail refuse("", "add @bl.orm.Model(table: \"..\") to the struct, with the name of its table") }
+    let hooked = std.meta.attr_bool(head, "hooks")?
+
+    let make = std.meta.declared_use(s, "bl.orm.internal.col")?
+    let to_val = std.meta.declared_use(s, "bl.orm.internal.val")?
+    let decode = std.meta.declared_use(s, "sql.internal.decode_at")?
+    let column = std.meta.declared_use(s, "bl.orm.Col")?
+    let b = std.meta.builder(s)
+    let me = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let first = std.meta.param(mut b, 0u32)
+    // The second parameter of `from_indexed` and of `changed`.
+    let map = std.meta.param(mut b, 1u32)
+    let names: Vec<str> = []
+    let keys: Vec<str> = []
+    let generated: Vec<str> = []
+    let cols: Vec<std.meta.StructField> = []
+    let col_inits: Vec<std.meta.FieldInit> = []
+    let row_inits: Vec<std.meta.FieldInit> = []
+    let values: Vec<std.meta.Expr> = []
+    for f in fields {
+        only(f.attrs, ["key", "generated", "column"], f.name)?
+        if f.refined is .Some(_) { fail refuse(f.name, "a refined type cannot be a column") }
+        let name = std.meta.attr_str(f.attrs, "column", f.name)?
+        if !is_name(name) { fail refuse(f.name, "`$name` cannot be the name of a column") }
+        for other in names { if other == name { fail refuse(f.name, "two fields have the column `$name`") } }
+        if std.meta.attr_bool(f.attrs, "key")? { keys.push(name.clone()) }
+        if std.meta.attr_bool(f.attrs, "generated")? { generated.push(name.clone()) }
+        let ty = std.meta.push_ty(mut b, .Named { def: column, args: [me, f.ty] })
+        cols.push(std.meta.StructField { name: f.name.clone(), ty })
+        let (optional, json) = shape(s, f.ty)
+        col_inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $make::<$(me), $(f.ty)>($name, $optional, $json) } })
+        let slot = std.meta.u64_lit(mut b, names.len())
+        let read: std.meta.Expr = quote { $decode::<$(f.ty)>($first, $map, $slot) }
+        row_inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $read? } })
+        let field: std.meta.Expr = quote { $first.$(f.name) }
+        let value: std.meta.Expr = quote { $to_val::<$(f.ty)>($field) }
+        values.push(quote { $value? })
+        names.push(name)
+    }
+    if keys.is_empty() { fail refuse("", "mark the fields of the primary key with @bl.orm.Model(key: true)") }
+
+    let cols_ty = std.meta.push_ty(mut b, .Emitted { item: 0u64 })
+    let cols_def = std.meta.emitted_def(0u64)
+    let all_cols: std.meta.Expr = quote { $cols_def { ..$col_inits } }
+    let all_values: std.meta.Expr = quote { [..$values] }
+    let changed = if hooked {
+        let call = std.meta.trait_call(mut b, std.meta.declared_use(s, "bl.orm.Hooks")?, "changed", [std.meta.CallArg { convention: .Read, value: first }, std.meta.CallArg { convention: .Read, value: map }])
+        quote { $call? }
+    } else { let none: Vec<std.meta.Expr> = []; quote { [..$none] } }
+    let items: Vec<std.meta.Item> = [
+        std.meta.Item.Struct { name: "${info.name}.Cols", fields: cols }
+        std.meta.Item.Fn { name: "${info.name}.c", params: [], return_type: cols_ty, needs: [], overflow: .Default, body: all_cols }
+        std.meta.Item.Impl { trait_def: s.trait_def, self_type: me, fns: [
+            body("table", std.meta.str_lit(mut b, table)), body("names", texts(mut b, names)), body("keys", texts(mut b, keys))
+            body("generated", texts(mut b, generated)), body("values", all_values)
+            body("hooked", std.meta.bool_lit(mut b, hooked)), body("changed", changed)
+        ] }
+        std.meta.Item.Impl { trait_def: std.meta.declared_use(s, "sql.Row")?, self_type: me, fns: [
+            body("columns", texts(mut b, names)), body("from_indexed", std.meta.quote_record(mut b, s.target, row_inits))
+        ] }
+    ]
+    .Items { types: b.types, pats: b.pats, exprs: b.exprs, items }
+}

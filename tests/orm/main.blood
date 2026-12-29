@@ -1,0 +1,12 @@
+/// ormtrial [url]    prints what does not hold on this PostgreSQL, or on SQLite without one, and nothing if everything does
+namespace ormtrial
+
+pub fn main() needs { std.sys.Host } fails { sql.Error } {
+    let args = std.os.args()
+    if args.is_empty() { provide { sql.sqlite.Memory } { report()? }; return }
+    let pool = sql.pg.Pool.open_url(args[0])?
+    defer sql.pg.Pool.close(move pool)
+    provide { sql.pg.Pooled(pool) } { report()? }
+}
+
+fn report() needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } { for line in suite()? { std.sys.Stdio.eprintln(line) } }

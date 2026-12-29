@@ -1,0 +1,187 @@
+/// Conditions and sorting, which become SQL when the database is known.
+namespace bl.orm
+
+/// A condition on the rows of `M`.
+pub struct Cond<M> { priv node: Node }
+
+priv enum Node {
+    Compare { at: Place, op: str, val: sql.Val }
+    OneOf { at: Place, vals: Vec<sql.Val> }
+    All { of: Vec<Node> }
+    Any { of: Vec<Node> }
+    Not { of: Vec<Node> }
+    /// The text is in the column, or at its start.
+    Within { at: Place, text: str, start: bool }
+    Broken { why: sql.Error }
+}
+
+pub struct Order<M> { priv at: Place, priv down: bool }
+
+priv fn compare<M, T: sql.ToVal>(c: Col<M, T>, op: str, x: T) -> Cond<M> {
+    Cond { node: match (try sql.ToVal.to_val(x)) {
+        .Ok(val) => .Compare { at: c.at.clone(), op: op.clone(), val }
+        .Err(why) => .Broken { why }
+    } }
+}
+
+/// Equal. For an optional column, `is(.None)` finds the rows without a value.
+pub fn Col.is<M, T: sql.ToVal>(c: Col<M, T>, x: T) -> Cond<M> { compare(c, "=", x) }
+/// Different. For an optional column, that includes rows without a value.
+pub fn Col.is_not<M, T: sql.ToVal>(c: Col<M, T>, x: T) -> Cond<M> { compare(c, "<>", x) }
+pub fn Col.above<M, T: sql.ToVal>(c: Col<M, T>, x: T) -> Cond<M> { compare(c, ">", x) }
+pub fn Col.at_least<M, T: sql.ToVal>(c: Col<M, T>, x: T) -> Cond<M> { compare(c, ">=", x) }
+pub fn Col.below<M, T: sql.ToVal>(c: Col<M, T>, x: T) -> Cond<M> { compare(c, "<", x) }
+pub fn Col.at_most<M, T: sql.ToVal>(c: Col<M, T>, x: T) -> Cond<M> { compare(c, "<=", x) }
+
+/// One of these values, where `.None` stands for rows without one. No row matches an empty list.
+pub fn Col.one_of<M, T: sql.ToVal>(c: Col<M, T>, xs: [T]) -> Cond<M> {
+    let vals: Vec<sql.Val> = []
+    for x in xs {
+        match (try sql.ToVal.to_val(x)) {
+            .Ok(v) => vals.push(v)
+            .Err(why) => return Cond { node: .Broken { why } }
+        }
+    }
+    Cond { node: .OneOf { at: c.at.clone(), vals } }
+}
+
+/// The text appears somewhere in the column. Upper and lower case differ. It reads every row, so it is for small tables, or
+/// next to a condition that leaves few.
+pub fn Col.contains<M>(c: Col<M, str>, text: str) -> Cond<M> { Cond { node: .Within { at: c.at.clone(), text: text.clone(), start: false } } }
+/// As [[Col.contains]], at the start of the column.
+pub fn Col.starts_with<M>(c: Col<M, str>, text: str) -> Cond<M> { Cond { node: .Within { at: c.at.clone(), text: text.clone(), start: true } } }
+
+/// The smallest first, and rows without a value last.
+pub fn Col.asc<M, T>(c: Col<M, T>) -> Order<M> { Order { at: c.at.clone(), down: false } }
+/// The largest first, and rows without a value before them.
+pub fn Col.desc<M, T>(c: Col<M, T>) -> Order<M> { Order { at: c.at.clone(), down: true } }
+
+/// An optional column as one that always has a value, to join it with another or to compare it without `.Some`.
+pub fn Col.filled<M, T>(c: Col<M, Option<T>>) -> Col<M, T> { Col { at: c.at.clone() } }
+
+priv fn within(at: Place, path: str, kind: Kind) -> Place {
+    Place { name: at.name.clone(), path: path.split("."), kind, optional: true }
+}
+
+/// A text within JSON, such as `p.data.text("address.city")`. A field of another type counts as missing.
+pub fn Col.text<M, T>(c: Col<M, Json<T>>, path: str) -> Col<M, str> { Col { at: within(c.at, path, .Text) } }
+/// A whole number of up to 18 digits within JSON.
+pub fn Col.int<M, T>(c: Col<M, Json<T>>, path: str) -> Col<M, i64> { Col { at: within(c.at, path, .Int) } }
+/// A number within JSON.
+pub fn Col.real<M, T>(c: Col<M, Json<T>>, path: str) -> Col<M, f64> { Col { at: within(c.at, path, .Real) } }
+/// A boolean within JSON.
+pub fn Col.bool<M, T>(c: Col<M, Json<T>>, path: str) -> Col<M, bool> { Col { at: within(c.at, path, .Bool) } }
+
+priv fn nodes<M>(conds: Vec<Cond<M>>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for c in conds { out.push(c.node.clone()) }
+    out
+}
+
+/// All of these. True for an empty list.
+pub fn all_of<M>(conds: Vec<Cond<M>>) -> Cond<M> { Cond { node: .All { of: nodes(conds) } } }
+/// At least one of these. False for an empty list.
+pub fn any_of<M>(conds: Vec<Cond<M>>) -> Cond<M> { Cond { node: .Any { of: nodes(conds) } } }
+pub fn not<M>(cond: Cond<M>) -> Cond<M> { Cond { node: .Not { of: [cond.node.clone()] } } }
+
+/// How the columns are written: with the short name of their table, or alone.
+priv fn push_name(mut b: sql.QueryBuilder, alias: str, name: str) {
+    if alias != "" { b.lit(alias); b.lit(".") }
+    b.push_query(sql.internal.table_ident(name))
+}
+
+priv fn push_place(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, at: Place) {
+    // Two equal values of JSON can differ in their text, so only fields can be compared.
+    if at.kind == .Json { b.record_error(.Usage); return }
+    if at.kind == .Column { push_name(mut b, alias, at.name); return }
+    for part in at.path {
+        // They end up between quotes in the text of the statement.
+        if part == "" || part.contains("'") || part.contains("\"") || part.contains("\\") || part.contains("\0") { b.record_error(.Usage); return }
+    }
+    match d {
+        .Postgres => {
+            b.lit("(CASE WHEN jsonb_typeof("); push_field(mut b, alias, at)
+            b.lit(match at.kind { .Text => ") = 'string'", .Bool => ") = 'boolean'", _ => ") = 'number'" })
+            if at.kind == .Int { b.lit(" AND "); push_field(mut b, alias, at); b.lit("::text SIMILAR TO '-?[0-9]{1,18}'") }
+            b.lit(" THEN "); push_field(mut b, alias, at)
+            b.lit(match at.kind { .Text => " #>> '{}' END)", .Bool => "::boolean END)", .Int => "::bigint END)", _ => "::double precision END)" })
+        }
+        .Sqlite => {
+            b.lit("(CASE WHEN "); push_json(mut b, "json_type", alias, at)
+            b.lit(match at.kind { .Text => " = 'text'", .Bool => " IN ('true', 'false')", .Int => " = 'integer'", _ => " IN ('integer', 'real')" })
+            b.lit(" THEN "); push_json(mut b, "json_extract", alias, at); b.lit(" END)")
+        }
+        _ => b.record_error(.Usage)
+    }
+}
+
+priv fn push_field(mut b: sql.QueryBuilder, alias: str, at: Place) {
+    b.lit("("); push_name(mut b, alias, at.name)
+    for part in at.path { b.lit(" -> '"); b.lit(part); b.lit("'") }
+    b.lit(")")
+}
+
+priv fn push_json(mut b: sql.QueryBuilder, function: str, alias: str, at: Place) {
+    b.lit(function); b.lit("("); push_name(mut b, alias, at.name); b.lit(", '$$")
+    for part in at.path { b.lit(".\""); b.lit(part); b.lit("\"") }
+    b.lit("')")
+}
+
+priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Node) {
+    match node {
+        .Compare { at, op, val } => {
+            let or_none = op == "<>" && at.optional && !val.is_null()
+            if or_none { b.lit("("); push_place(mut b, d, alias, at); b.lit(" IS NULL OR ") }
+            push_place(mut b, d, alias, at)
+            if val.is_null() {
+                if op == "=" { b.lit(" IS NULL") } else if op == "<>" { b.lit(" IS NOT NULL") } else { b.record_error(.Usage) }
+                return
+            }
+            b.lit(" "); b.lit(op); b.lit(" ")
+            b.push_val(val.clone())
+            if or_none { b.lit(")") }
+        }
+        .OneOf { at, vals } => {
+            // `IN` never finds a missing value.
+            let there: Vec<sql.Val> = []
+            for v in vals { if !v.is_null() { there.push(v.clone()) } }
+            let or_none = there.len() < vals.len()
+            if there.is_empty() && !or_none { b.lit("1 = 0"); return }
+            b.lit("(")
+            if or_none { push_place(mut b, d, alias, at); b.lit(" IS NULL") }
+            if or_none && !there.is_empty() { b.lit(" OR ") }
+            if !there.is_empty() { push_place(mut b, d, alias, at); b.lit(" IN "); b.push_query(sql.list(there)) }
+            b.lit(")")
+        }
+        .All { of } => push_nodes(mut b, d, alias, of, " AND ", "1 = 1")
+        .Any { of } => push_nodes(mut b, d, alias, of, " OR ", "1 = 0")
+        // A comparison with a missing value is neither true nor false in SQL, and neither would be its opposite.
+        .Not { of } => { b.lit("NOT coalesce("); push_nodes(mut b, d, alias, of, " AND ", "1 = 1"); b.lit(", 1 = 0)") }
+        .Within { at, text, start } => {
+            if start && d is .Postgres {
+                b.lit("starts_with("); push_place(mut b, d, alias, at); b.lit(", "); b.push_val(sql.text(text)); b.lit(")")
+            } else if start {
+                b.lit("substr("); push_place(mut b, d, alias, at); b.lit(", 1, "); b.push_val(sql.int(std.text.char_count(text).to_i64())); b.lit(") = "); b.push_val(sql.text(text))
+            } else {
+                b.lit(if d is .Postgres { "strpos(" } else { "instr(" }); push_place(mut b, d, alias, at); b.lit(", "); b.push_val(sql.text(text)); b.lit(") > 0")
+            }
+        }
+        .Broken { why } => b.record_error(why)
+    }
+}
+
+priv fn push_nodes(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec<Node>, word: str, empty: str) {
+    b.lit("(")
+    if all.is_empty() { b.lit(empty) }
+    for i in 0..all.len() {
+        if i > 0 { b.lit(word) }
+        push_node(mut b, d, alias, all[i])
+    }
+    b.lit(")")
+}
+
+priv fn push_where(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec<Node>) {
+    if all.is_empty() { return }
+    b.lit(" WHERE ")
+    push_nodes(mut b, d, alias, all, " AND ", "")
+}

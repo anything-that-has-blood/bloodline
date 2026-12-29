@@ -4,6 +4,13 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.orm` reads and writes tables with typed queries: conditions, joins, fields within JSON, large tables in batches, and hooks for rows that are added, changed or removed. It works the same on PostgreSQL and SQLite. See [Models and queries](https://anything-that-has-blood.github.io/bloodline/orm).
+- `bl.bus.sending` returns the statement that sends a message, so that a hook can send live updates in the transaction of the change.
+
 ## 0.16.0 - 2026-12-28
 
 ### Changed

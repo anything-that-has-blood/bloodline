@@ -1,0 +1,88 @@
+/// Typed queries and writes for the tables of an app.
+///
+///   let n = Note.c()
+///   bl.orm.from<Note>().filter(n.user_id.is(7)).order(n.id.desc()).limit(20).all()?
+///
+/// A struct with `@derive(bl.orm.Model)` stands for a table. The compiler checks the names, the types and the table of
+/// every column. Nothing is loaded behind your back: each call that reaches the database is one that you see.
+namespace bl.orm
+
+/// What `@bl.orm.Model(..)` takes: `table` and `hooks` on the struct, the others on a field.
+pub struct ModelAttrs {
+    pub table: str = ""
+    /// Calls your `impl bl.orm.Hooks` for every row that is written through this package.
+    pub hooks: bool = false
+    /// Part of the primary key.
+    pub key: bool = false
+    /// The database makes the value, as for `BIGSERIAL`. Inserts leave it out.
+    pub generated: bool = false
+    /// The name of the column, if it is not that of the field.
+    pub column: str = ""
+}
+
+/// A table. Derive it, which also derives `sql.Row` and adds `c()` with the columns.
+@deriver(
+    bl.orm.derive_model,
+    attrs: bl.orm.ModelAttrs,
+    outputs: ["default", "struct {T}.Cols", "fn {T}.c", "impl sql.Row for {T}"],
+    uses: [bl.orm.Col, bl.orm.Hooks, bl.orm.internal.col, bl.orm.internal.val, sql.Row, sql.internal.decode_at],
+)
+pub trait Model {
+    fn table() -> str from {}
+    fn names() -> Vec<str> from {}
+    fn keys() -> Vec<str> from {}
+    fn generated() -> Vec<str> from {}
+    fn values(row: Self) -> Vec<sql.Val> from {} fails { sql.Error }
+    fn hooked() -> bool from {}
+    fn changed(change: Change<Self>, at_ms: i64) -> Vec<sql.Query> from {} fails { sql.Error }
+}
+
+/// A row that was written.
+pub enum Change<M> {
+    Added { row: M }
+    Changed { row: M }
+    Removed { row: M }
+}
+
+/// For a model with `hooks: true`: what else to write when a row is written through this package.
+///
+/// `changed` gets the row as it was written, and the time. The statements that it returns run in the transaction of the
+/// write, so all of it is saved or nothing. If it fails, the write is undone and fails with the same error. The hooks of
+/// other models do not run for these statements.
+pub trait Hooks {
+    fn changed(change: Change<Self>, at_ms: i64) -> Vec<sql.Query> from {} fails { sql.Error }
+}
+
+/// A column of the table of `M`, with values of type `T`.
+pub struct Col<M, T> { priv at: Place }
+
+/// A column, or a field within a column of JSON.
+priv struct Place { name: str, path: Vec<str>, kind: Kind, optional: bool }
+
+/// `Json` is a whole column of JSON, and those after it are fields within one.
+@derive(Copy, Eq)
+priv enum Kind { Column, Json, Text, Int, Real, Bool }
+
+pub fn bl.orm.internal.col<M, T>(name: str, optional: bool, json: bool) -> Col<M, T> from {} { column<M, T>(name, optional, json) }
+
+priv fn column<M, T>(name: str, optional: bool, json: bool) -> Col<M, T> from {} {
+    Col { at: Place { name: name.clone(), path: [], kind: if json { .Json } else { .Column }, optional } }
+}
+pub fn bl.orm.internal.val<T: sql.ToVal>(x: T) -> sql.Val from {} fails { sql.Error } { sql.ToVal.to_val(x)? }
+
+/// A value that is kept as JSON: in a `JSONB` column on PostgreSQL, and in a `TEXT` column on SQLite.
+/// In the API of an app it looks like the value itself.
+@derive(Eq, Show, std.Json)
+@std.Json(transparent: true)
+pub struct Json<T> { pub value: T }
+
+impl<T: std.Json> sql.ToVal for Json<T> {
+    fn to_val(x: Json<T>) -> sql.Val fails { sql.Error } { sql.text(std.json.encode(x.value)) }
+}
+
+impl<T: std.Json> sql.FromVal for Json<T> {
+    fn from_val(v: sql.Val) -> Json<T> fails { sql.Error } {
+        let text = v.as_str() ?? fail sql.Error.Decode
+        Json { value: std.json.decode<T>(text) catch { _ => fail sql.Error.Decode } }
+    }
+}

@@ -1,0 +1,166 @@
+namespace orm
+
+// docs: orm-model
+@derive(bl.orm.Model, std.Json)
+@bl.orm.Model(table: "users")
+struct User {
+    @bl.orm.Model(key: true) id: i64
+    name: str
+}
+
+@derive(bl.orm.Model, std.Json)
+@bl.orm.Model(table: "notes", hooks: true)
+struct Note {
+    @bl.orm.Model(key: true, generated: true) id: i64
+    user_id: i64
+    body: str
+    tag: Option<str>
+    stars: i64
+    details: bl.orm.Json<Details>
+}
+
+/// Kept as JSON in one column.
+@derive(std.Json)
+struct Details { color: Option<str>, pages: i64 }
+// docs: end
+
+// docs: orm-migrations
+fn migrations() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "notes"
+        list: [
+            bl.db.Migration { version: 1, name: "users", up: .Both("CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL)") }
+            bl.db.Migration {
+                version: 2
+                name: "notes"
+                up: .Each {
+                    postgres: "CREATE TABLE notes (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, body TEXT NOT NULL, tag TEXT, stars BIGINT NOT NULL, details JSONB NOT NULL)"
+                    sqlite: "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id BIGINT NOT NULL, body TEXT NOT NULL, tag TEXT, stars BIGINT NOT NULL, details TEXT NOT NULL)"
+                }
+            }
+        ]
+    }
+}
+// docs: end
+
+// docs: orm-read
+fn newest(user_id: i64) -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    bl.orm.from<Note>().filter(n.user_id.is(user_id)).order(n.id.desc()).limit(20).all()?
+}
+// docs: end
+
+// docs: orm-conditions
+fn important() -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    bl.orm.from<Note>()
+        .filter(bl.orm.any_of([n.stars.at_least(3), n.tag.is(.Some("important"))]))
+        .filter(n.body.is_not(""))
+        .order(n.stars.desc())
+        .order(n.id.asc())
+        .all()?
+}
+// docs: end
+
+// docs: orm-join
+fn with_authors() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    let u = User.c()
+    let pairs = bl.orm.from<Note>().order(n.id.asc()).join(n.user_id, u.id).all()?
+    pairs.map { p => "${p.first.body} by ${p.second.name}" }
+}
+// docs: end
+
+// docs: orm-children
+/// The notes of each user, with one query for all of them.
+fn notes_of(users: Vec<User>) -> Vec<Vec<Note>> needs { sql.Db } fails { sql.Error } {
+    let ids = users.map { u => u.id }
+    bl.orm.children(ids, Note.c().user_id) { note => note.user_id }?
+}
+// docs: end
+
+// docs: orm-json
+fn long_red_notes() -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    bl.orm.from<Note>()
+        .filter(n.details.text("color").is("red"))
+        .filter(n.details.int("pages").above(10))
+        .all()?
+}
+// docs: end
+
+// docs: orm-each
+fn total_stars() -> i64 needs { sql.Db } fails { sql.Error } {
+    let total = 0i64
+    bl.orm.from<Note>().each(1_000) { note => total += note.stars }?
+    total
+}
+// docs: end
+
+// docs: orm-write
+fn write() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let details = bl.orm.Json { value: Details { color: .Some("red"), pages: 12 } }
+    // `id` is generated, so its value here is not used.
+    let note = bl.orm.insert(Note { id: 0, user_id: 1, body: "milk", tag: .None, stars: 0, details })?
+
+    let n = Note.c()
+    let _ = bl.orm.update<Note>().set(n.tag, .Some("shop")).add(n.stars, 1).filter(n.id.is(note.id)).run()?
+    let _ = bl.orm.delete<Note>().filter(n.stars.below(1)).run()?
+}
+// docs: end
+
+// docs: orm-hooks
+@derive(std.Json)
+struct NoteEvent { kind: str, id: i64, body: str }
+
+impl bl.orm.Hooks for Note {
+    fn changed(change: bl.orm.Change<Note>, at_ms: i64) -> Vec<sql.Query> fails { sql.Error } {
+        let event = match change {
+            .Added { row } => NoteEvent { kind: "added", id: row.id, body: row.body.clone() }
+            .Changed { row } => NoteEvent { kind: "changed", id: row.id, body: row.body.clone() }
+            .Removed { row } => NoteEvent { kind: "removed", id: row.id, body: "" }
+        }
+        [bl.bus.sending(bl.bus.Message { topic: "notes", data: std.json.encode(event) }, at_ms)]
+    }
+}
+// docs: end
+
+// docs: orm-test
+test "every change of a note is sent" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem } {
+        let _ = bl.db.migrate([migrations(), bl.bus.migrations()])?
+        provide { bl.bus.Database } {
+            let _ = bl.bus.deliver()? // starts to listen
+            write()?
+            let _ = bl.bus.deliver()?
+        }
+        assert Heard.all() == [
+            "{\"kind\":\"added\",\"id\":1,\"body\":\"milk\"}"
+            "{\"kind\":\"changed\",\"id\":1,\"body\":\"milk\"}"
+        ]
+    }
+}
+// docs: end
+
+priv shareable service Heard { fn all() -> Vec<str> }
+
+priv layer HeardMem: Heard, bl.bus.Listener {
+    let kept: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(Vec.new<str>())
+    fn heard(m: bl.bus.Message) { std.sync.Mutex.with(kept) { mut all => all.push(m.data.clone()) } }
+    fn all() -> Vec<str> { std.sync.Mutex.with(kept) { mut all => all.clone() } }
+}
+
+test "the queries of the page about bl.orm" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([migrations(), bl.bus.migrations()])?
+        let _ = bl.orm.insert_all([User { id: 1, name: "ann" }, User { id: 2, name: "bob" }])?
+        write()?
+        assert newest(1)?.len() == 1
+        assert newest(2)?.is_empty()
+        assert important()?.is_empty()
+        assert with_authors()? == ["milk by ann"]
+        assert notes_of(bl.orm.from<User>().all()?)?.map { x => x.len() } == [1, 0]
+        assert long_red_notes()?.len() == 1
+        assert total_stars()? == 1
+    }
+}

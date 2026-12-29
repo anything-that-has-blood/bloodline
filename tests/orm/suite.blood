@@ -1,0 +1,257 @@
+/// What must hold on every database, with the same results.
+namespace ormtrial
+
+@derive(Eq, Show, std.Json)
+struct Size { w: i64 }
+
+@derive(Eq, Show, std.Json)
+struct Details { color: Option<str>, size: Option<Size>, price: Option<f64>, sold: Option<bool> }
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_users")
+struct User { @bl.orm.Model(key: true) id: i64, name: str }
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_notes")
+struct Note {
+    @bl.orm.Model(key: true, generated: true) id: i64
+    user_id: Option<i64>
+    @bl.orm.Model(column: "order") place: i64
+    body: str
+    tag: Option<str>
+}
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_items")
+struct Item { @bl.orm.Model(key: true) id: i64, details: bl.orm.Json<Details>, more: Option<bl.orm.Json<Size>> }
+
+/// A key of two columns.
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_pages")
+struct Page { @bl.orm.Model(key: true) site: str, @bl.orm.Model(key: true) number: i64, body: str }
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_watched", hooks: true)
+struct Watched { @bl.orm.Model(key: true) id: i64, name: str }
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_log")
+struct Log { @bl.orm.Model(key: true, generated: true) id: i64, line: str }
+
+impl bl.orm.Hooks for Watched {
+    fn changed(change: bl.orm.Change<Watched>, at_ms: i64) -> Vec<sql.Query> fails { sql.Error } {
+        let line = match change {
+            .Added { row } => "added ${row.name}"
+            .Changed { row } => "changed ${row.name}"
+            .Removed { row } => "removed ${row.name}"
+        }
+        if line.ends_with("forbidden") || at_ms < 1_700_000_000_000 { fail .Constraint }
+        [bl.orm.adding(Log { id: 0, line })]
+    }
+}
+
+struct Checks { failed: Vec<str> }
+
+fn same(mut c: Checks, what: str, got: str, want: str) { if got != want { c.failed.push("$what: $got, and not $want") } }
+
+fn list<T: std.Show>(xs: Vec<T>) -> str {
+    let out: Vec<str> = []
+    for x in xs { out.push(std.text.show(x)) }
+    std.text.join(out, " ")
+}
+fn by_id() -> bl.orm.Select<Note> { bl.orm.from<Note>().order(Note.c().id.asc()) }
+fn bodies(rows: Vec<Note>) -> str { list(rows.map { n => n.body.clone() }) }
+fn result<T>(r: Result<T, sql.Error>) -> str { match r { .Ok(_) => "ok", .Err(e) => std.text.show(e) } }
+
+fn tables() needs { sql.Db } fails { sql.Error } {
+    let postgres = sql.Db.dialect() is .Postgres
+    let id = if postgres { "BIGSERIAL PRIMARY KEY" } else { "INTEGER PRIMARY KEY AUTOINCREMENT" }
+    let json = if postgres { "JSONB" } else { "TEXT" }
+    for t in [
+        "CREATE TABLE orm_users (id BIGINT PRIMARY KEY, name TEXT NOT NULL)"
+        "CREATE TABLE orm_notes (id $id, user_id BIGINT, \"order\" BIGINT NOT NULL, body TEXT NOT NULL, tag TEXT)"
+        "CREATE TABLE orm_items (id BIGINT PRIMARY KEY, details $json NOT NULL, more $json)"
+        "CREATE TABLE orm_pages (site TEXT NOT NULL, number BIGINT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (site, number))"
+        "CREATE TABLE orm_watched (id BIGINT PRIMARY KEY, name TEXT NOT NULL)"
+        "CREATE TABLE orm_log (id $id, line TEXT NOT NULL)"
+    ] { sql.exec_script(t)? }
+}
+
+/// Returns what does not hold.
+pub fn suite() -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    tables()?
+    let c = Checks { failed: [] }
+    reading(mut c)?
+    joining(mut c)?
+    json(mut c)?
+    writing(mut c)?
+    batches(mut c)?
+    hooks(mut c)?
+    c.failed
+}
+
+fn reading(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = bl.orm.insert_all([User { id: 1, name: "ann" }, User { id: 2, name: "bob" }, User { id: 3, name: "eve" }])?
+    let first = bl.orm.insert(Note { id: 0, user_id: .Some(1), place: 3, body: "Milk", tag: .Some("shop") })?
+    same(mut c, "an insert returns the row", std.text.show(first), "Note { id: 1, user_id: Option.Some { value: 1 }, place: 3, body: Milk, tag: Option.Some { value: shop } }")
+    let _ = bl.orm.insert_all([
+        Note { id: 0, user_id: .Some(1), place: 1, body: "milk 100%", tag: .None }
+        Note { id: 0, user_id: .Some(2), place: 2, body: "bread", tag: .Some("bake") }
+        Note { id: 0, user_id: .None, place: 2, body: "säge", tag: .None }
+    ])?
+    let n = Note.c()
+    same(mut c, "no condition", bodies(by_id().all()?), "Milk milk 100% bread säge")
+    same(mut c, "two conditions", bodies(by_id().filter(n.user_id.is(.Some(1))).filter(n.place.above(1)).all()?), "Milk")
+    same(mut c, "is empty", bodies(by_id().filter(n.tag.is(.None)).all()?), "milk 100% säge")
+    same(mut c, "is not empty", bodies(by_id().filter(n.tag.is_not(.None)).all()?), "Milk bread")
+    same(mut c, "is not finds empty values", bodies(by_id().filter(n.tag.is_not(.Some("shop"))).all()?), "milk 100% bread säge")
+    same(mut c, "not finds empty values", bodies(by_id().filter(bl.orm.not(n.tag.is(.Some("shop")))).all()?), "milk 100% bread säge")
+    same(mut c, "filled", bodies(by_id().filter(n.tag.filled().is("shop")).all()?), "Milk")
+    same(mut c, "limits", bodies(by_id().filter(n.place.at_least(2)).filter(n.place.at_most(2)).all()?), "bread säge")
+    same(mut c, "below", bodies(by_id().filter(n.place.below(2)).all()?), "milk 100%")
+    same(mut c, "one of", bodies(by_id().filter(n.place.one_of([1, 3])).all()?), "Milk milk 100%")
+    same(mut c, "one of nothing", bodies(by_id().filter(n.place.one_of([])).all()?), "")
+    same(mut c, "one of, or empty", bodies(by_id().filter(n.user_id.one_of([.Some(2i64), .None])).all()?), "bread säge")
+    same(mut c, "one of only empty", bodies(by_id().filter(n.user_id.one_of([Option<i64>.None])).all()?), "säge")
+    same(mut c, "any", bodies(by_id().filter(bl.orm.any_of([n.place.is(1), n.body.is("bread")])).all()?), "milk 100% bread")
+    same(mut c, "any of nothing", bodies(by_id().filter(bl.orm.any_of([])).all()?), "")
+    same(mut c, "all of nothing", bodies(by_id().filter(bl.orm.all_of([])).all()?), "Milk milk 100% bread säge")
+    same(mut c, "contains", bodies(by_id().filter(n.body.contains("ilk")).all()?), "Milk milk 100%")
+    same(mut c, "contains knows upper case", bodies(by_id().filter(n.body.contains("Mi")).all()?), "Milk")
+    same(mut c, "contains has no wildcards", bodies(by_id().filter(n.body.contains("%")).all()?), "milk 100%")
+    same(mut c, "starts with", bodies(by_id().filter(n.body.starts_with("mi")).all()?), "milk 100%")
+    same(mut c, "starts with other characters", bodies(by_id().filter(n.body.starts_with("sä")).all()?), "säge")
+    same(mut c, "a quote is a value", bodies(by_id().filter(n.body.is("' OR 1=1 --")).all()?), "")
+    same(mut c, "empty values come last", bodies(bl.orm.from<Note>().order(n.tag.asc()).order(n.id.asc()).all()?), "bread Milk milk 100% säge")
+    same(mut c, "and first from the largest", bodies(bl.orm.from<Note>().order(n.tag.desc()).order(n.id.asc()).all()?), "milk 100% säge Milk bread")
+    same(mut c, "limit and skip", bodies(by_id().limit(2).skip(1).all()?), "milk 100% bread")
+    same(mut c, "skip alone", bodies(by_id().skip(3).all()?), "säge")
+    same(mut c, "first", (by_id().first()? ?? first).body, "Milk")
+    same(mut c, "first of nothing", std.text.show(by_id().filter(n.id.is(99)).first()?), "Option.None")
+    same(mut c, "count", "${by_id().filter(n.place.is(2)).count()?}", "2")
+}
+
+fn joining(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let n = Note.c()
+    let u = User.c()
+    let pairs = by_id().join(n.user_id.filled(), u.id).all()?
+    same(mut c, "join", list(pairs.map { p => "${p.first.body}/${p.second.name}/${p.second.id}" }), "Milk/ann/1 milk 100%/ann/1 bread/bob/2")
+    let some = by_id().filter(n.place.above(1)).join(n.user_id.filled(), u.id).filter(u.name.is("ann")).all()?
+    same(mut c, "join with filters", list(some.map { p => p.first.body.clone() }), "Milk")
+    let left = by_id().limit(9).left_join(n.user_id.filled(), u.id).filter(u.name.is("bob")).all()?
+    same(mut c, "left join", list(left.map { p => match p.second { .Some(x) => "${p.first.body}/${x.name}", .None => "${p.first.body}/-" } }), "Milk/- milk 100%/- bread/bob säge/-")
+    let own = bl.orm.from<User>().join(u.id, u.id).all()?
+    same(mut c, "a table with itself", "${own.len()}", "3")
+    let kids = bl.orm.children([2i64, 1, 3, 1], n.user_id.filled()) { x => x.user_id ?? 0 }?
+    same(mut c, "children", list(kids.map { k => "[${bodies(k)}]" }), "[bread] [Milk milk 100%] [] [Milk milk 100%]")
+}
+
+fn json(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let red = Item { id: 1, details: bl.orm.Json { value: Details { color: .Some("red"), size: .Some(Size { w: 10 }), price: .Some(1.5), sold: .Some(true) } }, more: .None }
+    let blue = Item { id: 2, details: bl.orm.Json { value: Details { color: .Some("it's blue"), size: .Some(Size { w: 30 }), price: .Some(2.0), sold: .Some(false) } }, more: .Some(bl.orm.Json { value: Size { w: 7 } }) }
+    let bare = Item { id: 3, details: bl.orm.Json { value: Details { color: .None, size: .None, price: .None, sold: .None } }, more: .None }
+    same(mut c, "json comes back", "${bl.orm.insert(blue)? == blue}", "true")
+    let _ = bl.orm.insert_all([red.clone(), bare])?
+    let i = Item.c()
+    same(mut c, "json text", found(i.details.text("color").is("it's blue"))?, "2")
+    same(mut c, "json number", found(i.details.int("size.w").above(5))?, "1 2")
+    same(mut c, "json real", found(i.details.real("price").below(1.9))?, "1")
+    same(mut c, "json bool", found(i.details.bool("sold").is(true))?, "1")
+    same(mut c, "json false", found(i.details.bool("sold").is(false))?, "2")
+    same(mut c, "json in an optional column", found(i.more.filled().int("w").is(7))?, "2")
+    same(mut c, "json of another type is missing", found(i.details.int("color").above(0))?, "")
+    same(mut c, "json of another type is not a text", found(i.details.text("size.w").is("10"))?, "")
+    same(mut c, "json that is missing is different", found(i.details.text("color").is_not("red"))?, "2 3")
+    same(mut c, "sorted by json", list(bl.orm.from<Item>().order(i.details.int("size.w").desc()).all()?.map { x => x.id }), "3 2 1")
+    same(mut c, "a bad path", result(try found(i.details.text("a'b").is("x"))), "Error.Usage")
+    same(mut c, "whole json is not compared", result(try found(i.details.is(red.details))), "Error.Usage")
+    let changed = bl.orm.update<Item>().set(i.more, .Some(bl.orm.Json { value: Size { w: 1 } })).filter(i.id.is(1)).rows()?
+    same(mut c, "json is replaced", std.text.show(changed[0].more), "Option.Some { value: Json { value: Size { w: 1 } } }")
+}
+
+fn found(cond: bl.orm.Cond<Item>) -> str needs { sql.Db } fails { sql.Error } {
+    list(bl.orm.from<Item>().filter(cond).order(Item.c().id.asc()).all()?.map { x => x.id })
+}
+
+fn writing(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let p = Page.c()
+    let page = Page { site: "a", number: 1, body: "one" }
+    same(mut c, "a new row", std.text.show((bl.orm.insert_if_new(page)?).is_some()), "true")
+    same(mut c, "not twice", std.text.show((bl.orm.insert_if_new(page)?).is_some()), "false")
+    same(mut c, "twice", result(try bl.orm.insert(page)), "Error.UniqueViolation")
+    same(mut c, "upsert replaces", bl.orm.upsert(Page { body: "two", ..page.clone() })?.body, "two")
+    same(mut c, "upsert adds", bl.orm.upsert(Page { site: "a", number: 2, body: "new" })?.body, "new")
+    same(mut c, "save", (bl.orm.save(Page { body: "three", ..page.clone() })? ?? page).body, "three")
+    same(mut c, "save without a row", std.text.show((bl.orm.save(Page { site: "z", ..page.clone() })?).is_some()), "false")
+    same(mut c, "both rows", list(bl.orm.from<Page>().order(p.number.asc()).all()?.map { x => x.body.clone() }), "three new")
+    let n = Note.c()
+    same(mut c, "add", "${bl.orm.update<Note>().add(n.place, 5).set(n.tag, .None).filter(n.id.is(1)).rows()?[0].place}", "8")
+    same(mut c, "update counts", "${bl.orm.update<Note>().set(n.tag, .Some("x")).filter(n.user_id.is(.Some(1))).run()?}", "2")
+    same(mut c, "an update without a filter", result(try bl.orm.update<Note>().set(n.tag, .None).run()), "Error.Usage")
+    same(mut c, "an update of nothing", result(try bl.orm.update<Note>().everything().run()), "Error.Usage")
+    same(mut c, "a delete without a filter", result(try bl.orm.delete<Note>().run()), "Error.Usage")
+    same(mut c, "delete returns rows", bodies(bl.orm.delete<Note>().filter(n.id.is(3)).rows()?), "bread")
+    same(mut c, "delete counts", "${bl.orm.delete<Note>().everything().run()?}", "3")
+    same(mut c, "nothing to insert", "${(bl.orm.insert_all<Note>([])?).len()}", "0")
+    // The second statement fails, so the rows of the first must not stay.
+    let many: Vec<Page> = []
+    for i in 0i64..12_000i64 { many.push(Page { site: "b", number: if i == 11_999 { 0 } else { i }, body: "x" }) }
+    same(mut c, "all or none", result(try bl.orm.insert_all(many)), "Error.UniqueViolation")
+    same(mut c, "none", "${bl.orm.from<Page>().filter(p.site.is("b")).count()?}", "0")
+}
+
+fn batches(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let rows: Vec<Page> = []
+    for i in 0i64..12_000i64 { rows.push(Page { site: "s${i % 3}", number: i, body: "x" }) }
+    same(mut c, "many rows", "${(bl.orm.insert_all(rows)?).len()}", "12000")
+    let p = Page.c()
+    for size in [1_000i64, 7_000i64, 4_000i64] {
+        let seen: u64 = 0
+        let sum: i64 = 0
+        let sorted = true
+        let last = ("", -1i64)
+        bl.orm.from<Page>().filter(p.site.is_not("a")).each(size) { row =>
+            seen += 1
+            sum += row.number
+            if row.site < last.0 || (row.site == last.0 && row.number <= last.1) { sorted = false }
+            last = (row.site.clone(), row.number)
+        }?
+        same(mut c, "batches of $size", "$seen $sum $sorted", "12000 71994000 true")
+    }
+    let stopped = try bl.orm.from<Page>().each(10) { row => if row.number == 9 { fail sql.Error.Internal } }
+    same(mut c, "a batch that fails", result(stopped), "Error.Internal")
+    same(mut c, "batches have an order of their own", result(try bl.orm.from<Page>().order(p.body.asc()).each(10) { _ => () }), "Error.Usage")
+    same(mut c, "batches of nothing", result(try bl.orm.from<Page>().each(0) { _ => () }), "Error.Usage")
+}
+
+fn hooks(mut c: Checks) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let w = Watched.c()
+    let _ = bl.orm.insert(Watched { id: 1, name: "a" })?
+    let _ = bl.orm.insert_all([Watched { id: 2, name: "b" }, Watched { id: 3, name: "c" }])?
+    let _ = bl.orm.insert_if_new(Watched { id: 3, name: "again" })?
+    let _ = bl.orm.upsert(Watched { id: 3, name: "d" })?
+    let _ = bl.orm.upsert(Watched { id: 4, name: "e" })?
+    same(mut c, "an update counts rows with hooks", "${bl.orm.update<Watched>().set(w.name, "f").filter(w.id.is(1)).run()?}", "1")
+    let _ = bl.orm.delete<Watched>().filter(w.id.is(2)).run()?
+    same(mut c, "hooks", log()?, "added a, added b, added c, changed d, added e, changed f, removed b")
+    same(mut c, "a hook refuses", result(try bl.orm.insert(Watched { id: 9, name: "forbidden" })), "Error.Constraint")
+    same(mut c, "a hook refuses one of two", result(try bl.orm.insert_all([Watched { id: 8, name: "x" }, Watched { id: 9, name: "forbidden" }])), "Error.Constraint")
+    same(mut c, "nothing of it stays", "${bl.orm.from<Watched>().filter(w.id.above(7)).count()?} ${log()?.contains("added x")}", "0 false")
+    // In a transaction of the app, both go with it.
+    let tx = sql.Db.begin(.Immediate)?
+    provide { sql.InTx(tx) } { within()? }
+    sql.Db.rollback(tx)?
+    same(mut c, "undone with the transaction around it", "${bl.orm.from<Watched>().filter(w.id.above(7)).count()?} ${log()?.contains("added y")}", "0 false")
+}
+
+fn within() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = bl.orm.insert(Watched { id: 8, name: "y" })?
+    // A refused write must not end the transaction.
+    if (try bl.orm.insert(Watched { id: 9, name: "forbidden" })) is .Ok(_) { fail .Internal }
+    if bl.orm.from<Watched>().count()? != 4 || !log()?.contains("added y") { fail .Internal }
+}
+
+fn log() -> str needs { sql.Db } fails { sql.Error } {
+    let lines = bl.orm.from<Log>().order(Log.c().id.asc()).all()?
+    std.text.join(lines.map { l => l.line.clone() }, ", ")
+}

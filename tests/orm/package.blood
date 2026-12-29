@@ -1,0 +1,12 @@
+/// Tests `bl.orm` with the same checks on SQLite and PostgreSQL.
+Package {
+    name: "ormtrial"
+    entry: "ormtrial.main"
+    version: "0.16.0"
+    deps: [
+        Dep { name: "bl.orm", source: .Path { path: "../../packages/orm" }, caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

@@ -52,6 +52,8 @@ Use `send_on_commit` if the message is about a change in the database:
 ```blood bus-send
 ```
 
+The [hooks](orm#hooks) of `bl.orm` return statements instead of running them. Use `bl.bus.sending(message, at_ms)` there, which returns the statement for a message.
+
 To react to messages, implement `bl.bus.Listener` and provide it instead of `bl.bus.ToLive`:
 
 ```blood bus-listener
@@ -76,7 +78,7 @@ To use something else, such as a message broker, implement `bl.bus.Transport` as
 - `read()` returns what arrived since the last call, without waiting for more. The first call only marks where to start. After a failure, the next call continues where this one was.
 - Failures of your own are `bl.bus.TransportError.Other` with a text. The receiver logs it, and tries again every second.
 
-`receive`, `bl.bus.Live` and your listeners work with every transport. `send_on_commit` does not.
+`receive`, `bl.bus.Live` and your listeners work with every transport. `send_on_commit` and `sending` do not.
 
 ## Testing
 

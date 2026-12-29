@@ -1,0 +1,112 @@
+/// Reading rows.
+namespace bl.orm
+
+pub struct Select<M> { priv filter: Vec<Node>, priv order: Vec<Order<M>>, priv most: Option<i64>, priv skip: i64 }
+
+/// Starts a query for the rows of a table.
+pub fn from<M: Model>() -> Select<M> { Select { filter: [], order: [], most: .None, skip: 0 } }
+
+/// Only rows that match. Several conditions all have to match.
+pub fn Select.filter<M>(move s: Select<M>, c: Cond<M>) -> Select<M> { s.filter.push(c.node.clone()); s }
+/// Sorts by this column, and by those of later calls where it is equal.
+pub fn Select.order<M>(move s: Select<M>, o: Order<M>) -> Select<M> { s.order.push(o.clone()); s }
+pub fn Select.limit<M>(move s: Select<M>, rows: i64) -> Select<M> { s.most = .Some(rows); s }
+/// Leaves out the first rows. The database still reads them, so for a long list filter by the last row that you had.
+pub fn Select.skip<M>(move s: Select<M>, rows: i64) -> Select<M> { s.skip = rows; s }
+
+priv fn plain(name: str) -> Place { Place { name: name.clone(), path: [], kind: .Column, optional: false } }
+
+priv fn push_columns(mut b: sql.QueryBuilder, alias: str, names: Vec<str>) {
+    for i in 0..names.len() {
+        if i > 0 { b.lit(", ") }
+        push_name(mut b, alias, names[i])
+        // Two tables can have a column of the same name.
+        if alias != "" { b.lit(" AS "); b.push_query(sql.internal.table_ident("${alias}_${names[i]}")) }
+    }
+}
+
+priv fn push_rest<M>(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, s: Select<M>) {
+    for i in 0..s.order.len() {
+        b.lit(if i == 0 { " ORDER BY " } else { ", " })
+        push_place(mut b, d, alias, s.order[i].at)
+        if s.order[i].down { b.lit(" DESC") }
+        // PostgreSQL sorts empty values as the largest. SQLite would sort them as the smallest.
+        if s.order[i].at.optional && d is .Sqlite { b.lit(if s.order[i].down { " NULLS FIRST" } else { " NULLS LAST" }) }
+    }
+    if s.most is .Some(n) { b.lit(" LIMIT "); b.push_val(sql.int(n)) } else if s.skip > 0 && d is .Sqlite { b.lit(" LIMIT -1") }
+    if s.skip > 0 { b.lit(" OFFSET "); b.push_val(sql.int(s.skip)) }
+}
+
+priv fn select<M: Model>(s: Select<M>, d: sql.Dialect) -> sql.Query {
+    let b = sql.begin(16, 64)
+    b.lit("SELECT ")
+    push_columns(mut b, "", Model.names<M>())
+    b.lit(" FROM ")
+    b.push_query(sql.internal.table_ident(Model.table<M>()))
+    push_where(mut b, d, "", s.filter)
+    push_rest(mut b, d, "", s)
+    b.finish()
+}
+
+/// Every row that matches, in memory at once. For many rows, use [[Select.each]].
+pub fn Select.all<M: Model + sql.Row>(s: Select<M>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    select(s, sql.Db.dialect()).query_as<M>()?
+}
+
+/// The first row that matches, if there is one.
+pub fn Select.first<M: Model + sql.Row>(s: Select<M>) -> Option<M> needs { sql.Db } fails { sql.Error } {
+    let one = s.clone()
+    one.most = .Some(1)
+    select(one, sql.Db.dialect()).query_opt<M>()?
+}
+
+/// How many rows match. It takes no notice of `limit` and `skip`.
+pub fn Select.count<M: Model>(s: Select<M>) -> i64 needs { sql.Db } fails { sql.Error } {
+    let b = sql.begin(8, 32)
+    b.lit("SELECT count(*) FROM ")
+    b.push_query(sql.internal.table_ident(Model.table<M>()))
+    push_where(mut b, sql.Db.dialect(), "", s.filter)
+    b.finish().scalar<i64>()?
+}
+
+/// Runs `f` for every row that matches, in the order of the primary key, with `batch` rows in memory at a time.
+///
+/// Each batch is a query of its own that starts after the last row, so no connection or transaction is held in between.
+/// Rows that others add or remove meanwhile may or may not be included. It fails with `Usage` after `order`, `limit` or
+/// `skip`.
+pub fn Select.each<M: Model + sql.Row>(s: Select<M>, batch: i64, f: M -> () from { f } fails E) needs { sql.Db } fails { sql.Error, E } {
+    if batch < 1 || !s.order.is_empty() || s.skip != 0 || s.most is .Some(_) { fail sql.Error.Usage }
+    let keys = Model.keys<M>()
+    let page = s.clone()
+    page.most = .Some(batch)
+    for k in keys { page.order.push(Order { at: plain(k), down: false }) }
+    loop {
+        let rows = select(page, sql.Db.dialect()).query_as<M>()?
+        for row in rows { f(row)? }
+        if rows.len().to_i64() < batch { return }
+        page.filter = s.filter.clone()
+        page.filter.push(after(keys, key_values(rows[rows.len() - 1])?))
+    }
+}
+
+/// The values of the primary key of a row.
+priv fn key_values<M: Model>(row: M) -> Vec<sql.Val> fails { sql.Error } {
+    let names = Model.names<M>()
+    let values = Model.values(row)?
+    let out: Vec<sql.Val> = []
+    for k in Model.keys<M>() { for i in 0..names.len() { if names[i] == k { out.push(values[i].clone()) } } }
+    out
+}
+
+/// Behind this key: the first part is larger, or it is equal and the second is larger, and so on.
+priv fn after(keys: Vec<str>, values: Vec<sql.Val>) -> Node {
+    let any: Vec<Node> = []
+    for i in 0..keys.len() {
+        let all: Vec<Node> = []
+        for j in 0..=i {
+            all.push(.Compare { at: plain(keys[j]), op: if j == i { ">" } else { "=" }, val: values[j].clone() })
+        }
+        any.push(.All { of: all })
+    }
+    .Any { of: any }
+}

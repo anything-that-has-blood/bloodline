@@ -17,7 +17,7 @@ priv fn groups() -> Vec<Group> {
     [
         Group { name: "Fundamentals", pages: ["overview", "start", "api", "routing", "handlers", "layers"] }
         Group { name: "Guides", pages: ["sessions", "login", "tokens", "jwt", "files", "uploads", "live", "later", "bus", "jobs", "supervise", "ratelimit", "cache", "idempotency", "mcp", "typescript", "testing", "metrics", "tracing", "profiling"] }
-        Group { name: "Database", pages: ["database", "migrations", "resilience", "diagnostics"] }
+        Group { name: "Database", pages: ["database", "orm", "migrations", "resilience", "diagnostics"] }
         Group { name: "Deployment", pages: ["settings", "processes", "workers", "operations", "logging", "limits", "upgrading", "changelog"] }
         Group { name: "Examples", pages: ["tasks"] }
     ]

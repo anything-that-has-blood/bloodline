@@ -1,0 +1,111 @@
+/// Rows of two tables.
+namespace bl.orm
+
+/// A row of each table.
+@derive(Eq, Show)
+pub struct Pair<A, B> { pub first: A, pub second: B }
+
+pub struct Join<A, B> { priv left: Select<A>, priv from_col: Place, priv to_col: Place, priv filter: Vec<Node> }
+pub struct LeftJoin<A, B> { priv join: Join<A, B> }
+
+/// Each row together with those of `B` where both columns are equal. What was filtered and sorted before is about `A`,
+/// and `filter` after it is about `B`.
+pub fn Select.join<A: Model, B: Model, T>(move s: Select<A>, a: Col<A, T>, b: Col<B, T>) -> Join<A, B> {
+    Join { left: move s, from_col: a.at.clone(), to_col: b.at.clone(), filter: [] }
+}
+
+/// As [[Select.join]], but keeps the rows of `A` that have none in `B`.
+pub fn Select.left_join<A: Model, B: Model, T>(move s: Select<A>, a: Col<A, T>, b: Col<B, T>) -> LeftJoin<A, B> {
+    LeftJoin { join: s.join(a, b) }
+}
+
+pub fn Join.filter<A, B>(move j: Join<A, B>, c: Cond<B>) -> Join<A, B> { j.filter.push(c.node.clone()); j }
+/// Which rows of `B` count. Rows of `A` stay.
+pub fn LeftJoin.filter<A, B>(move j: LeftJoin<A, B>, c: Cond<B>) -> LeftJoin<A, B> { j.join.filter.push(c.node.clone()); j }
+
+priv fn joined<A: Model, B: Model>(j: Join<A, B>, d: sql.Dialect, word: str) -> sql.Query {
+    let b = sql.begin(32, 128)
+    b.lit("SELECT ")
+    push_columns(mut b, "a", Model.names<A>())
+    b.lit(", ")
+    push_columns(mut b, "b", Model.names<B>())
+    b.lit(" FROM ")
+    b.push_query(sql.internal.table_ident(Model.table<A>()))
+    b.lit(" AS a "); b.lit(word); b.lit(" ")
+    b.push_query(sql.internal.table_ident(Model.table<B>()))
+    b.lit(" AS b ON ")
+    push_place(mut b, d, "a", j.from_col); b.lit(" = "); push_place(mut b, d, "b", j.to_col)
+    for node in j.filter { b.lit(" AND "); push_node(mut b, d, "b", node) }
+    push_where(mut b, d, "a", j.left.filter)
+    push_rest(mut b, d, "a", j.left)
+    b.finish()
+}
+
+pub fn Join.all<A: Model + sql.Row, B: Model + sql.Row>(j: Join<A, B>) -> Vec<Pair<A, B>> needs { sql.Db } fails { sql.Error } {
+    let rows = joined(j, sql.Db.dialect(), "JOIN").query_as<Both<A, B>>()?
+    let out: Vec<Pair<A, B>> = []
+    for r in move rows { let Both { first, second } = move r; out.push(Pair { first, second: move second ?? fail sql.Error.Decode }) }
+    out
+}
+
+pub fn LeftJoin.all<A: Model + sql.Row, B: Model + sql.Row>(j: LeftJoin<A, B>) -> Vec<Pair<A, Option<B>>> needs { sql.Db } fails { sql.Error } {
+    let rows = joined(j.join, sql.Db.dialect(), "LEFT JOIN").query_as<Both<A, B>>()?
+    let out: Vec<Pair<A, Option<B>>> = []
+    for r in move rows { let Both { first, second } = move r; out.push(Pair { first, second }) }
+    out
+}
+
+priv struct Both<A, B> { first: A, second: Option<B> }
+
+impl<A: sql.Row, B: sql.Row> sql.Row for Both<A, B> {
+    fn columns() -> Vec<str> {
+        let all: Vec<str> = []
+        for n in sql.Row.columns<A>() { all.push("a_$n") }
+        for n in sql.Row.columns<B>() { all.push("b_$n") }
+        all
+    }
+    fn from_indexed(r: sql.Record, map: [u32]) -> Both<A, B> fails { sql.Error } {
+        let split = (sql.Row.columns<A>()).len()
+        // A primary key is never empty, so a row without any value is no row.
+        let there = false
+        for i in split..map.len { if !r.vals[map[i].to_u64()].is_null() { there = true } }
+        Both {
+            first: sql.Row.from_indexed<A>(r, map[0..split])?
+            second: if there { .Some(sql.Row.from_indexed<B>(r, map[split..])?) } else { .None }
+        }
+    }
+}
+
+/// How many ids go into one query.
+priv const IDS: u64 = 500
+
+/// The rows that belong to each of these ids, in the order of `ids`: `children(ids, c.note_id) { x => x.note_id }`. It takes
+/// one query for 500 ids, instead of one for each.
+pub fn children<M: Model + sql.Row + std.Clone, K: sql.ToVal + std.Ord + std.Clone>(ids: [K], col: Col<M, K>, id_of: M -> K from { id_of }) -> Vec<Vec<M>> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Vec<M>> = []
+    let order: Vec<u64> = []
+    for i in 0..ids.len { out.push([]); order.push(i) }
+    order.sort_by { x, y => std.Ord.cmp(ids[x], ids[y]) }
+    let start: u64 = 0
+    while start < ids.len {
+        let end = std.num.min<u64>(ids.len, start + IDS)
+        let query = from<M>().filter(col.one_of(ids[start..end]))
+        for k in Model.keys<M>() { query.order.push(Order { at: plain(k), down: false }) }
+        for row in query.all()? {
+            let id = id_of(row)
+            // The same id can be there twice.
+            let low: u64 = 0
+            let high = order.len()
+            while low < high {
+                let middle = (low + high) / 2
+                if std.Ord.cmp(ids[order[middle]], id) is .Less { low = middle + 1 } else { high = middle }
+            }
+            while low < order.len() && std.Ord.cmp(ids[order[low]], id) is .Equal {
+                if order[low] >= start && order[low] < end { out[order[low]].push(row.clone()) }
+                low += 1
+            }
+        }
+        start = end
+    }
+    out
+}

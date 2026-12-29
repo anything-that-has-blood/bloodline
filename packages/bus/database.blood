@@ -41,14 +41,27 @@ pub fn send_on_commit(m: Message) needs { sql.Db, std.sys.Clock } fails { sql.Er
     let _ = insert(m)?
 }
 
+/// The statement that sends a message, for code that returns statements instead of running them, such as the hooks of
+/// `bl.orm`. The message goes out when the transaction commits that the statement runs in, as with [[send_on_commit]].
+/// Without a topic, the statement fails with `Usage`.
+pub fn sending(m: Message, at_ms: i64) -> sql.Query {
+    if m.topic != "" { return row(m, at_ms) }
+    let b = sql.begin(1, 1)
+    b.record_error(.Usage)
+    b.finish()
+}
+
+priv fn row(m: Message, at_ms: i64) -> sql.Query {
+    sql"INSERT INTO bl_bus (sent_ms, topic, event, data) VALUES (${at_ms}, ${m.topic}, ${m.event}, ${m.data})"
+}
+
 @derive(sql.Row)
 priv struct Id { id: i64 }
 
 priv fn insert(m: Message) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    sql.returning_one<Id>(
-        "INSERT INTO bl_bus (sent_ms, topic, event, data) VALUES (?, ?, ?, ?) RETURNING id",
-        [sql.int(std.sys.Clock.wall().ns / 1_000_000), sql.text(m.topic), sql.text(m.event), sql.text(m.data)]
-    )?.id
+    let b = sql.begin(8, 8)
+    b.push_query(row(m, std.sys.Clock.wall().ns / 1_000_000)); b.lit(" RETURNING id")
+    b.finish().returning_one<Id>()?.id
 }
 
 /// Carries messages to every process that uses the same database, usually within 100 ms. Its table comes from
