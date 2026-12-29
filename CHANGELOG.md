@@ -4,10 +4,11 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
-## Unreleased
+## 0.19.0 - 2026-12-29
 
 ### Changed
 
+- `bl.cache` no longer uses the scheduler. You can remove `.Scheduler` from its `caps` in your `package.blood`.
 - Requires Blood 0.0.26. Applications with `bl.otel` need more entries in `grants`, and a function of its own around `bl.otel.run`. See [Upgrading](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-18-to-0-19).
 - `bl.otel.open` refuses collector addresses with a user name, a query or a fragment, because Blood's `otel.http` does.
 

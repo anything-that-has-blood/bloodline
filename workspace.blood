@@ -1,5 +1,6 @@
 Workspace {
     members: ["packages/core", "packages/server", "packages/settings", "packages/db", "packages/auth", "packages/ratelimit", "packages/idempotency", "packages/bus", "packages/migrate", "packages/cache", "packages/orm", "packages/mcp", "packages/jobs", "packages/profile", "packages/metrics", "packages/otel", "packages/jwt", "examples/tasks", "examples/login", "examples/guide", "examples/api", "tests/processes", "tests/db", "tests/auth", "tests/jobs", "tests/idempotency", "tests/bus", "tests/migrate", "tests/profile", "tests/orm", "tests/soak", "docs", "tools/docs", "tools/speed"]
+    toolchain: "0.0.26"
     grants: [
         // The HTTP stack: TLS root certificates and sockets.
         Grant { via: ["http", "tls"], caps: [.Fs] }

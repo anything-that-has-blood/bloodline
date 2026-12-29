@@ -14,10 +14,10 @@ Dep {
     name: "bl.cache"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.18.0"
+        tag: "v0.19.0"
         path: "packages/cache"
     }
-    caps: [.Clock, .Random, .Scheduler]
+    caps: [.Clock, .Random]
 }
 ```
 

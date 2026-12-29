@@ -2,7 +2,7 @@
 /// pages, so a sample that stops compiling or passing fails the test run.
 Package {
     name: "guide"
-    version: "0.18.0"
+    version: "0.19.0"
     entry: "hello.main"
     deps: [
         Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
@@ -15,7 +15,7 @@ Package {
         Dep { name: "schedule", source: .Blood, caps: [.Clock] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "bl.ratelimit", source: .Path { path: "../../packages/ratelimit" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
-        Dep { name: "bl.cache", source: .Path { path: "../../packages/cache" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "bl.cache", source: .Path { path: "../../packages/cache" }, caps: [.Clock, .Random] }
         Dep { name: "bl.bus", source: .Path { path: "../../packages/bus" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.orm", source: .Path { path: "../../packages/orm" }, caps: [.Clock] }
         Dep { name: "bl.idempotency", source: .Path { path: "../../packages/idempotency" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
