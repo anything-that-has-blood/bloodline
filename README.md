@@ -7,7 +7,14 @@
 [![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b81937)](https://github.com/anomalyco/blood)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A small web framework for [Blood](https://github.com/anomalyco/blood). A handler takes a request and returns a response, or fails. Layers wrap handlers to add sessions, logging and security headers. Tests call the app directly, without a server.
+A web framework for [Blood](https://github.com/anomalyco/blood) with typed errors, composable middleware, derived TypeScript clients and durable jobs.
+
+- **Typed errors:** a handler declares its errors in its signature, and each one maps to a status code and a JSON body.
+- **Middleware as layers:** sessions, access logs, tracing and security headers wrap a handler as ordinary functions.
+- **Derived APIs:** an annotated service derives the routes, the request decoding and TanStack Query hooks.
+- **Concurrency:** handlers run on an event loop or a worker pool, and a supervisor restarts crashed processes that share one port.
+- **Data:** packages add an ORM, migrations, OpenID Connect login and transactional background jobs on PostgreSQL or SQLite, without Redis.
+- **In-process tests:** tests call the app as a function, without opening a socket.
 
 ```rust
 namespace hello
