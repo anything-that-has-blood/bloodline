@@ -14,7 +14,7 @@ Dep {
     name: "bl.auth"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.19.0"
+        tag: "v0.19.1"
         path: "packages/auth"
     }
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
@@ -100,7 +100,7 @@ GITHUB_CLIENT_SECRET=...
 | `POST /auth/logout` | ends the session |
 | `POST /auth/logout?everywhere=1` | ends all sessions of the user |
 
-The first three accept a query parameter `return_to` with the path to open after the login. Anything other than a path of this application is replaced with `/`.
+`GET /auth/login`, `GET /auth/<provider>` and `POST /auth/connect/<provider>` accept a parameter `return_to` with the path to open afterwards, in the query or, for `connect`, also as a form field. Anything other than a path of this application is replaced with `/`.
 
 The `POST` routes require the [CSRF token](sessions#csrf-protection) of the session, either in the header `x-csrf-token` or in a form field named `csrf_token`. Other paths under `/auth/` are passed on to your application.
 
@@ -153,6 +153,8 @@ To restrict Google logins to one Google Workspace organization, use `bl.auth.goo
 ## Sessions
 
 A session ends when it has not been used for 30 days. Change this with `config.session_days`. Its cookie has the attributes `HttpOnly`, `Secure` and `SameSite=Lax` and the prefix `__Host-`. For a URL on `http://localhost`, it has neither `Secure` nor the prefix.
+
+The expiration moves at most once a day, with the first request after 24 hours. The response to that request sets the cookie again, so that the browser keeps it as long as the database keeps the session. It also has `Cache-Control: no-store`, which replaces the value of your handler, so that no shared cache stores the cookie.
 
 - `bl.auth.devices(user.id)?` lists the browsers in which a user is logged in, and `bl.auth.this_device(req)` returns the id of the current one.
 - `bl.auth.log_out(user.id, device_id)?` ends one session, and `bl.auth.log_out_everywhere(user.id)?` ends all.

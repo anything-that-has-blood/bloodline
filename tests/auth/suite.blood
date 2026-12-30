@@ -244,7 +244,7 @@ pub fn sessions() needs { bl.Web, sql.Db, std.sys.Clock } fails { std.json.Bad, 
         assert guess.get("/me").status == 401
     }
     // The cookie of `bl.sessions` has another name, and does not count.
-    let other = Browser { cookies: [("__Host-bl_session", good)] }
+    let other = Browser { cookies: [("__Host-bl_session", good.clone())] }
     assert other.get("/me").status == 401
     // A change needs the token.
     assert b.send(bl.Req.post("/change", "")).status == 403 && b.post("/change").status == 200
@@ -252,9 +252,20 @@ pub fn sessions() needs { bl.Web, sql.Db, std.sys.Clock } fails { std.json.Bad, 
     // Used once a day, it goes on.
     let _ = sql.exec("UPDATE bl_auth_sessions SET seen_s = seen_s - 86400, expires_s = expires_s - 86400", [])?
     let before = count("bl_auth_sessions WHERE expires_s > ${std.sys.Clock.wall().ns / 1_000_000_000 + 30 * 86_400 - 60}")?
-    assert b.get("/me").status == 200
+    let kept = b.get("/me")
+    assert kept.status == 200 && head(kept, "cache-control") == "no-store"
+    // The browser keeps the same secret as long as the database does. The next request changes nothing.
+    assert head(kept, "set-cookie") == "$SESSION=$good; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"
+    assert head(b.get("/me"), "set-cookie") == ""
     let after = count("bl_auth_sessions WHERE expires_s > ${std.sys.Clock.wall().ns / 1_000_000_000 + 30 * 86_400 - 60}")?
     assert before == 0 && after == 1
+    // A logout on such a day ends the session, and does not bring the cookie back.
+    let leaving = Browser {}
+    assert leaving.log_in("google", ADA).status == 303
+    let token = leaving.get("/token").body.clone()
+    let _ = sql.exec("UPDATE bl_auth_sessions SET seen_s = seen_s - 86400", [])?
+    assert leaving.send(bl.Req.post("/auth/logout", "").with_header("x-csrf-token", token)).status == 204
+    assert leaving.cookies.is_empty()
     // Unused, it ends, and the next login removes it.
     let _ = sql.exec("UPDATE bl_auth_sessions SET expires_s = 1", [])?
     assert b.get("/me").status == 401

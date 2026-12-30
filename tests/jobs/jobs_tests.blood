@@ -271,3 +271,47 @@ test "bl.jobs.workers stop when the server next to them ends or fails" {
         assert Count.get() == 4
     }
 }
+
+test "bl.jobs.a job whose worker dies each time is set aside after its last attempt" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 1 }, bl.jobs.PushOptions { max_attempts: 2 })?
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 2 }, bl.jobs.PushOptions { max_attempts: 1 })?
+        let starts: u64 = 0
+        for _ in 0..2 {
+            // As if the process ended here: the lease of the job is taken away while it runs.
+            let _ = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions { batch: 1 }) { _job =>
+                starts += 1
+                let _ = sql.exec("UPDATE bl_jobs SET lease_id = 'gone'", []) ?? 0
+                .Ok(())
+            }?
+            std.sys.Clock.Test.advance(std.time.millis(300_000))
+        }
+        assert starts == 2
+        assert bl.jobs.failed<Mail>(10)?.len() == 0
+        // The first is not started a third time, and the other one still has its attempt.
+        assert reminders(bl.jobs.WorkOptions {})? == [2]
+        let failed = bl.jobs.failed<Mail>(10)?
+        assert failed.len() == 1 && failed[0].attempts == 2 && failed[0].last_error.contains("the worker stopped")
+        assert bl.jobs.retry(failed[0].id)? && reminders(bl.jobs.WorkOptions {})? == [1]
+    }
+}
+
+test "bl.jobs.a job that was borrowed but not started keeps its attempts" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        for id in [1i64, 2] {
+            let _ = bl.jobs.push_with(Mail.Reminder { id }, bl.jobs.PushOptions { max_attempts: 1 })?
+            std.sys.Clock.Test.advance(std.time.millis(1))
+        }
+        // The first job takes the whole batch away, as when its process ends.
+        let _ = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions {}) { _job =>
+            let _ = sql.exec("UPDATE bl_jobs SET lease_id = 'gone'", []) ?? 0
+            .Ok(())
+        }?
+        std.sys.Clock.Test.advance(std.time.millis(300_000))
+        assert reminders(bl.jobs.WorkOptions {})? == [2]
+        assert bl.jobs.failed<Mail>(10)?.len() == 1
+    }
+}

@@ -39,7 +39,7 @@ Restarting does not fix a missing setting or an unreachable database. Until the 
 
 ## Graceful Shutdown
 
-On `SIGINT` or `SIGTERM`, the supervisor signals every process. Each one stops accepting connections and has 5 seconds to finish the requests in flight, or 1 second with `serve_live_on`, because live responses never finish by themselves. A second signal, or 10 seconds without a clean exit, kills the processes that remain. The fourth argument of `processes` changes this time, in milliseconds. To keep serving until a load balancer has noticed the shutdown, add a [readiness check](operations#readiness).
+On `SIGINT` or `SIGTERM`, the supervisor signals every process. Each one stops accepting connections and has 5 seconds to finish the requests in flight, or 1 second with `serve_live_on` and `serve_later_on`, because live responses never finish by themselves. A second signal, or 10 seconds without a clean exit, kills the processes that remain. The fourth argument of `processes` changes this time, in milliseconds. To keep serving until a load balancer has noticed the shutdown, add a [readiness check](operations#readiness).
 
 If the supervisor itself is killed, for example with `kill -9`, the server processes detect it within 250 ms and shut down gracefully. They never keep running in the background.
 

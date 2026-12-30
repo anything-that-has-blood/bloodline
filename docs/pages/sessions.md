@@ -43,7 +43,7 @@ await fetch("/tasks", {
 
 Protect routes with `bl.require_csrf(req)?`. For any method except `GET`, `HEAD`, `OPTIONS` and `QUERY`, it requires a session and the matching token, and otherwise fails with a `403`.
 
-> `GET`, `HEAD` and `OPTIONS` requests are never checked, so they must not change any state.
+> `GET`, `HEAD`, `OPTIONS` and `QUERY` requests are never checked, so they must not change any state.
 
 The token is derived from the session id and remains valid for the lifetime of the session.
 

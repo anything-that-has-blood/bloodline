@@ -28,7 +28,8 @@ priv fn operation_of(statement: str) -> str {
     if statement == "BATCH" || statement == "SCRIPT" { return statement.clone() }
     let text = statement.trim()
     for word in ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "MERGE"] {
-        if text.len() > word.len() && std.text.eq_ignore_ascii_case(text[0..word.len()], word) { return word.clone() }
+        // The text can begin with a comment in any language, and a slice within a character is a trap.
+        if text.len() > word.len() && text.is_char_boundary(word.len()) && std.text.eq_ignore_ascii_case(text[0..word.len()], word) { return word.clone() }
     }
     "OTHER"
 }

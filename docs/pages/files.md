@@ -12,7 +12,15 @@ The first argument is the directory, relative to the working directory. For an e
 
 ## Content Types
 
-The content type is derived from the file extension, for common types of pages, scripts, images and fonts. All other files are sent as `application/octet-stream`.
+The content type is derived from the file extension:
+
+| Kind | Extensions |
+|---|---|
+| Pages and scripts | `.html`, `.css`, `.js`, `.json`, `.wasm`, `.webmanifest` |
+| Images | `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico` |
+| Other | `.woff2`, `.pdf`, `.txt` |
+
+Extensions are case-sensitive. All other files, such as `.mjs`, are sent as `application/octet-stream`. Browsers do not run a module with this type, so set it with `with_header("content-type", "text/javascript; charset=utf-8")`, or name the file `.js`.
 
 ## Caching
 
@@ -41,7 +49,7 @@ Do this only for such files. Browsers do not notice a new version under the same
 
 Paths that could expose files outside the directory, or hidden files in it, return a `404`:
 
-- Paths that contain `..` or a backslash, or start with a slash
+- Paths with a `..` segment, an empty segment or a backslash, or that start with a slash
 - Files and directories whose name starts with a dot, such as `.env`
 
 > Symbolic links are followed, including links to files outside the directory.

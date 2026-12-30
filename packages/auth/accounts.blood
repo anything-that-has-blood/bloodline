@@ -251,19 +251,20 @@ priv fn start_session(user_id: str, agent: str, days: i64) -> str needs { sql.Db
     token
 }
 
-/// Whose session this is, if it is not over. Once a day it also moves the end of the session.
-priv fn session_user(token: str, days: i64) -> Option<User> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+/// Whose session this is, if it is not over. Once a day it also moves the end of the session, and then says so.
+priv fn session_user(token: str, days: i64) -> Option<(User, bool)> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     if !is_secret(token) { return .None }
     let id = hash(token)
     let now = now_s()
     let s = Session.c()
     let found = bl.orm.from<Session>().filter(s.id.is(id)).filter(s.expires_s.above(now)).join(s.user_id, Account.c().id).first() catch { e => fail db_failure(e) }
     let .Some(r) = found else { return .None }
+    let moved = false
     if now - r.first.seen_s >= DAY_S {
         // The session is good either way, and the next request tries again.
-        let _ = bl.orm.update<Session>().set(s.seen_s, now).set(s.expires_s, now + days * DAY_S).filter(s.id.is(id)).run() ?? 0
+        moved = (bl.orm.update<Session>().set(s.seen_s, now).set(s.expires_s, now + days * DAY_S).filter(s.id.is(id)).run() ?? 0) > 0
     }
-    .Some(user_of(r.second))
+    .Some((user_of(r.second), moved))
 }
 
 /// The browsers in which a user is logged in, the most recent first.

@@ -37,4 +37,5 @@ test "bl.metrics.statements are counted by what they do" {
     assert operation_of("insert into t values (1)") == "INSERT"
     assert operation_of("CREATE TABLE t (id INT)") == "OTHER"
     assert operation_of("") == "OTHER"
+    for comment in ["-- é", "-- aé", "-- abé", "-- 日本語"] { assert operation_of("$comment\nSELECT 1") == "OTHER" }
 }

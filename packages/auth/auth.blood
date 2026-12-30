@@ -11,6 +11,9 @@ pub service Auth {
     fn respond(req: bl.Req) -> Option<bl.Resp>
     /// Whose session the request belongs to.
     fn session(req: bl.Req) -> Option<bl.Session> fails { bl.Fail }
+    /// The response to `req`, for which `session` was called just before. If that moved the end of the session, the
+    /// browser has to keep its cookie longer too. A layer of your own can leave this out.
+    fn renew(_req: bl.Req, resp: bl.Resp) -> bl.Resp { resp.clone() }
 }
 
 /// Decides who may open an account, and hears about each new one.
@@ -39,13 +42,27 @@ priv const SESSION_ID: str = "bl.auth:"
 
 /// Login with the providers in `config`, and accounts in the app's database.
 pub layer Live(config: Config): Auth needs { sql.Db, Providers, SignUp, bl.Log, std.sys.Clock, std.sys.Random } {
+    // Whether the last call of `session` moved the end of the session.
+    let moved: std.cell.Cell<bool> = std.cell.Cell.new(false)
+
     fn respond(req: bl.Req) -> Option<bl.Resp> { answer(config, req) }
 
     fn session(req: bl.Req) -> Option<bl.Session> fails { bl.Fail } {
+        moved.set(false)
         let token = req.cookie(session_cookie(config)) ?? return .None
-        let user = session_user(token, config.session_days)?
-        let .Some(u) = user else { return .None }
-        .Some(session_of(token, u))
+        let .Some((user, renewed)) = session_user(token, config.session_days)? else { return .None }
+        moved.set(renewed)
+        .Some(session_of(token, user))
+    }
+
+    fn renew(req: bl.Req, resp: bl.Resp) -> bl.Resp {
+        if !moved.get() { return resp.clone() }
+        moved.set(false)
+        let token = req.cookie(session_cookie(config)) ?? return resp.clone()
+        // A login or logout has a cookie of its own.
+        for h in resp.headers { if std.text.eq_ignore_ascii_case(h.0, "set-cookie") && h.1.starts_with("${session_cookie(config)}=") { return resp.clone() } }
+        // No cache between here and the browser may give this cookie to somebody else.
+        set_cookie(resp.clone().with_header("cache-control", "no-store"), config, session_cookie(config), token, config.session_days * DAY_S)
     }
 }
 
@@ -62,10 +79,10 @@ pub fn routes(req: bl.Req, next: bl.Req -> bl.Resp from { next }) -> bl.Resp nee
     if req.path.starts_with("/auth/") {
         if Auth.respond(known) is .Some(resp) {
             // The address of a callback contains a code, and the pages depend on who asks.
-            return resp.clone().with_header("cache-control", "no-store").with_header("referrer-policy", "no-referrer")
+            return Auth.renew(req, resp).with_header("cache-control", "no-store").with_header("referrer-policy", "no-referrer")
         }
     }
-    next(known)
+    Auth.renew(req, next(known))
 }
 
 /// The user who sent the request, if they are logged in.

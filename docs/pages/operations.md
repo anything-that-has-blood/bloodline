@@ -18,7 +18,7 @@ There are five ways to serve an application:
 | [`serve_workers_on`](workers) | handlers that wait for a database or another service |
 | [`serve_live_on`](live#serving-live-responses) | server-sent events |
 | [`serve_later_on`](later#serving-deferred-responses) | deferred responses, and server-sent events |
-| [`processes`](processes) | multiple cores and crash isolation, combined with `serve` or `serve_workers_on` |
+| [`processes`](processes) | multiple cores and crash isolation, combined with `serve_on`, `serve_workers_on` or `serve_live_on` |
 
 ## HTTPS
 
@@ -34,7 +34,7 @@ tasks.example.com {
 
 ## Graceful Shutdown
 
-On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to 5 seconds for the requests in flight. `serve` then returns, and the code after it in `main` can release resources. `serve_live_on` only waits for 1 second, because live responses do not finish by themselves. With [multiple processes](processes#graceful-shutdown), the supervisor passes the signal on to every process.
+On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to 5 seconds for the requests in flight. `serve` then returns, and the code after it in `main` can release resources. `serve_live_on` and `serve_later_on` only wait for 1 second, because live responses do not finish by themselves. With [multiple processes](processes#graceful-shutdown), the supervisor passes the signal on to every process.
 
 A load balancer is not aware of the signal, and keeps sending requests until its next health check fails. Use [readiness](operations#readiness) to announce the shutdown first.
 
@@ -143,7 +143,7 @@ The check returns a `200` while the server runs. After a `SIGTERM` it returns a 
 - `path` is the path of the check. It defaults to `/readyz`.
 - `delay_ms` is the time to keep serving after a `SIGTERM`. It defaults to `3000`. Set it to more than the interval at which your load balancer checks, multiplied by the number of failures it tolerates.
 
-`SIGINT` (Ctrl-C) and a second signal skip the delay. `serve_on`, `serve_live_on`, `serve_later_on` and `serve_workers_on` accept the same value as their last argument.
+`SIGINT` (Ctrl-C) and a second signal skip the delay. `serve`, `serve_on`, `serve_live_on`, `serve_later_on` and `serve_workers_on` accept the same value as their last argument.
 
 The server handles the check itself, so it does not reach your application or the access log. With `serve_workers_on`, it is served even if all threads are busy.
 

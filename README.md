@@ -1,7 +1,3 @@
-| `packages/metrics/` | counts and times requests and queries, for Prometheus |
-| `packages/otel/` | sends traces, metrics and logs to OpenTelemetry |
-| `packages/jwt/` | accepts JSON Web Tokens of an identity provider or another service |
-| `packages/profile/` | records where the time of one request goes, and shows it as a flame graph |
 # Bloodline
 
 [![Checks](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
@@ -110,6 +106,10 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/bus/` | messages that reach every process, over the database or a transport of your own |
 | `packages/cache/` | keeps results of slow queries in memory |
 | `packages/idempotency/` | runs a request once, however often a client repeats it |
+| `packages/metrics/` | counts and times requests and queries, for Prometheus |
+| `packages/otel/` | sends traces, metrics and logs to OpenTelemetry |
+| `packages/jwt/` | accepts JSON Web Tokens of an identity provider or another service |
+| `packages/profile/` | records where the time of one request goes, and shows it as a flame graph |
 | `packages/mcp/` | tools for AI agents, with the Model Context Protocol |
 | `examples/guide/` | the Blood samples in the documentation, with tests |
 | `examples/api/` | a JSON API built with annotations |

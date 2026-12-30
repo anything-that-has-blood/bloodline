@@ -4,6 +4,20 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.19.1 - 2026-12-30
+
+### Changed
+
+- `bl.jobs` counts an attempt when a job starts, and no longer when a worker leases it. Each job now costs one more write: in our measurement, workers ran about 15% fewer jobs per second on SQLite, and 30% fewer on PostgreSQL.
+- Each job of a batch has the full `lease_ms`, because the lease is renewed when the job starts.
+
+### Fixed
+
+- A job that crashes its worker each time is marked as failed after `max_attempts`. Before, it was started again without end, and could stop every worker of its queue again and again. See [Retries](https://anything-that-has-blood.github.io/bloodline/jobs#retries).
+- `bl.auth` sends the session cookie again when it extends a session. Before, the browser deleted the cookie `session_days` after the login, 30 days by default, even if the user was active every day. See [Sessions](https://anything-that-has-blood.github.io/bloodline/login#sessions).
+- `bl.metrics.Queries` no longer traps on a statement that starts with certain characters outside of ASCII, such as a comment with an accent. The trap terminated the process.
+- Documentation: which routes accept `return_to`, the content types and refused paths of `bl.serve_file`, the shutdown time of `serve_later_on`, text-only responses of annotated APIs, the speed of `bl.jobs`, and the list of test implementations.
+
 ## 0.19.0 - 2026-12-29
 
 ### Changed

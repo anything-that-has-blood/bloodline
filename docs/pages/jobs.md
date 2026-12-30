@@ -14,7 +14,7 @@ Dep {
     name: "bl.jobs"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.19.0"
+        tag: "v0.19.1"
         path: "packages/jobs"
     }
     caps: [.Clock, .Net, .Random, .Scheduler]
@@ -59,11 +59,11 @@ This runs the jobs in a process of their own. A small application can run them [
 
 ## Delivery
 
-A worker leases a job for `lease_ms`, 5 minutes by default, and deletes it after the handler returns `.Ok`. If the worker crashes before that, the job stays in the table, and another worker runs it when the lease expires.
+A worker leases a job for `lease_ms`, 5 minutes by default, and deletes it after the handler returns `.Ok`. If the worker crashes before that, the job stays in the table, and another worker runs it when the lease expires. This counts as an attempt, see [Retries](jobs#retries).
 
 - A job runs at least once, and can run twice: when a worker crashes after the handler finishes but before the job is deleted, or when a handler takes longer than its lease.
 - Make handlers idempotent. Record completed work in the same database, or pass an idempotency key to the service that the handler calls.
-- A job has at least three quarters of `lease_ms` to finish. Set `lease_ms` well above the maximum duration of a handler.
+- The lease is renewed when a job starts, so each job of a batch has the full `lease_ms`. Set it well above the maximum duration of a handler.
 - Leases are stored in the database, so workers in any number of processes and on any number of machines can share a queue.
 
 ## Adding Jobs
@@ -92,7 +92,7 @@ A queue holds jobs of one type. If a worker reads a stored job that does not mat
 
 On PostgreSQL, workers lease jobs with `FOR UPDATE SKIP LOCKED`, so they do not wait for each other. SQLite allows one writer at a time, so its workers take turns, and more workers do not add throughput. If a worker process is killed during a write, the others can wait up to `busy_ms` for the file lock.
 
-On an M4 Pro, one worker on SQLite ran 6,500 small jobs per second with a million jobs in the queue. Four workers on PostgreSQL ran 10,000 per second, with `fsync` off.
+On an M4 Pro with a `batch` of 20, one worker on SQLite ran 6,000 small jobs per second with a million jobs in the queue. Four workers on PostgreSQL ran 20,000 per second, with `fsync` off.
 
 ## Inside the Web Server
 
@@ -146,6 +146,8 @@ When a handler returns `.Err`, the job is retried later. The delay starts at `ba
 
 With the defaults, the 20 attempts of a job that always fails take between 4 and 8 hours.
 
+An attempt is counted when the handler starts. A job that crashes its worker, for example with a trap, therefore does not run forever: after its last attempt, it is marked as failed with the error `the worker stopped, or lost the job, during the last attempt`. Jobs that were leased in the same batch but not started keep their attempts.
+
 After `max_attempts`, the job is marked as failed. It stays in the table with the error of its last attempt, and is not retried automatically:
 
 ```text
@@ -169,5 +171,5 @@ Run jobs in a test with `run_once`, on an SQLite database in memory. `std.sys.Cl
 
 - Concurrency cannot be limited per queue, other than by the number of workers.
 - A worker runs the jobs of a batch sequentially. Start more workers to increase throughput.
-- The lease is not renewed while a handler runs.
+- The lease is renewed when a handler starts, but not while it runs.
 - Completed jobs are deleted, so there is no job history.

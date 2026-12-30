@@ -60,5 +60,11 @@ Each feature has a test implementation, which is described on its page:
 | Live updates | `bl.Live.Off` | [Live updates](live#testing) |
 | Deferred responses | `bl.Later.collect`, or `bl.Later.Off` | [Deferred responses](later#testing) |
 | Rate limiting | `bl.ratelimit.Off` | [Rate limiting](ratelimit#testing) |
+| Caching | `bl.cache.Off` | [Caching](cache#testing) |
+| Background jobs | `sql.sqlite.Memory`, and call `bl.jobs.run_once` | [Background jobs](jobs#testing) |
+| Pub/sub | `bl.bus.Database` or `bl.bus.InMemory`, and call `bl.bus.deliver` | [Pub/sub](bus#testing) |
+| Metrics | `bl.metrics.Off` | [Metrics](metrics#testing) |
+| OpenTelemetry | `bl.otel.Off` | [OpenTelemetry](tracing#testing) |
+| Request profiling | `bl.profile.Off` | [Request profiling](profiling#testing) |
 | Settings | an in-memory file system and environment | [Settings](settings#testing) |
 | Annotated APIs | the application itself | [JSON APIs](api#testing-the-api) |

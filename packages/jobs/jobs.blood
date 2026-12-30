@@ -36,7 +36,7 @@ pub struct PushOptions {
     pub priority: i64 = 0
     /// How often the job is tried before it is set aside as failed.
     pub max_attempts: i64 = 20
-    /// While a job with this key waits in the queue, another one with the same key is not added.
+    /// While a job with this key is in the queue, also as failed, another one with the same key is not added.
     pub unique_key: Option<str> = .None
 }
 
@@ -46,7 +46,7 @@ pub fn push<J: Job + std.Json>(job: J) -> bool needs { sql.Db, std.sys.Clock, st
     push_with<J>(job, PushOptions {})?
 }
 
-/// Adds a job. Returns `false` if a job with the same `unique_key` already waits.
+/// Adds a job. Returns `false` if there is a job with the same `unique_key`, also one that has failed.
 pub fn push_with<J: Job + std.Json>(job: J, options: PushOptions) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     insert(Job.queue<J>(), std.json.encode(job), options)?
 }
@@ -82,6 +82,7 @@ pub struct WorkOptions {
     pub max_backoff_ms: i64 = 3_600_000
 }
 
+/// `attempts` is how often it was started before.
 @derive(sql.Row)
 priv struct Taken { id: str, payload: str, attempts: i64, max_attempts: i64, priority: i64, run_at_ms: i64 }
 
@@ -95,15 +96,15 @@ priv const DUE: str = "WHERE queue = ? AND failed = 0 AND run_at_ms <= ? AND lea
 priv fn take(queue: str, lease: str, now: i64, options: WorkOptions) -> Vec<Taken> needs { sql.Db } fails { sql.Error } {
     if sql.Db.dialect() is .Postgres {
         return sql.returning_all<Taken>(
-            "UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ?, attempts = attempts + 1 WHERE id IN (SELECT id FROM bl_jobs $DUE ORDER BY priority DESC, run_at_ms, id LIMIT ? FOR UPDATE SKIP LOCKED) RETURNING id, payload, attempts, max_attempts, priority, run_at_ms",
+            "UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ? WHERE id IN (SELECT id FROM bl_jobs $DUE ORDER BY priority DESC, run_at_ms, id LIMIT ? FOR UPDATE SKIP LOCKED) RETURNING id, payload, attempts, max_attempts, priority, run_at_ms",
             [sql.int(now + options.lease_ms), sql.text(lease), sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)]
         )?
     }
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
-            let found = sql.query_as<Taken>("SELECT id, payload, attempts + 1 AS attempts, max_attempts, priority, run_at_ms FROM bl_jobs INDEXED BY bl_jobs_next $DUE LIMIT ?", [sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)])?
+            let found = sql.query_as<Taken>("SELECT id, payload, attempts, max_attempts, priority, run_at_ms FROM bl_jobs INDEXED BY bl_jobs_next $DUE LIMIT ?", [sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)])?
             for job in found {
-                let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ?, attempts = attempts + 1 WHERE id = ?", [sql.int(now + options.lease_ms), sql.text(lease), sql.text(job.id)])?
+                let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ? WHERE id = ?", [sql.int(now + options.lease_ms), sql.text(lease), sql.text(job.id)])?
             }
             found
         }
@@ -131,6 +132,9 @@ priv fn short(reason: str) -> str {
     if reason.len() > 500 { std.text.from_utf8_lossy(std.bytes.of_str(reason)[0..500]) } else { reason.clone() }
 }
 
+/// What a job is set aside with when no attempt came back.
+priv const LOST: str = "the worker stopped, or lost the job, during the last attempt"
+
 /// Borrows up to `options.batch` jobs that are due, runs `handle` for each, and returns how many
 /// it borrowed. A job whose handler returns `.Err` is tried again later, and is set aside as
 /// failed after its last attempt.
@@ -150,14 +154,19 @@ priv fn run_batch<J: Job + std.Json>(stop: Stop, options: WorkOptions, handle: J
             give_back(taken[at..], lease)?
             return at
         }
-        // If the jobs before this one took a quarter of the loan, it starts again. If it is gone,
-        // another worker has the job.
-        let late = now_ms() - now > options.lease_ms / 4
-        let mine = if late { sql.exec("UPDATE bl_jobs SET lease_until_ms = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + options.lease_ms), sql.text(t.id), sql.text(lease)])? } else { 1 }
+        // Its worker died each time, or took too long, or the job would have been set aside then.
+        if t.attempts >= std.num.max<i64>(t.max_attempts, 1) {
+            let _ = sql.exec("UPDATE bl_jobs SET failed = 1, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.text(LOST), sql.text(t.id), sql.text(lease)])?
+            continue
+        }
+        // Counted before it runs, because a job that ends the process cannot be counted afterwards. The loan starts
+        // again. If it is gone, another worker has the job.
+        let attempts = t.attempts + 1
+        let mine = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, attempts = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + options.lease_ms), sql.int(attempts), sql.text(t.id), sql.text(lease)])?
         if mine == 0 { continue }
         let decoded: Result<J, std.json.Bad> = try std.json.decode<J>(t.payload)
         let (outcome, last): (Result<(), str>, bool) = match decoded {
-            .Ok(job) => (handle(job), t.attempts >= t.max_attempts)
+            .Ok(job) => (handle(job), attempts >= t.max_attempts)
             .Err(_) => (.Err("the stored job does not match its type"), true)
         }
         match outcome {
@@ -166,7 +175,7 @@ priv fn run_batch<J: Job + std.Json>(stop: Stop, options: WorkOptions, handle: J
                 let _ = if last {
                     sql.exec("UPDATE bl_jobs SET failed = 1, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
                 } else {
-                    sql.exec("UPDATE bl_jobs SET run_at_ms = ?, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + backoff(options, t.attempts)?), sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
+                    sql.exec("UPDATE bl_jobs SET run_at_ms = ?, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + backoff(options, attempts)?), sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
                 }
             }
         }
@@ -177,7 +186,7 @@ priv fn run_batch<J: Job + std.Json>(stop: Stop, options: WorkOptions, handle: J
 /// Puts back jobs that were borrowed but not started, so that they do not wait for the end of the loan.
 priv fn give_back(rest: [Taken], lease: str) needs { sql.Db } fails { sql.Error } {
     for t in rest {
-        let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = 0, attempts = attempts - 1 WHERE id = ? AND lease_id = ?", [sql.text(t.id), sql.text(lease)])?
+        let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = 0 WHERE id = ? AND lease_id = ?", [sql.text(t.id), sql.text(lease)])?
     }
 }
 
