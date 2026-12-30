@@ -12,7 +12,7 @@ To move from 0.19, follow [From 0.19 to 0.20](https://anything-that-has-blood.gi
 
 - `bl.jobs.work` and `bl.jobs.work_until` need `bl.Log`, and the package `bl.jobs` needs the capabilities `.Fs` and `.Stdio` as well.
 - `bl.Sessions.File` needs `bl.Log`.
-- `bl.Sessions.load` can fail with `bl.Fail`. Session stores of your own have to declare it.
+- `bl.Sessions.load` can fail with `bl.Fail`. Session stores of your own have to declare it. A request with a session allocates once more than before, in our benchmark of the full stack 20 times instead of 19.
 
 ### Fixed
 

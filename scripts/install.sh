@@ -45,7 +45,7 @@ Package {
         Dep { name: "bl.idempotency", $(from_repo idempotency), caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", $(from_repo mcp), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
-        Dep { name: "bl.jobs", $(from_repo jobs), caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "bl.jobs", $(from_repo jobs), caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.profile", $(from_repo profile), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true, allow_callbacks: ["bl_profile_on_signal", "bl_profile_sample"] }
         Dep { name: "bl.metrics", $(from_repo metrics), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.otel", $(from_repo otel), caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
