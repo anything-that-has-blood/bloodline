@@ -1,7 +1,7 @@
 namespace tasks
 
 /// Everything the app needs, in memory: no files, no sockets, no real clock.
-priv bundle TestWorld = { sql.sqlite.Memory, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, bl.Sessions.File, bl.Log.Off, App }
+priv bundle TestWorld = { sql.sqlite.Memory, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, bl.Log.Off, bl.Sessions.File, App }
 
 /// A signed-in client: its cookie and CSRF token.
 priv struct Client {

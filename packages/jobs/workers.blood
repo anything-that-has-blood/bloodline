@@ -16,7 +16,7 @@ pub fn Stop.asked(stop: Stop) -> bool { stop.flag.load(.SeqCst) || std.tasks.sco
 ///
 ///   pub layer MailWorker(pool: sql.pg.Pool): bl.jobs.Worker needs { std.sys.Net, ... } {
 ///       fn work(stop: bl.jobs.Stop) {
-///           provide { sql.pg.Pooled(pool) } { bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions {}, []) { job => deliver(job) } }
+///           provide { sql.pg.Pooled(pool), bl.Log.Stderr } { bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions {}, []) { job => deliver(job) } }
 ///       }
 ///   }
 pub shareable service Worker {

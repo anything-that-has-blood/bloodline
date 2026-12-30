@@ -11,7 +11,7 @@ priv fn visit(cookie: str) -> Resp needs { Sessions } {
 }
 
 test "a session can be created, changed and destroyed" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
         let session = Sessions.create("ada")?
         assert visit(session.id).body == "ada"
         Sessions.save(Session { data: "grace", ..session.clone() })?
@@ -23,17 +23,26 @@ test "a session can be created, changed and destroyed" {
 }
 
 test "a cookie the store does not know is not a login" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
         assert visit(TEST_ID).status == 401
         assert visit("").status == 401
     }
 }
 
+test "a store that fails is not a logout" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
+        // A directory cannot be read as a file.
+        std.sys.Fs.make_dir_all(session_path(TEST_ID))?
+        assert (try Sessions.load(TEST_ID)) is .Err(.Internal)
+        assert visit(TEST_ID).status == 500
+    }
+}
+
 test "a session id cannot reach files outside the store" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
         std.sys.Fs.make_dir_all("sessions")?
         std.sys.write_text("secrets.txt", "topsecret")?
-        assert Sessions.load("../secrets.txt").is_none()
+        assert Sessions.load("../secrets.txt")?.is_none()
         assert (try Sessions.save(Session { id: "../secrets.txt", data: "x" })).is_err()
         Sessions.destroy("../secrets.txt")?
         assert std.sys.Fs.read_text("secrets.txt")? == "topsecret"
@@ -41,7 +50,7 @@ test "a session id cannot reach files outside the store" {
 }
 
 test "a session file is not named by the cookie value" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
         let session = Sessions.create("ada")?
         assert std.sys.Fs.exists(session_path(session.id))?
         assert !session_path(session.id).contains(session.id)
@@ -51,7 +60,7 @@ test "a session file is not named by the cookie value" {
 }
 
 test "a session lasts until its limit and is deleted after it" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
         let session = Sessions.create("ada")?
         std.sys.Clock.Test.advance(std.time.seconds(SESSION_DAYS * 24 * 60 * 60 - 1))
         assert visit(session.id).body == "ada"
@@ -62,7 +71,7 @@ test "a session lasts until its limit and is deleted after it" {
 }
 
 test "saving a session starts its time again" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
         let almost = std.time.seconds(SESSION_DAYS * 24 * 60 * 60 - 1)
         let session = Sessions.create("ada")?
         std.sys.Clock.Test.advance(almost)
@@ -73,7 +82,7 @@ test "saving a session starts its time again" {
 }
 
 test "session data may contain line breaks" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
         let session = Sessions.create("ada\nadmin\n")?
         assert visit(session.id).body == "ada\nadmin\n"
     }

@@ -14,10 +14,10 @@ Dep {
     name: "bl.jobs"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.19.2"
+        tag: "v0.20.0"
         path: "packages/jobs"
     }
-    caps: [.Clock, .Net, .Random, .Scheduler]
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio]
 }
 ```
 
@@ -86,7 +86,9 @@ A worker leases a job for `lease_ms`, 5 minutes by default, and deletes it after
 - `poll_ms` defaults to `1_000`. `work` waits this long when the queue is empty or the database does not respond.
 - `backoff_ms` defaults to `1_000`, and `max_backoff_ms` to `3_600_000`. See [Retries](jobs#retries).
 
-`run_once` leases one batch, runs it and returns the number of jobs. Use it in tests, or to run jobs from a loop of your own.
+`work` and `work_until` need [`bl.Log`](logging). They log an error when they cannot use the database, for example because a [migration](migrations) is missing, and one line when it works again. They do not repeat the error at every attempt in between. An error of a handler is not logged: it is stored with the job, see [Retries](jobs#retries).
+
+`run_once` leases one batch, runs it and returns the number of jobs. It does not log: it fails with the `sql.Error`. Use it in tests, or to run jobs from a loop of your own.
 
 A queue holds jobs of one type. If a worker reads a stored job that does not match its type, for example after a variant was renamed, it marks the job as failed with the reason `the stored job does not match its type`.
 

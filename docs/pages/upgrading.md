@@ -1,6 +1,27 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.19 to 0.20
+
+Change `tag` to `"v0.20.0"` for all Bloodline packages, and run `blood pkg lock`. The tables stay the same.
+
+- [`bl.jobs`](jobs#installation) needs more capabilities, because it now logs. Change them in `package.blood`:
+
+```text package.blood
+caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio]
+```
+
+- [`bl.jobs.work` and `bl.jobs.work_until`](jobs#workers) need `bl.Log`. Provide it where you call them, which is often in a `bl.jobs.Worker` layer. `bl.Log.Stderr` needs `std.sys.Stdio`, so add that to the `needs` of the layer:
+
+```text
+provide { sql.pg.Pooled(pool), bl.Log.Stderr } {
+    bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions {}, []) { job => deliver(job) }
+}
+```
+
+- [`bl.Sessions.File`](sessions#session-stores) needs `bl.Log`. Provide the log before it: `provide { bl.Log.Stderr, bl.Sessions.File, App }`, and `bl.Log.Off` in tests.
+- `bl.Sessions.load` can fail. Call it with `?`, and add `fails { bl.Fail }` to `load` in a [session store of your own](sessions#session-stores).
+
 ## From 0.19.1 to 0.19.2
 
 Change `tag` to `"v0.19.2"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.

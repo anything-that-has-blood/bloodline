@@ -91,7 +91,7 @@ priv fn browser_request(target: str) -> bl.Req {
 
 priv layer FixedSession: bl.Sessions {
     fn create(data: str) -> bl.Session fails { bl.Fail } { bl.Session { id: "0123456789abcdef0123456789abcdef", data: data.clone() } }
-    fn load(id: str) -> Option<bl.Session> { .Some(bl.Session { id: id.clone(), data: "ada" }) }
+    fn load(id: str) -> Option<bl.Session> fails { bl.Fail } { .Some(bl.Session { id: id.clone(), data: "ada" }) }
     fn save(_session: bl.Session) fails { bl.Fail } {}
     fn destroy(_id: str) fails { bl.Fail } {}
 }

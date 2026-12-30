@@ -4,6 +4,21 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.20.0 - 2026-12-30
+
+To move from 0.19, follow [From 0.19 to 0.20](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-19-to-0-20).
+
+### Changed
+
+- `bl.jobs.work` and `bl.jobs.work_until` need `bl.Log`, and the package `bl.jobs` needs the capabilities `.Fs` and `.Stdio` as well.
+- `bl.Sessions.File` needs `bl.Log`.
+- `bl.Sessions.load` can fail with `bl.Fail`. Session stores of your own have to declare it.
+
+### Fixed
+
+- Job workers log when they cannot use the database, and when it works again. Before, they tried again in silence, so a missing table or a wrong password looked like an empty queue. See [Workers](https://anything-that-has-blood.github.io/bloodline/jobs#workers).
+- A session file that cannot be read is logged, and the response is a `500`. Before, the user looked logged out.
+
 ## 0.19.2 - 2026-12-30
 
 ### Added

@@ -50,7 +50,7 @@ priv fn deliver(job: Mail) -> Result<(), str> needs { Mailer } {
 pub fn work(url: str) needs { std.sys.Host, Mailer } fails { sql.Error, bl.db.MigrationError, schedule.CronError } {
     let pool = sql.pg.Pool.open_url(url)?
     defer sql.pg.Pool.close(move pool)
-    provide { sql.pg.Pooled(pool) } {
+    provide { sql.pg.Pooled(pool), bl.Log.Stderr } {
         let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
         let crons = [bl.jobs.cron("weekly", "0 6 * * 1", Mail.Reminder { user: "admin", days: 7 })?]
         bl.jobs.work<Mail>(bl.jobs.WorkOptions {}, crons) { job => deliver(job) }
@@ -75,7 +75,7 @@ pub layer MailWorker(pool: sql.pg.Pool): bl.jobs.Worker needs {
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
 } {
     fn work(stop: bl.jobs.Stop) {
-        provide { sql.pg.Pooled(pool), LogMailer } {
+        provide { sql.pg.Pooled(pool), LogMailer, bl.Log.Stderr } {
             bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions {}, []) { job => deliver(job) }
         }
     }

@@ -85,16 +85,16 @@ priv layer Hello: bl.Web {
 }
 
 /// The default loan of 5 minutes, so that a job which is not put back is still held at the end.
-priv fn work_beside(stop: bl.jobs.Stop) needs { sql.Db, std.sys.Clock, std.sys.Random } {
+priv fn work_beside(stop: bl.jobs.Stop) needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
     bl.jobs.work_until<Trial>(stop, bl.jobs.WorkOptions { poll_ms: 200 }, []) { job => record(job) }
 }
 
-priv layer OnPostgres(pool: sql.pg.Pool): bl.jobs.Worker needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
-    fn work(stop: bl.jobs.Stop) { provide { sql.pg.Pooled(pool) } { work_beside(stop) } }
+priv layer OnPostgres(pool: sql.pg.Pool): bl.jobs.Worker needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots } {
+    fn work(stop: bl.jobs.Stop) { provide { sql.pg.Pooled(pool), bl.Log.Stderr } { work_beside(stop) } }
 }
 
-priv layer OnShared(shared: bl.db.Shared): bl.jobs.Worker needs { std.sys.Clock, std.sys.Random } {
-    fn work(stop: bl.jobs.Stop) { provide { bl.db.FromShared(shared) } { work_beside(stop) } }
+priv layer OnShared(shared: bl.db.Shared): bl.jobs.Worker needs { std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    fn work(stop: bl.jobs.Stop) { provide { bl.db.FromShared(shared), bl.Log.Stderr } { work_beside(stop) } }
 }
 
 priv fn serve(args: [str]) needs { std.sys.Host, bl.jobs.Worker, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {

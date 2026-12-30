@@ -14,15 +14,15 @@ pub struct Session {
 pub service Sessions {
     /// Stores `data` under a new random id.
     fn create(data: str) -> Session fails { Fail }
-    /// The session with this id, if the store has it.
-    fn load(id: str) -> Option<Session>
+    /// The session with this id, if the store has it. Fails when the store cannot say, so that nobody looks logged out then.
+    fn load(id: str) -> Option<Session> fails { Fail }
     fn save(session: Session) fails { Fail }
     fn destroy(id: str) fails { Fail }
 }
 
 /// One file per session, under `sessions/`. A session ends 14 days after it was created or last
 /// saved. The file of an ended session is deleted when its cookie is next used.
-pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Log } {
     fn create(data: str) -> Session fails { Fail } {
         let id = random_hex(16) catch {
             _ => fail .Internal
@@ -32,12 +32,20 @@ pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random, std.sys.Cl
         session
     }
 
-    fn load(id: str) -> Option<Session> {
+    fn load(id: str) -> Option<Session> fails { Fail } {
         if !is_session_id(id) {
             return .None
         }
         let path = session_path(id)
-        let text = std.sys.Fs.read_text(path) ?? return .None
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind, path } => {
+                if kind == .NotFound { return .None }
+                Log.error("cannot read the session $path: $kind")
+                fail .Internal
+            }
+            // Not a file that `save` wrote.
+            std.Malformed => return .None
+        }
         let file = std.text.split_once(text, "\n") ?? return .None
         let saved_ns = std.num.parse_i64(file.before) ?? return .None
         if is_expired(std.time.Timestamp { ns: saved_ns }) {
@@ -64,10 +72,10 @@ pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random, std.sys.Cl
 }
 
 /// Loads the session named by the request's cookie. An id the store does not know is ignored,
-/// so an invented cookie never looks like a login.
+/// so an invented cookie never looks like a login. If the store fails, so does the request.
 pub fn sessions(req: Req, next: Req -> Resp from { next }) -> Resp needs { Sessions } {
     let session: Option<Session> = match req.cookie(SESSION_COOKIE) {
-        .Some(id) => Sessions.load(id)
+        .Some(id) => Sessions.load(id) catch { e => return e.to_resp() }
         .None => .None
     }
     next(Req { session, ..req.clone() })

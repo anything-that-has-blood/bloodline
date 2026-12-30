@@ -204,20 +204,38 @@ priv fn wait(stop: Stop, ms: i64) needs { std.sys.Clock } {
 
 /// Adds the recurring jobs in `crons` when they are due, and runs jobs until the task is
 /// cancelled. When the queue is empty or the database does not answer, it waits for
-/// `options.poll_ms`.
-pub fn work<J: Job + std.Json>(options: WorkOptions, crons: [Cron<J>], handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } {
+/// `options.poll_ms`. An error of the database is logged once, and again when it is over.
+pub fn work<J: Job + std.Json>(options: WorkOptions, crons: [Cron<J>], handle: J -> Result<(), str> from { handle }) needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
     work_until<J>(Stop.new(), options, crons, handle)
 }
 
 /// Like [[work]], until `stop` is asked. The job that runs at that time is finished, and borrowed
 /// jobs that have not started are put back. Call it in a [[Worker]].
-pub fn work_until<J: Job + std.Json>(stop: Stop, options: WorkOptions, crons: [Cron<J>], handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } {
+pub fn work_until<J: Job + std.Json>(stop: Stop, options: WorkOptions, crons: [Cron<J>], handle: J -> Result<(), str> from { handle }) needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
+    let broken = false
     loop {
         if stop.asked() { break }
-        let _ = (try add_due<J>(crons)).ok()
+        let added: Result<(), sql.Error> = try { let _ = add_due<J>(crons)? }
         let done: Result<u64, sql.Error> = try run_batch<J>(stop, options, handle)
+        let wrong: Option<sql.Error> = if added is .Err(e) { .Some(e) } else if done is .Err(e) { .Some(e) } else { .None }
+        // Only when it changes, because it tries again after every `poll_ms`. A worker that has to stop can lose its connection.
+        match wrong {
+            .Some(e) => if !broken && !stop.asked() {
+                broken = true
+                bl.Log.error("bl.jobs cannot use the database for the queue ${Job.queue<J>()}, and tries again: $e${hint(e)}")
+            }
+            .None => if broken {
+                broken = false
+                bl.Log.line("bl.jobs uses the database for the queue ${Job.queue<J>()} again")
+            }
+        }
         if !(done is .Ok(n) && n > 0) { wait(stop, options.poll_ms) }
     }
+}
+
+/// `sql.Error` does not say that a table is missing. SQLite and PostgreSQL both report it as `Usage`.
+priv fn hint(e: sql.Error) -> str {
+    if e is .Usage { ". Have `bl.jobs.migrations()` been applied?" } else { "" }
 }
 
 /// A job that was set aside after its last attempt.

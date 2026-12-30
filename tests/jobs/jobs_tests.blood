@@ -151,7 +151,7 @@ test "bl.jobs.a worker stops when its task is cancelled" {
         let stopped = scope {
             let worker = fork {
                 let done: Option<bool> = try {
-                    provide { sql.sqlite.Memory } {
+                    provide { sql.sqlite.Memory, bl.Log.Off } {
                         let _ = bl.db.migrate([bl.jobs.migrations()])?
                         bl.jobs.work<Mail>(bl.jobs.WorkOptions { poll_ms: 5 }, []) { _job => .Ok(()) }
                         true
@@ -204,7 +204,7 @@ test "bl.jobs.a worker that has to stop finishes its job and puts the others bac
         scope {
             let worker = fork {
                 let _: Option<()> = try {
-                    provide { sql.sqlite.Memory } {
+                    provide { sql.sqlite.Memory, bl.Log.Off } {
                         let _ = bl.db.migrate([bl.jobs.migrations()])?
                         for id in [1i64, 2, 3] { let _ = bl.jobs.push(Mail.Reminder { id })? }
                         let seen: i64 = 0
@@ -313,5 +313,56 @@ test "bl.jobs.a job that was borrowed but not started keeps its attempts" {
         std.sys.Clock.Test.advance(std.time.millis(300_000))
         assert reminders(bl.jobs.WorkOptions {})? == [2]
         assert bl.jobs.failed<Mail>(10)?.len() == 1
+    }
+}
+
+priv shareable service Lines {
+    fn all() -> Vec<str>
+}
+
+/// Keeps what is logged.
+priv layer Kept: bl.Log, Lines {
+    let lines: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn write(_level: std.log.Level, text: str, _fields: [std.log.Field], _at: bl.Span) {
+        lines.with() { mut l => l.push(text.clone()) }
+    }
+    fn all() -> Vec<str> { lines.with() { mut l => l.clone() } }
+}
+
+/// Waits up to five seconds for that many lines.
+priv fn wait_for_lines(count: u64) needs { Lines, std.sys.Clock } {
+    let tries: u64 = 0
+    while Lines.all().len() < count && tries < 1000 {
+        std.sys.Clock.sleep(std.time.millis(5))
+        tries += 1
+    }
+}
+
+test "bl.jobs.a worker logs once that the database fails, and once that it works again" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks, sql.sqlite.Memory, Kept } {
+        let stop = bl.jobs.Stop.new()
+        bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+            scope {
+                let worker = fork {
+                    provide { bl.db.FromShared(shared) } {
+                        bl.jobs.work_until<Mail>(stop, bl.jobs.WorkOptions { poll_ms: 1 }, []) { _job => .Ok(()) }
+                    }
+                }
+                // The tables are missing. The worker tries many times in this time.
+                wait_for_lines(1)
+                std.sys.Clock.sleep(std.time.millis(50))
+                let before = Lines.all().len()
+                provide { bl.db.FromShared(shared) } { let _ = (try bl.db.migrate([bl.jobs.migrations()])).is_ok() }
+                wait_for_lines(2)
+                stop.ask()
+                std.tasks.Task.join_ok<()>(move worker)
+                assert before == 1
+            }
+        }
+        let said = Lines.all()
+        assert said.len() == 2
+        assert said[0].starts_with("bl.jobs cannot use the database for the queue mail, and tries again: ")
+        assert said[0].ends_with("Have `bl.jobs.migrations()` been applied?")
+        assert said[1] == "bl.jobs uses the database for the queue mail again"
     }
 }

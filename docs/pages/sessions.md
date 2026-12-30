@@ -25,7 +25,7 @@ The cookie is named `__Host-bl_session` and has the attributes `Path=/; HttpOnly
 - `Secure` restricts it to HTTPS.
 - The `__Host-` prefix prevents other subdomains from setting it.
 
-An id that is not in the store is ignored, so a client cannot choose its own session id.
+An id that is not in the store is ignored, so a client cannot choose its own session id. If the store itself fails, the `sessions` layer responds with a `500`, not as if the user were logged out.
 
 > Use HTTPS when you test a login in the browser. Not every browser accepts `Secure` cookies from `http://localhost`, and none accept them over plain HTTP from another host.
 
@@ -63,12 +63,12 @@ The cookie itself has no expiration date, so the browser may discard it when it 
 
 `Sessions.File` keeps each session in a file in `sessions/`, relative to the working directory. The file name is a hash of the session id, so access to the directory listing does not reveal valid ids. The data in the file is not encrypted.
 
-The layer needs `std.sys.Fs`, `std.sys.Random` and `std.sys.Clock`. `std.sys.Host` provides all three, and [tests](testing) replace them.
+The layer needs `std.sys.Fs`, `std.sys.Random` and `std.sys.Clock`, which `std.sys.Host` provides and [tests](testing) replace. It also needs [`bl.Log`](logging), to log a session file that cannot be read. List the log before it: `bl.Log.Stderr, bl.Sessions.File`.
 
 To store sessions elsewhere, such as in a database, implement `bl.Sessions` as a layer with these functions:
 
 - `create(data)?` stores the data under a new id and returns the session.
-- `load(id)` returns an `Option<Session>`.
+- `load(id)?` returns an `Option<Session>`. Return `.None` only if the session does not exist or has expired, and fail with `bl.Fail.Internal` if the store does not respond.
 - `save(session)?` updates the data of a session.
 - `destroy(id)?` deletes a session, and succeeds if the id does not exist.
 
