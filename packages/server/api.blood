@@ -89,17 +89,18 @@ priv fn breaks_line(text: str) -> bool {
 }
 
 priv fn read_response(res: http.Response) -> bl.Resp fails { bl.Fail } {
-    let body = std.text.from_utf8_slice(res.body.as_bytes()) catch {
-        // `Resp` carries text only.
-        _ => fail .Internal
-    }
+    let bytes = res.body.as_bytes()
+    let read = try std.text.from_utf8_slice(bytes)
+    let body = match read { .Ok(text) => text.clone(), .Err(_) => "" }
     // A JSON answer was chosen by the service. Any other error is `http`'s own.
     if res.status >= 400 && res.content_type != "application/json" {
         if failure_of(res.status, body, res.header("allow") ?? "") is .Some(failure) {
             fail failure.clone()
         }
     }
-    let out = bl.Resp { status: res.status, body, headers: parse_headers(res.headers) }
+    // What is not text, such as an image, goes in `data`.
+    let data: Vec<u8> = if read is .Err(_) { std.slice.to_vec(bytes) } else { [] }
+    let out = bl.Resp { status: res.status, body, data, headers: parse_headers(res.headers) }
     if res.content_type == "" { out } else { out.with_header("content-type", res.content_type) }
 }
 

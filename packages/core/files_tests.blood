@@ -27,6 +27,14 @@ test "a file is served with its type and etag" {
     }
 }
 
+test "the content type follows the extension, in any case" {
+    assert content_type("app.mjs") == "text/javascript; charset=utf-8"
+    assert content_type("PHOTO.JPG") == "image/jpeg"
+    assert content_type("a.woff") == "font/woff" && content_type("a.woff2") == "font/woff2"
+    assert content_type("app.js.map") == "application/json"
+    assert content_type("html") == "application/octet-stream" && content_type("a.unknown") == "application/octet-stream"
+}
+
 test "unsafe, hidden and missing paths are all 404" {
     provide { std.sys.MemFs } {
         seed_assets()?

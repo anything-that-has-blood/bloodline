@@ -183,6 +183,27 @@ test "serve_workers_on refuses settings that cannot work" {
     }
 }
 
+/// The last error that was logged.
+priv shareable service LastError {
+    fn text() -> str
+}
+
+priv layer ErrorKept: bl.Log, LastError {
+    let last: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    fn write(level: std.log.Level, text: str, _fields: [std.log.Field], _at: bl.Span) {
+        if level.severity() >= std.log.Level.Error.severity() { last.with() { mut l => l = text.clone() } }
+    }
+    fn text() -> str { last.with() { mut l => l.clone() } }
+}
+
+test "a response over the limit is logged with its path" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, ErrorKept } {
+        let said = serving(Workers { max_response: 10 }, Limits { body: 64 }) { port => get(port, "/large?size=11")[0..12].clone() }?
+        assert said == "HTTP/1.1 500"
+        assert LastError.text() == "response too large: GET /large: 11 bytes, max_response is 10"
+    }
+}
+
 test "a response over the limit is a 500 and not a closed connection" {
     provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
         let default = serving(Workers {}, Limits { body: 64 }) { port =>

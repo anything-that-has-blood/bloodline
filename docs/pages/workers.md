@@ -83,7 +83,7 @@ Set `timeout_ms` of a [`RouteLimit`](operations#limits-per-route) for paths that
 
 ## Response Size
 
-A response can have at most 16 MiB. A larger one is replaced with a `500`. Set `max_response` to raise the limit:
+A response can have at most 16 MiB. A larger one is replaced with a `500`, and its path and size are logged as an error. Set `max_response` to raise the limit:
 
 ```text
 bl.server.Workers { threads: 8, max_response: 67_108_864 }

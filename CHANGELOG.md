@@ -4,6 +4,17 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.19.2 - 2026-12-30
+
+### Added
+
+- `bl.serve_file` knows more content types: `.mjs`, `.map`, `.avif`, `.xml`, `.csv`, `.md`, `.zip`, `.gz`, and the usual fonts, audio and video. Extensions are no longer case-sensitive. See [Content Types](https://anything-that-has-blood.github.io/bloodline/files#content-types).
+
+### Fixed
+
+- An annotated endpoint can respond with bytes that are not text, such as an image. Before, the response was a `500`.
+- `serve_workers_on` logs an error when it replaces a response over `max_response` with a `500`. Before, nothing said why.
+
 ## 0.19.1 - 2026-12-30
 
 ### Changed

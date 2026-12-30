@@ -29,7 +29,7 @@ pub struct Workers {
     /// while all threads are busy. Their handlers must not block. A path has to be exact: one with a
     /// `{param}` could also match a request that your router gives to another, blocking route.
     pub inline: Vec<str> = []
-    /// The largest body of a response, in bytes. A longer one is a 500.
+    /// The largest body of a response, in bytes. A longer one is a 500, and an error in the log.
     pub max_response: u64 = 16_777_216
 }
 
@@ -139,7 +139,7 @@ priv layer WorkerRoutes(limits: Limits, ready: Option<str>, inline: Vec<str>, ma
     }
 }
 
-priv layer WorkerAdapter(queue_timeout_ms: u64, max_response: u64, timeouts: Vec<u64>): http.WorkerHandler needs { Worker, std.sys.Clock } {
+priv layer WorkerAdapter(queue_timeout_ms: u64, max_response: u64, timeouts: Vec<u64>): http.WorkerHandler needs { Worker, bl.Log, std.sys.Clock } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let waited = now_ms().saturating_sub(meta.start_ns / 1_000_000)
         let timeout = timeout_of(meta.route_id, timeouts)
@@ -151,8 +151,12 @@ priv layer WorkerAdapter(queue_timeout_ms: u64, max_response: u64, timeouts: Vec
     }
 }
 
-priv fn work(req: http.Request, max_response: u64) -> http.Response needs { Worker } {
+priv fn work(req: http.Request, max_response: u64) -> http.Response needs { Worker, bl.Log } {
     let resp = if read_request(req) is .Some(whole) { Worker.respond(whole) } else { bl.secure_headers(read_head(req)) { _ => bl.Fail.BadRequest.to_resp() } }
-    if resp.data.len() > max_response || resp.body.len() > max_response { return write_response(bl.Fail.Internal.to_resp()) }
+    let size = std.num.max(resp.data.len(), resp.body.len())
+    if size > max_response {
+        bl.Log.error("response too large: ${method_name(req.method())} ${std.text.from_utf8_lossy(req.path())}: $size bytes, max_response is $max_response")
+        return write_response(bl.Fail.Internal.to_resp())
+    }
     if resp.topic == "" && resp.later == "" { write_response(resp) } else { http.Response.empty(501) }
 }

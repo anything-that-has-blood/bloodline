@@ -16,11 +16,14 @@ The content type is derived from the file extension:
 
 | Kind | Extensions |
 |---|---|
-| Pages and scripts | `.html`, `.css`, `.js`, `.json`, `.wasm`, `.webmanifest` |
-| Images | `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico` |
-| Other | `.woff2`, `.pdf`, `.txt` |
+| Pages and scripts | `.html`, `.css`, `.js`, `.mjs`, `.json`, `.map`, `.wasm`, `.webmanifest` |
+| Images | `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.ico` |
+| Fonts | `.woff2`, `.woff`, `.ttf`, `.otf` |
+| Audio and video | `.mp4`, `.webm`, `.mov`, `.mp3`, `.m4a`, `.wav`, `.ogg` |
+| Text and documents | `.txt`, `.md`, `.csv`, `.xml`, `.pdf` |
+| Archives | `.zip`, `.gz` |
 
-Extensions are case-sensitive. All other files, such as `.mjs`, are sent as `application/octet-stream`. Browsers do not run a module with this type, so set it with `with_header("content-type", "text/javascript; charset=utf-8")`, or name the file `.js`.
+Extensions are not case-sensitive. All other files are sent as `application/octet-stream`. To send another type, replace it with `with_header("content-type", ...)`.
 
 ## Caching
 

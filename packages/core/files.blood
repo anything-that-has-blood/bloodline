@@ -44,24 +44,49 @@ priv fn filled(status: u16, bytes: [u8]) -> Resp {
     }
 }
 
+/// The content type for the extension of a file name, in any case. `application/octet-stream` if it is not known.
 pub fn content_type(path: str) -> str {
-    if path.ends_with(".html") { "text/html; charset=utf-8" }
-    else if path.ends_with(".css") { "text/css; charset=utf-8" }
-    else if path.ends_with(".js") { "text/javascript; charset=utf-8" }
-    else if path.ends_with(".json") { "application/json" }
-    else if path.ends_with(".svg") { "image/svg+xml" }
-    else if path.ends_with(".wasm") { "application/wasm" }
-    else if path.ends_with(".webmanifest") { "application/manifest+json" }
-    else if path.ends_with(".png") { "image/png" }
-    else if path.ends_with(".jpg") || path.ends_with(".jpeg") { "image/jpeg" }
-    else if path.ends_with(".gif") { "image/gif" }
-    else if path.ends_with(".webp") { "image/webp" }
-    else if path.ends_with(".ico") { "image/x-icon" }
-    else if path.ends_with(".woff2") { "font/woff2" }
-    else if path.ends_with(".pdf") { "application/pdf" }
-    else if path.ends_with(".txt") { "text/plain; charset=utf-8" }
-    else { "application/octet-stream" }
+    let name = path.lower()
+    for (extension, kind) in CONTENT_TYPES { if name.ends_with(extension) { return kind.clone() } }
+    "application/octet-stream"
 }
+
+priv const CONTENT_TYPES: [(str, str); 34] = [
+    (".html", "text/html; charset=utf-8"),
+    (".css", "text/css; charset=utf-8"),
+    (".js", "text/javascript; charset=utf-8"),
+    (".mjs", "text/javascript; charset=utf-8"),
+    (".json", "application/json"),
+    (".map", "application/json"),
+    (".wasm", "application/wasm"),
+    (".webmanifest", "application/manifest+json"),
+    (".svg", "image/svg+xml"),
+    (".png", "image/png"),
+    (".jpg", "image/jpeg"),
+    (".jpeg", "image/jpeg"),
+    (".gif", "image/gif"),
+    (".webp", "image/webp"),
+    (".avif", "image/avif"),
+    (".ico", "image/x-icon"),
+    (".woff2", "font/woff2"),
+    (".woff", "font/woff"),
+    (".ttf", "font/ttf"),
+    (".otf", "font/otf"),
+    (".mp4", "video/mp4"),
+    (".webm", "video/webm"),
+    (".mov", "video/quicktime"),
+    (".mp3", "audio/mpeg"),
+    (".m4a", "audio/mp4"),
+    (".wav", "audio/wav"),
+    (".ogg", "audio/ogg"),
+    (".txt", "text/plain; charset=utf-8"),
+    (".md", "text/markdown; charset=utf-8"),
+    (".csv", "text/csv; charset=utf-8"),
+    (".xml", "application/xml"),
+    (".pdf", "application/pdf"),
+    (".zip", "application/zip"),
+    (".gz", "application/gzip"),
+]
 
 /// Identifies a version of a file without reading it. The system updates `changed` with every write,
 /// also when a tool sets `modified` to a fixed time.

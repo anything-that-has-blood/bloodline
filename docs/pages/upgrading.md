@@ -1,16 +1,22 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.19.1 to 0.19.2
+
+Change `tag` to `"v0.19.2"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.
+
+- [`bl.serve_file`](files#content-types) sends the type of more files, which were `application/octet-stream` before. A `with_header("content-type", ...)` for them is no longer necessary.
+
 ## From 0.19.0 to 0.19.1
 
-Change `tag` to `"v0.19.1"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.
+Change `tag` to `"v0.19.2"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.
 
 - [`bl.jobs`](jobs#retries): jobs that crashed their worker in their last attempt are marked as failed the next time a worker leases them. List them with `bl.jobs.failed`, and return them to the queue with `bl.jobs.retry` after you have corrected the handler.
 - [`bl.auth`](login#sessions): once a day, the first response to a logged-in user sets the session cookie again and has `Cache-Control: no-store`.
 
 ## From 0.18 to 0.19
 
-Version 0.19 requires Blood 0.0.26. Install it as described in [Getting started](start#installing-blood), change `tag` to `"v0.19.1"` for all Bloodline packages, and run `blood pkg lock`. Do not use an earlier version of Bloodline with Blood 0.0.26 and PostgreSQL: with `bl.db.DeadlineNet`, queries on reused connections fail with `Timeout`.
+Version 0.19 requires Blood 0.0.26. Install it as described in [Getting started](start#installing-blood), change `tag` to `"v0.19.2"` for all Bloodline packages, and run `blood pkg lock`. Do not use an earlier version of Bloodline with Blood 0.0.26 and PostgreSQL: with `bl.db.DeadlineNet`, queries on reused connections fail with `Timeout`.
 
 - Blood now requires a `Dep` for every package that your code uses, also for those that it only used through another one. `blood check` names what is missing.
 - If you use [`bl.otel`](tracing), replace its entry in `grants` with the three entries from [Tracing](tracing). Blood moved the export to a package of its own, `otel.http`.

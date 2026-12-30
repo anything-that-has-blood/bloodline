@@ -69,4 +69,4 @@ To call the service from another Blood program, use the generated `TasksApi.Http
 
 ## Combining With the Router
 
-Pages, files, redirects and cookies need control over the whole response, which annotated endpoints do not offer. The response of an annotated endpoint also has to be text: one that is not valid UTF-8, such as an image, is replaced with a `500`. Handle those with the [router](routing) first, and pass everything else to `Api.respond`.
+Pages, files, redirects and cookies need control over the whole response, which annotated endpoints do not offer. Handle those with the [router](routing) first, and pass everything else to `Api.respond`.
