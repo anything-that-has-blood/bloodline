@@ -1,7 +1,7 @@
 namespace bl.server
 
 /// A child that is a shell script instead of this program.
-priv fn script(text: str) -> Program { Program { path: "/bin/sh", args: ["-c", text.clone()], env: ["PATH=/usr/bin:/bin"] } }
+priv fn shell_child(text: str) -> Program { Program { path: "/bin/sh", args: ["-c", text.clone()], env: ["PATH=/usr/bin:/bin"] } }
 
 /// The environment of a program called `name`.
 priv layer Called(name: str, mark: str): std.sys.Env {
@@ -47,12 +47,12 @@ test "a server that never listened ends the program, and one that did starts aga
 }
 
 /// Runs `text` in `count` children until the parent ends. `$log` is a file in a folder of its own.
-priv fn run(text: str, count: u64, port: u16) -> Ran needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals } fails { std.sys.IoError, std.Malformed } {
+priv fn run_children(text: str, count: u64, port: u16) -> Ran needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals } fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Stdio.Capture } {
         let dir = std.test.TempDir.with_prefix("bl")?
         defer dir.close_quiet()
         let log = dir.join("log")?
-        let code = watch(script("log=$log; $text"), [127, 0, 0, 1], port, count, STOP_MS)?
+        let code = watch(shell_child("log=$log; $text"), [127, 0, 0, 1], port, count, STOP_MS)?
         Ran { code, log: std.sys.Fs.read_text(log) ?? "", said: std.sys.Stdio.Capture.stderr_text()? }
     }
 }
@@ -61,7 +61,7 @@ priv struct Ran { code: u8, log: str, said: str }
 
 test "a child that crashes is started again with the same number" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
-        let ran = run("echo $$BLOODLINE_PROCESS >> $$log; [ $$(wc -l < $$log) -ge 2 ] || exit 101", 1, free_port()?)?
+        let ran = run_children("echo $$BLOODLINE_PROCESS >> $$log; [ $$(wc -l < $$log) -ge 2 ] || exit 101", 1, free_port()?)?
         assert ran.code == 0
         assert ran.log == "0/1\n0/1\n"
         assert ran.said.contains("process 0 ended after ")
@@ -71,7 +71,7 @@ test "a child that crashes is started again with the same number" {
 
 test "a server that cannot start ends the program with its exit code, and stops the others" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
-        let ran = run("case $$BLOODLINE_PROCESS in 0/*) sleep 0.2; exit 3;; esac; exec sleep 60", 3, free_port()?)?
+        let ran = run_children("case $$BLOODLINE_PROCESS in 0/*) sleep 0.2; exit 3;; esac; exec sleep 60", 3, free_port()?)?
         assert ran.code == 3
         assert ran.said == "the server did not start: exit code 3\n"
     }
@@ -79,7 +79,7 @@ test "a server that cannot start ends the program with its exit code, and stops 
 
 test "a server that crashes three times before it listens is given up" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
-        let ran = run("echo x >> $$log; kill -SEGV $$$$", 1, free_port()?)?
+        let ran = run_children("echo x >> $$log; kill -SEGV $$$$", 1, free_port()?)?
         assert ran.code == 139
         assert ran.log == "x\nx\nx\n"
         assert ran.said.contains("the server did not start: signal 11")
@@ -91,7 +91,7 @@ test "a server that listened is started again after any end, until the parent is
         // The test listens for the children.
         let listener = http.listen(0)?
         defer { std.sys.Net.close(move listener) ?? () }
-        let ran = run("echo x >> $$log; sleep 0.2; [ $$(wc -l < $$log) -ge 3 ] && kill -TERM $$PPID && exec sleep 60; exit 1", 1, std.sys.Net.local_port(listener)?)?
+        let ran = run_children("echo x >> $$log; sleep 0.2; [ $$(wc -l < $$log) -ge 3 ] && kill -TERM $$PPID && exec sleep 60; exit 1", 1, std.sys.Net.local_port(listener)?)?
         assert ran.code == 0
         assert ran.log == "x\nx\nx\n"
     }
@@ -100,7 +100,7 @@ test "a server that listened is started again after any end, until the parent is
 test "a second signal does not wait for a child that will not stop" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
         let before = now_ms()
-        let ran = run("trap '' TERM; kill -TERM $$PPID; sleep 0.3; kill -TERM $$PPID; while :; do sleep 0.1; done", 1, free_port()?)?
+        let ran = run_children("trap '' TERM; kill -TERM $$PPID; sleep 0.3; kill -TERM $$PPID; while :; do sleep 0.1; done", 1, free_port()?)?
         assert ran.code == 0
         assert now_ms() - before < 5_000
     }

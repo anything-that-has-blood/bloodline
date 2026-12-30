@@ -22,7 +22,7 @@ token=$(curl -s -c jar -X POST http://127.0.0.1:8080/session | cut -d '"' -f 4)
 The token is part of the response:
 
 ```json
-{"csrf_token":"1a6d34a1c94d13b7..."}
+{"csrf_token":"<token>"}
 ```
 
 Create a task:
