@@ -19,6 +19,7 @@ The examples use this model. Its table has a unique constraint on `email`:
 | `insert_if_new(row)`, `insert_all_if_new(rows)` | adds the rows that violate no unique constraint, and returns those |
 | `upsert(row)`, `upsert_all(rows)` | adds rows, or replaces those with the same primary key |
 | `upsert_by(row, columns)`, `upsert_all_by(rows, columns)` | the same, by [other unique columns](orm-writes#batches) |
+| `upsert_only(row, columns, replace)`, `upsert_all_only(rows, columns, replace)` | the same, but replaces [only some columns](orm-writes#replacing-only-some-columns) |
 | `save(row)` | replaces the row with the same primary key, or returns `None` if there is none. The model needs a column besides its key |
 | `update<M>()` | changes columns of all rows that match |
 | `delete<M>()` | removes all rows that match |
@@ -33,6 +34,17 @@ The examples use this model. Its table has a unique constraint on `email`:
 Use `set(column, value)` for all other changes. A [JSON](orm-queries#json) column is replaced as a whole. An update that changes a column twice fails with `sql.Error.Usage`.
 
 `add` works with numbers. For an optional column, write `add(c.visits.filled(), 1)`. A missing value stays missing. If the field cannot hold the sum, the update fails with `sql.Error.Decode`.
+
+### Partial Updates
+
+For a `PATCH` request, in which the client sends only the fields to change, use `set_some`. It changes the column if there is a value:
+
+```blood orm-patch
+```
+
+If no field has a value, the update writes nothing, runs no hooks, and returns the rows that match. For an optional column, write `set_some(c.phone.filled(), body.phone)`. `None` leaves the column as it is, so removing a value needs `set(c.phone, .None)`.
+
+### Replacing a Row
 
 `save` writes every field, and overwrites what other requests have changed since you read the row.
 
@@ -63,7 +75,18 @@ The functions that take several rows send them with as few statements as possibl
 ```blood orm-upsert
 ```
 
-A replaced row keeps its primary key. All other columns get the values of the new row, here also `visits` and `version`. To change only some of the columns, use `update`.
+A replaced row keeps its primary key. All other columns get the values of the new row, here also `visits` and `version`.
+
+### Replacing Only Some Columns
+
+`upsert_only` and `upsert_all_only` add new rows completely. In a row that exists, they replace only the columns that you list:
+
+```blood orm-upsert-only
+```
+
+They fail with `sql.Error.Usage` for an empty list, for a generated column, and for a column of the primary key or of the unique columns.
+
+### Unique Columns
 
 If several columns are unique together, list all of them. Two rows with the same values in one call fail with `sql.Error.Usage`, because it would not be clear which one to keep. For a column that ignores upper and lower case (`CITEXT`, or `COLLATE NOCASE` on SQLite), convert the values to one case first, because `bl.orm` compares them exactly.
 

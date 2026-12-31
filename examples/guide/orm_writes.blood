@@ -43,6 +43,22 @@ fn visit(id: i64) needs { sql.Db } fails { sql.Error } {
 }
 // docs: end
 
+// docs: orm-patch
+/// The body of a `PATCH` request. A field that is absent is `None`.
+@derive(std.Json)
+struct ContactPatch { name: Option<str>, visits: Option<i64> }
+
+fn patch(id: i64, body: ContactPatch) -> Option<Contact> needs { sql.Db } fails { sql.Error } {
+    let c = Contact.c()
+    let rows = bl.orm.update<Contact>()
+        .set_some(c.name, body.name)
+        .set_some(c.visits, body.visits)
+        .filter(c.id.is(id))
+        .rows()?
+    if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
+}
+// docs: end
+
 // docs: orm-delete
 fn remove_unused() -> u64 needs { sql.Db } fails { sql.Error } {
     bl.orm.delete<Contact>().filter(Contact.c().visits.is(0)).run()?
@@ -66,6 +82,14 @@ fn move_visits(source: i64, target: i64, visits: i64) needs { sql.Db } fails { s
 /// Adds the contacts, or replaces those with the same email address.
 fn import(contacts: Vec<Contact>) needs { sql.Db } fails { sql.Error } {
     let _ = bl.orm.upsert_all_by(contacts, [Contact.c().email.unique()])?
+}
+// docs: end
+
+// docs: orm-upsert-only
+/// Adds the contacts. For an email address that exists, only the name changes.
+fn import_names(contacts: Vec<Contact>) needs { sql.Db } fails { sql.Error } {
+    let c = Contact.c()
+    let _ = bl.orm.upsert_all_only(contacts, [c.email.unique()], [c.name.only()])?
 }
 // docs: end
 
@@ -109,6 +133,9 @@ test "the writes of the documentation" {
         move_visits(ann.id, bob.id, 2)?
         assert remove_unused()? == 1
         import([Contact { name: "bobby", ..bob.clone() }, Contact { email: "c", ..bob.clone() }])?
+        import_names([Contact { name: "bert", visits: 9, ..bob.clone() }])?
+        assert patch(bob.id, ContactPatch { name: .None, visits: .Some(5) })?.map { move c => "${c.name} ${c.visits}" } == .Some("bert 5")
+        assert patch(bob.id, ContactPatch { name: .None, visits: .None })?.is_some() && patch(99, ContactPatch { name: .None, visits: .None })?.is_none()
         rename(bob.id, 1, "rob")?
         let late: Result<(), bl.Fail> = try rename(bob.id, 1, "late")
         assert late is .Err(.Conflict)

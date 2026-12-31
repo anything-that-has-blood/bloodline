@@ -21,7 +21,7 @@ Dep {
     name: "bl.db"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.21.0"
+        tag: "v0.22.0"
         path: "packages/db"
     }
     caps: [.Clock, .Net, .Scheduler]
@@ -36,12 +36,10 @@ Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
 Grant { source: .Blood, via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
 ```
 
-For PostgreSQL, add the client and [the packages for TLS and cryptography](database#tls-and-cryptography) to `deps`. Remove the grant with `via: ["http", "tls"]`, because Blood refuses a grant for a package that is in `deps`:
+For PostgreSQL, add the client, and [the packages for TLS and cryptography](database#tls-and-cryptography):
 
 ```text package.blood
 Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
-Dep { name: "tls", source: .Blood, caps: [.Fs] }
-Dep { name: "crypto", source: .Blood }
 
 Grant { source: .Blood, via: ["sql.pg", "pg"], caps: [.Clock, .Fs, .Net, .Random] }
 ```
@@ -72,6 +70,8 @@ The pools and the circuit breaker are shared by all requests, so create them onc
 
 ## PostgreSQL
 
+Bloodline is tested with PostgreSQL 14, 16 and 18.
+
 `sql.pg.Pool` holds the connections of one process. A request waits for a free connection for up to `acquire_timeout_ms` in `sql.pg.PoolConfig`, which is 5 seconds by default.
 
 ### Connection Limits
@@ -90,7 +90,14 @@ Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the ap
 
 ## TLS and Cryptography
 
-Connections to PostgreSQL, HTTPS requests and [JSON Web Tokens](jwt) need an implementation of `tls.Tls`, `crypto.Crypto` or both. Provide them once in `main`, around everything else:
+Connections to PostgreSQL, HTTPS requests and [JSON Web Tokens](jwt) need an implementation of `tls.Tls`, `crypto.Crypto` or both. Add the packages to `deps`, and remove the grant with `via: ["http", "tls"]` if you add `tls`:
+
+```text package.blood
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
+Dep { name: "crypto", source: .Blood }
+```
+
+Provide them once in `main`, around everything else:
 
 | Layers | Implementation |
 |---|---|

@@ -4,6 +4,22 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.22.0 - 2026-12-31
+
+To move from 0.21, follow [From 0.21 to 0.22](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-21-to-0-22).
+
+### Added
+
+- `bl.orm`: `among` filters by the rows of another query, in reads, updates and deletes. See [Filtering by Another Table](https://anything-that-has-blood.github.io/bloodline/orm-queries#filtering-by-another-table).
+- `bl.orm`: `count_by`, `sum` and `sum_real` count and add rows in the database. See [Counts and Sums](https://anything-that-has-blood.github.io/bloodline/orm-queries#counts-and-sums).
+- `bl.orm`: `set_some` changes a column only if there is a value, for `PATCH` requests. See [Partial Updates](https://anything-that-has-blood.github.io/bloodline/orm-writes#partial-updates).
+- `bl.orm`: `upsert_only` and `upsert_all_only` replace only some columns of a row that exists. See [Replacing Only Some Columns](https://anything-that-has-blood.github.io/bloodline/orm-writes#replacing-only-some-columns).
+
+### Changed
+
+- Bloodline needs Blood 0.0.28.
+- `bl.auth`, `bl.otel` and PostgreSQL need an implementation of TLS, and `bl.jwt` and PostgreSQL one of `crypto.Crypto`. The application provides both, and can choose AWS-LC. See [TLS and Cryptography](https://anything-that-has-blood.github.io/bloodline/database#tls-and-cryptography).
+
 ## 0.21.0 - 2026-12-31
 
 ### Added

@@ -20,7 +20,7 @@ Dep {
     name: "bl.orm"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.21.0"
+        tag: "v0.22.0"
         path: "packages/orm"
     }
     caps: [.Clock]
@@ -92,7 +92,7 @@ Write the tables as [migrations](migrations). This one belongs to the models abo
 
 ## Using SQL
 
-Use SQL for joins of more than two tables, aggregates and reports. `sql.query_as` reads the rows into any struct with `@derive(sql.Row)`. Models, SQL and [transactions](orm-writes#transactions) use the same `sql.Db`.
+Use SQL for joins of more than two tables, groups of several columns and reports. `sql.query_as` reads the rows into any struct with `@derive(sql.Row)`. Models, SQL and [transactions](orm-writes#transactions) use the same `sql.Db`.
 
 PostgreSQL returns `sum` of a `BIGINT` column as `NUMERIC`. To read it as an `i64` on both databases, write `CAST(sum(visits) AS BIGINT)`.
 

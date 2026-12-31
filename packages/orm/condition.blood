@@ -13,6 +13,8 @@ priv enum Node {
     Not { of: Vec<Node> }
     /// The text is in the column, or at its start.
     Within { at: Place, text: str, start: bool }
+    /// The value is in this column of the rows that `filter` lets through.
+    Among { at: Place, col: Place, table: str, filter: Vec<Node> }
     Broken { why: sql.Error }
 }
 
@@ -44,6 +46,13 @@ pub fn Col.one_of<M, T: sql.ToVal>(c: Col<M, T>, xs: [T]) -> Cond<M> {
         }
     }
     Cond { node: .OneOf { at: c.at.clone(), vals, most: SHORT } }
+}
+
+/// One of the values that `col` has in the rows of `s`, usually of another table:
+/// `n.user_id.among(from<User>().filter(u.name.is("ann")), u.id)`. It fails with `Usage` if `s` has an order, a limit or a skip.
+pub fn Col.among<M, N: Model, T>(c: Col<M, T>, s: Select<N>, col: Col<N, T>) -> Cond<M> {
+    if !is_whole(s) { return Cond { node: .Broken { why: .Usage } } }
+    Cond { node: .Among { at: c.at.clone(), col: col.at.clone(), table: Model.table<N>(), filter: s.filter.clone() } }
 }
 
 /// The text appears somewhere in the column. Upper and lower case differ. It reads every row, so it is for small tables, or
@@ -204,6 +213,13 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
                 b.lit(if d is .Postgres { "strpos(" } else { "instr(" }); push_place(mut b, d, alias, at); b.lit(", "); b.push_val(sql.text(text)); b.lit(") > 0")
             }
         }
+        .Among { at, col, table, filter } => {
+            push_place(mut b, d, alias, at); b.lit(" IN (SELECT "); push_place(mut b, d, "", col)
+            push_from(mut b, d, "", table, filter)
+            // With a missing value in the list, `IN` is never false, and its opposite never true.
+            if col.optional { b.lit(if filter.is_empty() { " WHERE " } else { " AND " }); push_missing(mut b, d, "", col, false) }
+            b.lit(")")
+        }
         .Broken { why } => b.record_error(why)
     }
 }
@@ -214,6 +230,7 @@ priv fn can_miss(node: Node) -> bool {
         .Compare { at, .. } => at.optional
         .OneOf { at, .. } => at.optional
         .Within { at, .. } => at.optional
+        .Among { at, .. } => at.optional
         .All { of } => of.any({ x => can_miss(x) })
         .Any { of } => of.any({ x => can_miss(x) })
         .Not { of } => of.any({ x => can_miss(x) })

@@ -71,13 +71,78 @@ pub fn Select.count<M: Model>(s: Select<M>) -> i64 needs { sql.Db } fails { sql.
     sized(b.finish()).scalar<i64>()?
 }
 
+/// How many of the rows that match have each value of a column, sorted by the value: `count_by(n.tag)`. Rows without a value are
+/// a group of their own, or left out if the type of the column has none, as after `filled`. As [[Select.count]], it takes no
+/// notice of `order`, `limit` and `skip`.
+pub fn Select.count_by<M: Model, T: sql.FromVal>(s: Select<M>, c: Col<M, T>) -> Vec<(T, i64)> needs { sql.Db } fails { sql.Error } {
+    let d = sql.Db.dialect()
+    let b = sql.begin(8, 32)
+    b.lit("SELECT "); push_place(mut b, d, "", c.at); b.lit(" AS \"value\", count(*) AS \"rows\"")
+    push_from(mut b, d, "", Model.table<M>(), s.filter)
+    b.lit(" GROUP BY 1 ORDER BY 1")
+    if c.at.optional && d is .Sqlite { b.lit(" NULLS LAST") }
+    let out: Vec<(T, i64)> = []
+    for g in sized(b.finish()).query_as<Group>()? {
+        match (try sql.FromVal.from_val<T>(g.value)) {
+            .Ok(value) => out.push((move value, g.rows))
+            .Err(e) => if !g.value.is_null() { fail e }
+        }
+    }
+    out
+}
+
+priv struct Group { value: sql.Val, rows: i64 }
+
+impl sql.Row for Group {
+    fn columns() -> Vec<str> { ["value", "rows"] }
+    fn from_indexed(r: sql.Record, map: [u32]) -> Group fails { sql.Error } {
+        Group { value: r.vals[map[0].to_u64()].clone(), rows: sql.FromVal.from_val<i64>(r.vals[map[1].to_u64()])? }
+    }
+}
+
+/// The types that [[Select.sum]] can add.
+pub trait Whole {}
+impl Whole for i64 {}
+impl Whole for i32 {}
+impl Whole for i16 {}
+impl Whole for i8 {}
+impl Whole for u64 {}
+impl Whole for u32 {}
+impl Whole for u16 {}
+impl Whole for u8 {}
+
+/// The types that [[Select.sum_real]] can add.
+pub trait Real {}
+impl Real for f64 {}
+impl Real for f32 {}
+
+/// The sum of a column of whole numbers in all rows that match, and 0 without any. Missing values do not count:
+/// `sum(c.visits.filled())`. It fails if the sum does not fit, and takes no notice of `order`, `limit` and `skip`.
+pub fn Select.sum<M: Model, T: Whole>(s: Select<M>, c: Col<M, T>) -> i64 needs { sql.Db } fails { sql.Error } {
+    total(s, c.at, "BIGINT", sql.Db.dialect()).scalar<i64>()?
+}
+/// As [[Select.sum]], for a column of `f64` or `f32`.
+pub fn Select.sum_real<M: Model, T: Real>(s: Select<M>, c: Col<M, T>) -> f64 needs { sql.Db } fails { sql.Error } {
+    total(s, c.at, "DOUBLE PRECISION", sql.Db.dialect()).scalar<f64>()?
+}
+
+priv fn total<M: Model>(s: Select<M>, at: Place, ty: str, d: sql.Dialect) -> sql.Query {
+    let b = sql.begin(8, 32)
+    b.lit("SELECT CAST(coalesce(sum("); push_place(mut b, d, "", at); b.lit("), 0) AS "); b.lit(ty); b.lit(")")
+    push_from(mut b, d, "", Model.table<M>(), s.filter)
+    sized(b.finish())
+}
+
+/// Whether only filters decide which rows it finds.
+priv fn is_whole<M>(s: Select<M>) -> bool { s.order.is_empty() && s.skip == 0 && s.most is .None }
+
 /// Runs `f` for every row that matches, in the order of the primary key, with `batch` rows in memory at a time.
 ///
 /// Each batch is a query of its own that starts after the last row, so no connection or transaction is held in between.
 /// Rows that others add or remove meanwhile may or may not be included. It fails with `Usage` after `order`, `limit` or
 /// `skip`.
 pub fn Select.each<M: Model + sql.Row>(s: Select<M>, batch: i64, f: M -> () from { f } fails E) needs { sql.Db } fails { sql.Error, E } {
-    if batch < 1 || !s.order.is_empty() || s.skip != 0 || s.most is .Some(_) { fail sql.Error.Usage }
+    if batch < 1 || !is_whole(s) { fail sql.Error.Usage }
     let keys = Model.keys<M>()
     let page = s.clone()
     page.most = .Some(batch)

@@ -49,26 +49,50 @@ pub struct Unique<M> { priv name: str }
 
 pub fn Col.unique<M, T>(c: Col<M, T>) -> Unique<M> { Unique { name: if c.at.path.is_empty() { c.at.name.clone() } else { "" } } }
 
+/// A column to replace, for [[upsert_only]].
+pub struct Only<M> { priv name: str }
+
+pub fn Col.only<M, T>(c: Col<M, T>) -> Only<M> { Only { name: if c.at.path.is_empty() { c.at.name.clone() } else { "" } } }
+
 /// Adds a row, or replaces the one with the same primary key.
 pub fn upsert<M: Model + sql.Row + std.Clone>(row: M) -> M needs { sql.Db } fails { sql.Error } {
-    only_one(replace_all([row.clone()], Model.keys<M>())?)?
+    only_one(replace_all([row.clone()], Model.keys<M>(), replaced_columns<M>(Model.keys<M>()))?)?
 }
 
 /// Adds rows, or replaces those with the same primary keys. Either all of them are saved or none. It fails with `Usage` if
 /// two of the rows have the same key.
 pub fn upsert_all<M: Model + sql.Row + std.Clone>(rows: [M]) -> Vec<M> needs { sql.Db } fails { sql.Error } {
-    replace_all(rows, Model.keys<M>())?
+    replace_all(rows, Model.keys<M>(), replaced_columns<M>(Model.keys<M>()))?
 }
 
 /// Adds a row, or replaces the one with the same values in these columns, which need a unique constraint together:
 /// `upsert_by(contact, [c.email.unique()])`. A row that was there keeps its primary key.
 pub fn upsert_by<M: Model + sql.Row + std.Clone>(row: M, unique: [Unique<M>]) -> M needs { sql.Db } fails { sql.Error } {
-    only_one(replace_all([row.clone()], names_of(unique))?)?
+    only_one(upsert_all_by([row.clone()], unique)?)?
 }
 
 /// As [[upsert_all]], by columns with a unique constraint as in [[upsert_by]].
 pub fn upsert_all_by<M: Model + sql.Row + std.Clone>(rows: [M], unique: [Unique<M>]) -> Vec<M> needs { sql.Db } fails { sql.Error } {
-    replace_all(rows, names_of(unique))?
+    replace_all(rows, names_of(unique), replaced_columns<M>(names_of(unique)))?
+}
+
+/// As [[upsert_by]], but a row that was there only gets the values of the columns in `replace`, and keeps all others:
+/// `upsert_only(contact, [c.email.unique()], [c.name.only()])`. It fails with `Usage` for a column of the primary key or of
+/// `unique`, for a generated one, and for none.
+pub fn upsert_only<M: Model + sql.Row + std.Clone>(row: M, unique: [Unique<M>], replace: [Only<M>]) -> M needs { sql.Db } fails { sql.Error } {
+    only_one(upsert_all_only([row.clone()], unique, replace)?)?
+}
+
+/// As [[upsert_all]], with the columns of [[upsert_only]].
+pub fn upsert_all_only<M: Model + sql.Row + std.Clone>(rows: [M], unique: [Unique<M>], replace: [Only<M>]) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    let on = names_of(unique)
+    let columns: Vec<str> = []
+    for r in replace {
+        if r.name == "" || has(columns, r.name) || has(on, r.name) || has(Model.keys<M>(), r.name) || has(Model.generated<M>(), r.name) { fail .Usage }
+        columns.push(r.name.clone())
+    }
+    if columns.is_empty() { fail .Usage }
+    replace_all(rows, on, columns)?
 }
 
 priv fn names_of<M>(unique: [Unique<M>]) -> Vec<str> {
@@ -96,11 +120,11 @@ priv fn replaced_columns<M: Model>(on: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for n in Model.names<M>() { if !has(on, n) && !has(Model.keys<M>(), n) && !has(Model.generated<M>(), n) { out.push(n.clone()) } }
     // Without any, the statement still has to return the row.
-    if out.is_empty() { out.push(on[0].clone()) }
+    if out.is_empty() && !on.is_empty() { out.push(on[0].clone()) }
     out
 }
 
-priv fn replace_all<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+priv fn replace_all<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>, columns: Vec<str>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     if on.is_empty() { fail .Usage }
     for c in on { if c == "" || has(Model.generated<M>(), c) { fail .Usage } }
     // PostgreSQL refuses the same key twice in one statement, and SQLite would keep the last one.
@@ -114,9 +138,9 @@ priv fn replace_all<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> 
         if seen.contains(text) { fail .Usage }
         let _ = seen.insert(text)
     }
-    if Model.hooked<M>() { return one_by_one(rows, on)? }
+    if Model.hooked<M>() { return one_by_one(rows, on, columns)? }
     let sets: Vec<str> = []
-    for c in replaced_columns<M>(on) { sets.push("\"$c\" = excluded.\"$c\"") }
+    for c in columns { sets.push("\"$c\" = excluded.\"$c\"") }
     perform<M>(inserts(rows, "${on_conflict(on)} UPDATE SET ${std.text.join(sets, ", ")}", sql.Db.dialect()), .Add)?
 }
 
@@ -129,25 +153,24 @@ priv fn any_null(values: Vec<sql.Val>) -> bool {
 }
 
 /// A hook has to know whether the row was there, so the two cases are statements of their own.
-priv fn one_by_one<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+priv fn one_by_one<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>, columns: Vec<str>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     let tx = begin()?
     let done = false
     defer { if !done { sql.Db.rollback(tx) ?? () } }
     let out: Vec<M> = []
-    for row in rows { out.push(replace_in<M>(tx, row, on)?) }
+    for row in rows { out.push(replace_in<M>(tx, row, on, columns)?) }
     sql.Db.commit(tx)?
     done = true
     out
 }
 
-priv fn replace_in<M: Model + sql.Row + std.Clone>(tx: u64, row: M, on: Vec<str>) -> M needs { sql.Db } fails { sql.Error } {
-    provide { sql.InTx(tx) } { replace_one(row, on)? }
+priv fn replace_in<M: Model + sql.Row + std.Clone>(tx: u64, row: M, on: Vec<str>, columns: Vec<str>) -> M needs { sql.Db } fails { sql.Error } {
+    provide { sql.InTx(tx) } { replace_one(row, on, columns)? }
 }
 
-priv fn replace_one<M: Model + sql.Row + std.Clone>(row: M, on: Vec<str>) -> M needs { sql.Db } fails { sql.Error } {
+priv fn replace_one<M: Model + sql.Row + std.Clone>(row: M, on: Vec<str>, columns: Vec<str>) -> M needs { sql.Db } fails { sql.Error } {
     let key = values_of(row, on)?
     if any_null(key) { return insert(row)? }
-    let columns = replaced_columns<M>(on)
     let values = values_of(row, columns)?
     let u = update<M>()
     for i in 0..on.len() { u.filter.push(.Compare { at: plain(on[i]), op: "=", val: key[i].clone() }) }
@@ -180,10 +203,10 @@ pub fn save<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db 
 /// `add` has the smallest and the largest sum that the field can hold.
 priv struct Set { name: str, add: Option<(str, str)>, val: sql.Val }
 
-pub struct Update<M> { priv sets: Vec<Set>, priv filter: Vec<Node>, priv broken: Option<sql.Error>, priv everything: bool }
+pub struct Update<M> { priv sets: Vec<Set>, priv filter: Vec<Node>, priv broken: Option<sql.Error>, priv everything: bool, priv partial: bool }
 
 /// Changes columns of all rows that match: `update<Note>().set(n.body, "x").filter(n.id.is(1)).run()?`.
-pub fn update<M: Model>() -> Update<M> { Update { sets: [], filter: [], broken: .None, everything: false } }
+pub fn update<M: Model>() -> Update<M> { Update { sets: [], filter: [], broken: .None, everything: false, partial: false } }
 
 priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: Option<(str, str)>) -> Update<M> {
     if !c.at.path.is_empty() || u.sets.any({ s => s.name == c.at.name }) { u.broken = .Some(.Usage); return u }
@@ -196,6 +219,14 @@ priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: Option<
 
 /// A column can only be changed once in an update. A second time fails with `Usage`.
 pub fn Update.set<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, .None) }
+
+/// Changes the column if there is a value, for a request that names only what it changes: `set_some(n.body, req.body)`. For an
+/// optional column, write `set_some(n.tag.filled(), req.tag)`. If no column has a value, the update writes nothing, and returns
+/// the rows that match as they are.
+pub fn Update.set_some<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: Option<T>) -> Update<M> {
+    u.partial = true
+    match x { .Some(value) => put(move u, c, value, .None), .None => u }
+}
 
 /// The types that [[Update.add]] can add, with the smallest and the largest number that they hold, as SQL.
 pub trait Number { fn range() -> (str, str) from {} }
@@ -231,6 +262,14 @@ priv fn updated<M: Model>(u: Update<M>, d: sql.Dialect) -> sql.Query {
     b.finish()
 }
 
+/// The rows of an update that names no column to change, or `None` if it does.
+priv fn unchanged<M: Model>(u: Update<M>) -> Option<Select<M>> fails { sql.Error } {
+    if !u.partial || !u.sets.is_empty() { return .None }
+    if u.broken is .Some(e) { fail e }
+    if lets_all(u.filter) && !u.everything { fail .Usage }
+    .Some(Select { filter: u.filter.clone(), order: [], most: .None, skip: 0 })
+}
+
 /// The database would save a sum that the field cannot hold, and the row could not be read again. So the statement has to fail.
 priv fn push_sum(mut b: sql.QueryBuilder, d: sql.Dialect, s: Set, range: (str, str)) {
     b.lit("CASE WHEN "); push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone())
@@ -241,10 +280,12 @@ priv fn push_sum(mut b: sql.QueryBuilder, d: sql.Dialect, s: Set, range: (str, s
 
 /// Returns how many rows matched.
 pub fn Update.run<M: Model + sql.Row + std.Clone>(u: Update<M>) -> u64 needs { sql.Db } fails { sql.Error } {
+    if unchanged(u)? is .Some(same) { return same.count()?.to_u64() }
     count<M>(updated(u, sql.Db.dialect()), .Change)?
 }
 /// Returns the rows as they are now.
 pub fn Update.rows<M: Model + sql.Row + std.Clone>(u: Update<M>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
+    if unchanged(u)? is .Some(same) { return same.all()? }
     perform<M>([sized(returning<M>(updated(u, sql.Db.dialect())))], .Change)?
 }
 

@@ -1,6 +1,26 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.21 to 0.22
+
+This version needs Blood 0.0.28. [Install it](start), change `toolchain` in `package.blood` or `workspace.blood` to `"0.0.28"` and `tag` to `"v0.22.0"` for all Bloodline packages, and run `blood pkg lock`. The tables stay the same.
+
+Blood 0.0.28 changes manifests and the wiring of `main`:
+
+- Every `Grant` names the source of its package. For Blood's own packages, add `source: .Blood`, as in [Getting started](start).
+- SQLite needs the capability `.Random`, both in the `Dep` of `sql.sqlite` and in the grant for `bsqlite`. See [Installation](database#installation). `sql.sqlite.Memory` and the other layers need `std.sys.Random`, so tests provide `std.sys.Random.Live` before them.
+- PostgreSQL, [`bl.auth`](login) and [`bl.otel`](tracing) need `tls.Tls`, and PostgreSQL and [`bl.jwt`](jwt) need `crypto.Crypto`. Provide them around the content of `main`, and list them in the `needs` of your own layers. `tls.Unaudited` and `crypto.Unaudited` are the implementations that were used before:
+
+```text
+pub fn main() needs { std.sys.Host } {
+    provide { tls.Unaudited, crypto.Unaudited } {
+        // what was in main
+    }
+}
+```
+
+- Add `tls` and `crypto` to `deps` for this, and remove the grant with `via: ["http", "tls"]`. See [TLS and Cryptography](database#tls-and-cryptography).
+
 ## From 0.20 to 0.21
 
 Change `tag` to `"v0.21.0"` for all Bloodline packages, and run `blood pkg lock`.

@@ -126,6 +126,7 @@ pub fn suite() -> Vec<str> needs { sql.Db } fails { sql.Error } {
     let c = Checks { failed: [] }
     reading(mut c)?
     joining(mut c)?
+    grouping(mut c)?
     naming(mut c)?
     json(mut c)?
     writing(mut c)?
@@ -233,6 +234,26 @@ fn joining(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "children", list(kids.map { k => "[${bodies(k)}]" }), "[bread] [Milk milk 100%] [] [Milk milk 100%]")
 }
 
+fn grouping(mut c: Checks) needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    let u = User.c()
+    let users = bl.orm.from<User>()
+    let notes = bl.orm.from<Note>()
+    same(mut c, "among", bodies(by_id().filter(n.user_id.filled().among(users.clone().filter(u.name.is("ann")), u.id)).all()?), "Milk milk 100%")
+    same(mut c, "among, turned around", bodies(by_id().filter(bl.orm.not(n.user_id.filled().among(users.clone().filter(u.name.is("ann")), u.id))).all()?), "bread säge")
+    same(mut c, "among a column with missing values", list(users.clone().filter(bl.orm.not(u.id.among(notes.clone(), n.user_id.filled()))).all()?.map { x => x.name.clone() }), "eve")
+    same(mut c, "among no rows", "${notes.clone().filter(n.id.among(notes.clone().filter(n.id.is(99)), n.id)).count()?}", "0")
+    same(mut c, "among the same table", bodies(by_id().filter(n.place.among(notes.clone().filter(n.body.is("säge")), n.place)).all()?), "bread säge")
+    same(mut c, "among, twice", bodies(by_id().filter(n.id.among(notes.clone().filter(n.user_id.filled().among(users.clone().filter(u.name.is("bob")), u.id)), n.id)).all()?), "bread")
+    same(mut c, "among, before a join", list(by_id().filter(n.user_id.filled().among(users.clone().filter(u.id.one_of([2, 3])), u.id)).join(n.user_id.filled(), u.id).all()?.map { p => p.second.name.clone() }), "bob")
+    same(mut c, "among the first rows", result(try notes.clone().filter(n.id.among(notes.clone().limit(1), n.id)).count()), "Error.Usage")
+    same(mut c, "count by", list(notes.count_by(n.user_id)?.map { x => "${x.0 ?? 0}:${x.1}" }), "1:2 2:1 0:1")
+    same(mut c, "count by, without missing values", list(notes.count_by(n.user_id.filled())?.map { x => "${x.0}:${x.1}" }), "1:2 2:1")
+    same(mut c, "count by, of some", list(notes.clone().filter(n.place.is(2)).count_by(n.place)?.map { x => "${x.0}:${x.1}" }), "2:2")
+    same(mut c, "count by, of none", "${notes.clone().filter(n.place.is(99)).count_by(n.place)?.len()}", "0")
+    same(mut c, "sum", "${notes.sum(n.place)?} ${notes.sum(n.user_id.filled())?} ${notes.clone().filter(n.id.is(99)).sum(n.place)?}", "8 4 0")
+}
+
 fn naming(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let _ = bl.orm.insert_all([Names { id: 1, a: "x", b: 0.0 }, Names { id: 2, a: "y", b: 2.0 }])?
     let n = Names.c()
@@ -241,6 +262,7 @@ fn naming(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "one of finds each row once", "${bl.orm.from<Names>().filter(n.b.one_of([0.0, -0.0])).count()?}", "1")
     let ids: Vec<i64> = []
     for i in 0i64..5_000i64 { ids.push(i) }
+    same(mut c, "a sum of real numbers", "${bl.orm.from<Names>().sum_real(n.b)?} ${bl.orm.from<Names>().filter(n.id.is(9)).sum_real(n.b)?}", "2.0 0.0")
     same(mut c, "a long list", "${bl.orm.from<Names>().filter(n.id.one_of(ids)).count()?}", "2")
     let any: Vec<bl.orm.Cond<Names>> = []
     for i in 0i64..1_000i64 { any.push(n.id.is(i)) }
@@ -260,6 +282,9 @@ fn json(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "json real", found(i.details.real("price").below(1.9))?, "1")
     same(mut c, "json bool", found(i.details.bool("sold").is(true))?, "1")
     same(mut c, "json false", found(i.details.bool("sold").is(false))?, "2")
+    same(mut c, "count by json", list(bl.orm.from<Item>().count_by(i.details.text("color"))?.map { x => "${x.0}:${x.1}" }), "it's blue:1 red:1")
+    same(mut c, "count by a whole json", result(try bl.orm.from<Item>().count_by(i.details)), "Error.Usage")
+    same(mut c, "sums of json", "${bl.orm.from<Item>().sum(i.details.int("size.w"))?} ${bl.orm.from<Item>().sum_real(i.details.real("price"))?}", "40 3.5")
     same(mut c, "json in an optional column", found(i.more.filled().int("w").is(7))?, "2")
     same(mut c, "json of another type is missing", found(i.details.int("color").above(0))?, "")
     same(mut c, "json of another type is not a text", found(i.details.text("size.w").is("10"))?, "")
@@ -304,6 +329,11 @@ fn writing(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let n = Note.c()
     same(mut c, "add", "${bl.orm.update<Note>().add(n.place, 5).set(n.tag, .None).filter(n.id.is(1)).rows()?[0].place}", "8")
     same(mut c, "update counts", "${bl.orm.update<Note>().set(n.tag, .Some("x")).filter(n.user_id.is(.Some(1))).run()?}", "2")
+    let some = bl.orm.update<Note>().set_some(n.body, .None).set_some(n.tag.filled(), .Some("y")).filter(n.id.is(1)).rows()?
+    same(mut c, "only what is there", "${some[0].body} ${some[0].tag ?? "-"}", "Milk y")
+    let nothing = bl.orm.update<Note>().set_some(n.body, .None).filter(n.user_id.is(.Some(1)))
+    same(mut c, "nothing is there", "${nothing.run()?} ${nothing.rows()?.len()}", "2 2")
+    same(mut c, "nothing is there, without a filter", result(try bl.orm.update<Note>().set_some(n.body, .None).run()), "Error.Usage")
     same(mut c, "an update without a filter", result(try bl.orm.update<Note>().set(n.tag, .None).run()), "Error.Usage")
     same(mut c, "an update of nothing", result(try bl.orm.update<Note>().everything().run()), "Error.Usage")
     same(mut c, "a delete without a filter", result(try bl.orm.delete<Note>().run()), "Error.Usage")
@@ -317,6 +347,8 @@ fn writing(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "a delete with a filter that is never true", "${bl.orm.delete<Note>().filter(n.id.one_of(none)).run()?} ${bl.orm.delete<Note>().filter(bl.orm.any_of([])).run()?}", "0 0")
     same(mut c, "a column twice", result(try bl.orm.update<Note>().set(n.place, 1).add(n.place, 1).filter(n.id.is(1)).run()), "Error.Usage")
     let _ = bl.orm.update<Note>().set(n.place, std.i64.MAX).filter(n.id.is(1)).run()?
+    same(mut c, "a total that is too large", if (try bl.orm.from<Note>().sum(n.place)) is .Err(_) { "fails" } else { "works" }, "fails")
+    same(mut c, "an update of rows among others", "${bl.orm.update<Note>().set(n.tag, .None).filter(n.user_id.filled().among(bl.orm.from<User>().filter(User.c().name.is("bob")), User.c().id)).run()?}", "1")
     same(mut c, "a sum that is too large", if (try bl.orm.update<Note>().add(n.place, 1).filter(n.id.is(1)).run()) is .Err(_) { "fails" } else { "works" }, "fails")
     same(mut c, "the number before it stays", "${(bl.orm.from<Note>().filter(n.id.is(1)).first()?).map { move x => x.place } ?? 0}", "${std.i64.MAX}")
     sums(mut c)?
@@ -361,6 +393,13 @@ fn conflicts(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "what is there", list(bl.orm.from<Contact>().order(k.name.asc()).all()?.map { r => r.name.clone() }), "anne bo cy x y")
     same(mut c, "the same key twice", result(try bl.orm.upsert_all_by([contact("z", "1"), contact("z", "2")], by)), "Error.Usage")
     same(mut c, "columns without a constraint", if (try bl.orm.upsert_by(contact("a", "n"), [k.name.unique()])) is .Err(_) { "fails" } else { "works" }, "fails")
+    let only = bl.orm.upsert_only(Contact { version: 7, ..contact("a", "amy") }, by, [k.version.only()])?
+    same(mut c, "upsert only one column", "${only.id == ann.id} ${only.name} ${only.version}", "true anne 7")
+    let _ = bl.orm.upsert_only(contact("a", "anne"), by, [k.version.only()])?
+    let wrongs: Vec<Vec<bl.orm.Only<Contact>>> = [[k.id.only()], [k.email.only()], [k.name.only(), k.name.only()], []]
+    for wrong in wrongs {
+        same(mut c, "upsert only columns that cannot be replaced", result(try bl.orm.upsert_only(contact("a", "n"), by, wrong)), "Error.Usage")
+    }
     same(mut c, "no columns", result(try bl.orm.upsert_by(contact("a", "n"), [])), "Error.Usage")
     same(mut c, "a generated key", result(try bl.orm.upsert(contact("a", "n"))), "Error.Usage")
     same(mut c, "only new ones", list(bl.orm.insert_all_if_new([contact("a", "no"), contact("d", "dan"), contact("d", "no")])?.map { r => r.name.clone() }), "dan")

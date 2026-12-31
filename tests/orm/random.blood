@@ -203,6 +203,15 @@ fn random(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error
         let seen: Vec<i64> = []
         plain.each(1 + g.below(12).to_i64()) { r => seen.push(r.id) }?
         if ids(seen) != ids(want.map { m => m.id }) { bad.push("$round each ${ids(seen)} not ${ids(want.map { m => m.id })}") }
+        let c = Sample.c(); let s = Other.c()
+        groups(mut bad, "$round x", plain.count_by(c.x)?.map { g => "${g.0.map { move x => std.text.show(x) } ?? "-"}:${g.1}" }, want, 1, true) { i => std.text.show(int_at(i)) }
+        groups(mut bad, "$round s", plain.count_by(c.s.filled())?.map { g => "${g.0}:${g.1}" }, want, 2, false) { i => text_at(i) }
+        groups(mut bad, "$round json", plain.count_by(c.j.filled().int("n"))?.map { g => "${g.0}:${g.1}" }, want, 6, false) { i => std.text.show(int_at(i)) }
+        let (whole, real) = (0i64, 0.0f64)
+        for m in want { whole += int_at(m.at[0] ?? 0); real += m.at[3].map { move i => real_at(i) } ?? 0.0 }
+        let sums = (plain.sum(c.k)?, plain.sum_real(c.r.filled())?)
+        // The order of the rows decides how a sum is rounded.
+        if sums.0 != whole || std.f64.abs(sums.1 - real) > std.num.max<f64>(std.f64.abs(real), 1.0) * 1e-9 { bad.push("$round sums $sums not $whole $real") }
         want.sort_by { a, b => before(a, b, by) }
         let q = plain.clone()
         for one in by { let (col, down) = one; q = q.order(order_of(col, down)) }
@@ -218,6 +227,8 @@ fn random(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error
         let part = g.below(5)
         let mode = g.below(4)
         let left: Vec<str> = []
+        let among: Vec<i64> = []
+        let apart: Vec<i64> = []
         let inner: Vec<str> = []
         for m in want {
             let any = false
@@ -226,13 +237,19 @@ fn random(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error
                 let fits = match mode { 0 => true, 1 => v == .Some(part), 2 => v != .Some(part), _ => v is .None }
                 if x is .Some(_) && x == m.at[1] && fits { any = true; left.push("${m.id}/$id"); inner.push("${m.id}/$id") }
             }
-            if !any { left.push("${m.id}/-") }
+            if any { among.push(m.id) } else { left.push("${m.id}/-"); apart.push(m.id) }
         }
-        let c = Sample.c(); let s = Other.c()
         let j = q.clone().join(c.x, s.x)
         let l = q.clone().left_join(c.x, s.x)
         let extra: Option<bl.orm.Cond<Other>> = match mode { 0 => .None, 1 => .Some(s.v.is(.Some(text_at(part)))), 2 => .Some(s.v.is_not(.Some(text_at(part)))), _ => .Some(s.v.is(.None)) }
-        if extra is .Some(e) { j = j.filter(e); l = l.filter(e) }
+        let some = bl.orm.from<Other>()
+        if extra is .Some(e) { j = j.filter(e); l = l.filter(e); some = some.filter(e) }
+        let within = c.x.among(some, s.x)
+        for (what, cond, right) in [("not among", bl.orm.not(within), apart), ("among", within, among)] {
+            let rows = plain.clone().filter(cond).order(c.id.asc()).all()?.map { r => r.id }
+            let all = right.clone(); all.sort()
+            if ids(rows) != ids(all) { bad.push("$round $what ${ids(rows)} not ${ids(all)}") }
+        }
         let got_j = j.all()?.map { p => "${p.first.id}/${p.second.id}" }
         let got_l = l.all()?.map { p => match p.second { .Some(x) => "${p.first.id}/${x.id}", .None => "${p.first.id}/-" } }
         pairs(mut bad, "$round join", got_j, inner, most, skip)
@@ -240,6 +257,18 @@ fn random(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error
         if bad.len() > 12 { return bad }
     }
     bad
+}
+
+/// The groups of a column, in its order, with the rows without a value last.
+fn groups(mut bad: Vec<str>, what: str, got: Vec<str>, rows: Vec<Mem>, col: u64, missing: bool, name: u64 -> str) {
+    let right: Vec<str> = []
+    for i in 0..size_of(col) {
+        let n = rows.filter { m => m.at[col] == .Some(i) }.len()
+        if n > 0 { right.push("${name(i)}:$n") }
+    }
+    let none = rows.filter { m => m.at[col].is_none() }.len()
+    if missing && none > 0 { right.push("-:$none") }
+    if got != right { bad.push("$what groups ${list(got)} not ${list(right)}") }
 }
 
 fn head(s: str) -> str { s.split("/")[0].clone() }

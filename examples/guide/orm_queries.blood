@@ -116,6 +116,27 @@ fn users_without_notes() -> Vec<str> needs { sql.Db } fails { sql.Error } {
 }
 // docs: end
 
+// docs: orm-among
+fn notes_by(name: str) -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    let u = User.c()
+    let users = bl.orm.from<User>().filter(u.name.is(name))
+    bl.orm.from<Note>().filter(n.user_id.among(users, u.id)).order(n.id.asc()).all()?
+}
+// docs: end
+
+// docs: orm-totals
+/// How many notes have each tag. The last group is for those without one.
+fn tags() -> Vec<(Option<str>, i64)> needs { sql.Db } fails { sql.Error } {
+    bl.orm.from<Note>().count_by(Note.c().tag)?
+}
+
+fn stars_of(user_id: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    bl.orm.from<Note>().filter(n.user_id.is(user_id)).sum(n.stars)?
+}
+// docs: end
+
 // docs: orm-children
 /// The notes of each user, with one query for all of them.
 fn notes_of(users: Vec<User>) -> Vec<Vec<Note>> needs { sql.Db } fails { sql.Error } {
@@ -160,6 +181,9 @@ test "the queries of the documentation" {
         assert with_authors()? == ["milk by ann", "bread by ann"]
         assert users_without_notes()? == ["bob"]
         assert notes_of(bl.orm.from<User>().order(User.c().id.asc()).all()?)?.map { x => x.len() } == [2, 0]
+        assert notes_by("ann")?.len() == 2 && notes_by("bob")?.is_empty()
+        assert tags()? == [(.Some("shop"), 1), (.None, 1)]
+        assert stars_of(1)? == 4 && stars_of(2)? == 0
         assert long_red_notes()?.len() == 1
         assert total_stars()? == 4
     }

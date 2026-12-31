@@ -15,6 +15,8 @@ The examples use the models `User` and `Note` from [Defining Models](orm#definin
 | `all()` | every row, as a `Vec` |
 | `first()` | the first row, or `None` |
 | `count()` | the number of rows that match, regardless of `limit` and `skip` |
+| `count_by(column)` | the number of rows for [each value](orm-queries#counts-and-sums) of a column |
+| `sum(column)`, `sum_real(column)` | the [sum](orm-queries#counts-and-sums) of a column |
 | `each(batch)` | nothing. Runs a block for [every row](orm-queries#large-tables) |
 
 ## Conditions
@@ -29,6 +31,7 @@ Several calls of `filter` all have to match. Use `any_of`, `all_of` and `not` fo
 | `is`, `is_not` | equal and different values |
 | `above`, `at_least`, `below`, `at_most` | larger and smaller values |
 | `one_of` | any value of a list. An empty list matches nothing |
+| `among` | any value that a column has in the [rows of another query](orm-queries#filtering-by-another-table) |
 | `contains`, `starts_with` | part of a text. Upper and lower case differ, and there are no wildcards |
 
 A column of another table, or a value of another type, does not compile. Values are always sent separately from the SQL, so they cannot change the statement.
@@ -83,6 +86,15 @@ If you sort by a column that is not unique, compare the key where the column is 
 
 Conditions before the join are about the first table, and conditions after it about the second. After a `left_join`, they decide which rows of the second table count, and all rows of the first one stay. `limit` counts pairs. Use `first()` instead of `all()` for a single pair.
 
+## Filtering by Another Table
+
+`among` finds the rows whose value appears in a column of another query, as `IN (SELECT ...)` in SQL. Unlike a join, it returns each row once, and it also works in updates and deletes:
+
+```blood orm-among
+```
+
+Missing values of the other column are ignored, so `not(c.id.among(...))` returns all rows that do not appear there. The other query can have filters, including `among`, but no `order`, `limit` or `skip`. These fail with `sql.Error.Usage`.
+
 ## Related Rows
 
 To load the rows that belong to several others, use `children`. It runs one query for every 500 ids, or on SQLite one for every 5 if there are at most 100, and returns the rows in the order of the ids:
@@ -91,6 +103,20 @@ To load the rows that belong to several others, use `children`. It runs one quer
 ```
 
 It compares the ids exactly, also if the column ignores upper and lower case, and fails with `sql.Error.Usage` for a row whose id is not in the list.
+
+## Counts and Sums
+
+`count_by` groups the rows by a column, and returns each value with its number of rows, sorted by the value. `sum` adds the values of a column:
+
+```blood orm-totals
+```
+
+- Rows without a value are a group of their own. For `count_by(n.tag.filled())`, they are left out.
+- `sum` is for columns with whole numbers and returns an `i64`, and `sum_real` is for `f64` and `f32`. For an optional column, use `filled()`. The sum of no rows is `0`, and a sum that does not fit into an `i64` is an error.
+- Fields within [JSON](orm-queries#json) work too, such as `count_by(n.details.text("color"))`.
+- All of them ignore `order`, `limit` and `skip`, as `count` does.
+
+For other aggregates, or groups of several columns, use [SQL](orm#using-sql).
 
 ## JSON
 

@@ -83,10 +83,11 @@ Wraps `sql.Db` and times each statement.
 - `begin`, `commit` and savepoints are forwarded and not timed.
 - Tests: `packages/metrics/metrics_tests.blood`.
 
-## packages/otel/telemetry.blood 0b7bea065f
+## packages/otel/telemetry.blood 52b688d33b
 Reads the `OTEL_*` variables and holds everything that waits to be sent.
 - Each kind of data has its own address and headers, resolved as if it were traces, so one header is never sent to another address.
 - Without an address for traces the sampler is 0 and `trust_parent` is off. At most 8,192 spans and 8,192 lines wait.
+- Blood sets `service.name` to `unknown_service` if no variable names it. That is dropped, so the name of the app applies.
 - `Telemetry` is closed by its owner after `run` has returned. Tests: `packages/otel/spans_tests.blood`.
 
 ## packages/otel/spans.blood f72fbf24b0
@@ -116,7 +117,7 @@ Metrics as OTLP JSON, with the OpenTelemetry names.
 - `NAMES` and `LABELS` map the names of `bl.metrics`; a renamed metric there has to change here.
 - Snapshots are cumulative, so bucket counts are differences. Values that are not finite are left out. Tests: `packages/otel/spans_tests.blood`.
 
-## packages/otel/export.blood 97decff506
+## packages/otel/export.blood bf664e990d
 The thread that sends traces, logs and metrics, and `run`, which holds it.
 - One loop sends all three in this order, every 200 ms at most, and looks at `stop` at its start and between the kinds.
 - The round after `stop` uses `hurried` settings: short timeouts and no retries. Failures are logged at most once a minute per kind.

@@ -64,16 +64,16 @@ fn clashes(s: Memory, at: Option<u64>, row: Entry) -> bool {
     false
 }
 
-const WRITES: [str; 15] = ["insert", "insert_all", "insert_if_new", "insert_all_if_new", "upsert", "upsert_all", "upsert_by", "upsert_all_by", "upsert_by a column that is not unique", "save", "set", "add", "add, counted", "delete", "delete, counted"]
+const WRITES: [str; 18] = ["insert", "insert_all", "insert_if_new", "insert_all_if_new", "upsert", "upsert_all", "upsert_by", "upsert_all_by", "upsert_by a column that is not unique", "save", "set", "add", "add, counted", "delete", "delete, counted", "upsert_only", "upsert_all_only", "set_some"]
 
 /// The same as `write`, in memory. Returns whether it works.
 fn expect(mut s: Memory, mut want: Vec<Entry>, kind: u64, rows: Vec<Entry>, m: i64) -> bool {
     if kind == 8 { return false }
-    let by_name = kind == 6 || kind == 7
-    if kind == 5 || kind == 7 {
+    let by_name = kind == 6 || kind == 7 || kind == 15 || kind == 16
+    if kind == 5 || kind == 7 || kind == 16 {
         for i in 0..rows.len() { for j in 0..i { if if by_name { alike(rows[i], rows[j]) } else { rows[i].id == rows[j].id } { return false } } }
     }
-    if kind >= 11 {
+    if kind >= 11 && kind < 15 {
         for old in s.rows.clone() {
             if old.n != m && old.x != .Some(m) { continue }
             let at = s.rows.find_index { o => o.id == old.id }
@@ -88,10 +88,14 @@ fn expect(mut s: Memory, mut want: Vec<Entry>, kind: u64, rows: Vec<Entry>, m: i
     }
     for row in rows {
         let at = if kind < 4 { Option<u64>.None } else { s.rows.find_index { o => if by_name { alike(o, row) } else { o.id == row.id } } }
-        if (kind >= 9 && at is .None) || ((kind == 2 || kind == 3) && clashes(s, .None, row)) { continue }
+        if ((kind == 9 || kind == 10 || kind == 17) && at is .None) || ((kind == 2 || kind == 3) && clashes(s, .None, row)) { continue }
+        // Nothing to change, so no hook runs.
+        if kind == 17 && row.name is .None && row.x is .None { want.push(s.rows[at ?? 0].clone()); continue }
         let new = match at {
             .None => row.clone()
-            .Some(i) => if kind == 10 { Entry { team: row.team, name: row.name.clone(), ..s.rows[i].clone() } } else { Entry { id: s.rows[i].id, ..row.clone() } }
+            .Some(i) => if kind == 10 { Entry { team: row.team, name: row.name.clone(), ..s.rows[i].clone() } }
+                else if kind == 17 { Entry { name: if row.name is .Some(_) { row.name.clone() } else { s.rows[i].name.clone() }, x: if row.x is .Some(_) { row.x } else { s.rows[i].x }, ..s.rows[i].clone() } }
+                else if kind > 14 { Entry { n: row.n, x: row.x, ..s.rows[i].clone() } } else { Entry { id: s.rows[i].id, ..row.clone() } }
         }
         if !put(mut s, mut want, at, new) { return false }
     }
@@ -114,6 +118,8 @@ fn write<M: Kept + bl.orm.Model + sql.Row + std.Clone>(kind: u64, rows: Vec<Entr
         9 => one_or_none(bl.orm.save(all[0])?)
         10 => bl.orm.update<M>().set(c.team, rows[0].team).set(c.name, rows[0].name).filter(c.id.is(rows[0].id)).rows()?
         11 => add.rows()?, 12 => return ([], add.run()?)
+        15 => [bl.orm.upsert_only(all[0], by, [c.n.only(), c.x.only()])?], 16 => bl.orm.upsert_all_only(all, by, [c.x.only(), c.n.only()])?
+        17 => bl.orm.update<M>().set_some(c.name.filled(), rows[0].name).set_some(c.x.filled(), rows[0].x).filter(c.id.is(rows[0].id)).rows()?
         13 => bl.orm.delete<M>().filter(some).rows()?, _ => return ([], bl.orm.delete<M>().filter(some).run()?)
     }
     let count = back.len()
@@ -135,7 +141,7 @@ fn in_order(rows: Vec<Entry>) -> str { let all = rows.clone(); all.sort_by { a, 
 fn turn<M: Kept + bl.orm.Model + sql.Row + std.Clone>(mut g: std.rand.Rng, mut s: Memory, mut bad: Vec<str>) -> bool needs { sql.Db } {
     let kind = g.below(WRITES.len)
     let rows: Vec<Entry> = [random_entry(mut g)]
-    if kind == 1 || kind == 3 || kind == 5 || kind == 7 { for _ in 0..g.below(4) { rows.push(random_entry(mut g)) } }
+    if kind == 1 || kind == 3 || kind == 5 || kind == 7 || kind == 16 { for _ in 0..g.below(4) { rows.push(random_entry(mut g)) } }
     let m = g.below(9).to_i64()
     // Often the largest number, so that sums reach the limit of the field.
     if g.below(2) == 0 { for row in s.rows { m = std.num.max<i64>(m, row.n) } }
@@ -152,7 +158,7 @@ fn turn<M: Kept + bl.orm.Model + sql.Row + std.Clone>(mut g: std.rand.Rng, mut s
             if !works { bad.push("$what: works"); return true }
             if count != want.len() { bad.push("$what: $count rows, and not ${want.len()}") }
             // Only the rows of an update or a delete have no order.
-            let same = if kind < 11 { entries == want } else { in_order(entries) == in_order(want) }
+            let same = if kind < 11 || kind > 14 { entries == want } else { in_order(entries) == in_order(want) }
             if kind != 12 && kind != 14 && !same { bad.push("$what: returns ${list(entries)}, and not ${list(want)}") }
             s.rows = next.rows.clone(); s.log = next.log.clone()
             true

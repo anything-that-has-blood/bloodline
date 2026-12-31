@@ -1,7 +1,7 @@
 # Index: tooling, workflows, theme, trials and example programs (at commit adc5664)
 
-## workspace.blood 9e7c1b6a26
-Lists all member packages, pins the toolchain (0.0.26) and grants capabilities to transitive standard packages.
+## workspace.blood 49ec4ed2a2
+Lists all member packages, pins the toolchain (0.0.28) and grants capabilities to transitive standard packages.
 - The toolchain version is also in `scripts/install_blood.sh` (with two checksums), README.md, `docs/theme/home.html`, `docs/pages/start.md` and `limits.md`.
 
 # packages/*/package.blood
@@ -17,13 +17,13 @@ Everything that must pass; `tests` and `builds` are the two halves that CI runs 
 - A new program or trial has to be added to the list by hand. `profiletrial` is built apart, with `--symbols`.
 - Builds one at a time on purpose: sharing one store between blood commands is not known to be safe.
 
-## scripts/install.sh f6f83e7b95
+## scripts/install.sh 4dacb3cafc
 Installs the packages into empty apps, from a temporary git repository made of the working tree.
 - The first app is the manifest on the page "Getting started" plus `hello.blood`; the tag it names must equal the version of `packages/core`.
 - The second app uses all packages, with a manifest and code inside the script. New capabilities or API changes must be repeated there.
 - Runs last in `check.sh builds`. Uses stores of its own in the temporary folder.
 
-## scripts/install_blood.sh c84909bb77
+## scripts/install_blood.sh d60f48d7c1
 Installs the pinned toolchain on a Linux CI runner and checks installer and archive by checksum.
 - Needs `RUNNER_TEMP` and `GITHUB_PATH`. Its hash is part of the key of the CI build cache.
 
@@ -112,7 +112,7 @@ Theme, copy buttons, search and the current section in "On this page". Pages wor
 - Addresses are resolved from the script's own address, so the prefix needs no setting.
 - `search.json` is loaded at the first search, and again if that failed. A hidden line with `role="status"` tells screen readers the result. The theme is stored in `localStorage.theme`, which `home.js` reads too.
 
-## docs/theme/home.html 82741c9f21
+## docs/theme/home.html c1f0d14413
 The homepage: a carousel of five packages made of radio buttons, then one section for each subject.
 - The package is switched by CSS (`:has(:checked)`), so it works without a script.
 - Results under the samples are written by hand; the tests in `examples/guide/home.blood` check them.
@@ -129,29 +129,29 @@ Runs the carousel, plays drawings when they are seen, copies commands.
 ## tests/processes/crashy.blood 4bb290d671
 The app for `scripts/processes.sh`: `/trap`, `/slow` (2 s) and the process id, in the modes plain, live, workers and broken.
 
-## tests/db 8151b0f4c0
+## tests/db 4178591b8f
 Program `dbtrial` (`suite`, `migrate`, `write`, `watch`) for `scripts/database.sh`, and tests on SQLite.
 - `suite` prints only `suite: ` when all holds.
 
-## tests/auth 1d4554b4f8
+## tests/auth 331690de6c
 Program `authtrial <url>`: every login scenario on PostgreSQL with a pretended provider, and logins at the same time. `providers` asks the real ones.
 
-## tests/migrate 0182421a1c
+## tests/migrate 8bb4c54c0f
 Program `migratetrial` with SQL files in `sql/`, for the command, both databases and SQL as code.
 - `embedded.blood` is generated: run the program with `embed` after a change in `sql/`.
 - `released_tests.blood` has the checksum of every migration of the packages. A new migration needs a line there.
 
-## tests/jobs 6032f379b3
+## tests/jobs 4fe8945276
 Programs `jobstrial`, `oncetrial` and `bustrial` for the scripts of the same name, and tests on SQLite.
 - Leases are short in the trials (2 s and 1 s), but the default of 5 minutes in `jobstrial serve`, so that a held job shows.
 
-## tests/idempotency f4c7ef7dff
+## tests/idempotency 13ef8be802
 See the note about `tests/jobs`.
 
-## tests/bus cfb50cd36c
+## tests/bus 6d7d8b7e28
 See the note about `tests/jobs`.
 
-## tests/orm d1887b0b91
+## tests/orm 1aec518c35
 Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if all holds. `blood test` runs it on SQLite.
 - `random.blood` compares random queries, joins and batches with a filter in memory. A failure names the seed.
 - `random_writes.blood` does the same with 15 kinds of write, with and without hooks and transactions. A new kind of write belongs in `WRITES`, `expect` and `write`.
@@ -159,11 +159,11 @@ Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if
 ## tests/profile/main.blood f23f8e2ff6
 Program `profiletrial <empty directory>`: records real requests and checks where time went. Needs `--symbols`.
 
-## tests/soak 2248031bb0
+## tests/soak cf58959a17
 Program `soak`: hours of load with failures of the database, watching memory, files and connections. CI only builds it.
 - Needs `oha` and PostgreSQL. Replaces port 8080 in the text of two examples, and fails if they no longer contain it.
 
-## examples/guide 9e645f059d
+## examples/guide 4e4ad1173d
 Every sample of the documentation, one file for each subject, with tests; regions are marked `// docs: name` to `// docs: end`.
 - The entry is `hello.main`; other programs have a namespace of their own, such as `ormstart.main` or `profiled.main`.
 - `hello.blood` is also in README.md, in "Getting started" and in `install.sh`.
@@ -173,11 +173,11 @@ Every sample of the documentation, one file for each subject, with tests; region
 ## examples/api/api.blood f99b1ba5bf
 A JSON API from an annotated service, with the TypeScript client. The homepage shows its region `api-service` from `@derive(http.Api)` on.
 
-## examples/tasks f857318838
+## examples/tasks 82dda8fe44
 A complete app: router, all layers, guest sessions, CSRF, `bl.orm` on SQLite, on the event loop.
 - `docs/pages/tasks.md` shows `store`, `app` and `main` as whole files, and one test copied by hand.
 
-## examples/login d1fa8ea95b
+## examples/login a69e52b2e4
 Login with Google and GitHub, on PostgreSQL (a pool for each thread) or SQLite (`bl.db.share`), with worker threads.
 - `/auth/` has a longer deadline (10 s), because the callback waits for the provider first.
 - Providers without a client id are left out. `tokens.blood` is only a sample for the page about API tokens.

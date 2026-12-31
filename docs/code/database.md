@@ -13,24 +13,27 @@ The `Model` trait that the derive fills in, columns (`Col`), rows as changes (`C
 - Refuses names that are not plain identifiers of up to 63 bytes, a column twice, refined types, generic structs, an `Option` as key, and a model without a key. So names need no escaping later.
 - `Option` marks a column as optional, which decides how conditions and sorting treat `NULL`.
 
-## packages/orm/condition.blood 123b0cdedf
+## packages/orm/condition.blood d4f38eef62
 Conditions and sorting as a tree of `Node`, which becomes SQL only when the dialect is known.
 - Values are always bound. Only names, JSON paths and limits become part of the text; paths with quotes, backslashes, line breaks or NUL are `Usage`.
 - Missing values follow Blood: `is_not` and `not` include them. `push_nodes` always writes brackets, so AND and OR cannot mix.
 - On SQLite, `one_of` is a list of up to 100 values (`LISTED`) in a `SELECT` from one table, where SQLite uses an index for it, and of up to 16 (`SHORT`) elsewhere. Above that it is a subquery with `VALUES`, which reads the table once. It must stay a condition: as a join, it repeated rows and hid indexes of other filters.
 - `not` needs `coalesce` only around something that can be missing (`can_miss`), because the databases use no index for it. PostgreSQL gets booleans as words, for partial indexes with generic plans.
 - SQLite refuses expressions that are more than 100 deep, so `push_nodes` splits long lists in halves.
+- `among` is `IN (SELECT ..)`. The subquery leaves out missing values, as one of them would make the opposite of `IN` match nothing. Its names have no alias: the inner table wins, and it has every column that they can name.
 - `lets_all` finds filters that are true for every row, also nested ones, for updates and deletes.
 - An error in a value is kept in the node (`Broken`) and appears when the query runs.
-- Covered by `reading` and `json` in `tests/orm/suite.blood`.
+- Covered by `reading`, `grouping` and `json` in `tests/orm/suite.blood`.
 
-## packages/orm/select.blood ec36b0dc2f
-`from`, filters, sorting, `all`, `first`, `count` and `each`.
+## packages/orm/select.blood fe6a8863a7
+`from`, filters, sorting, `all`, `first`, `count`, `count_by`, `sum`, `sum_real` and `each`.
 - Statements with more than 32 values are not kept prepared (`sized`), as each number of conditions is another one in every connection.
 - `LIMIT` is a number in the text, so that PostgreSQL can plan with it; `OFFSET` is bound. A limit below 0 becomes 0.
 - SQLite gets `NULLS FIRST/LAST` for optional columns, to sort as PostgreSQL does.
+- `count_by` reads the value as it is, and leaves out the group without one if the type of the column cannot hold it. So `filled` decides, and no other argument.
+- A trait cannot name a result type, so whole and real numbers have a `sum` each. Both cast, because PostgreSQL returns `NUMERIC` for a sum of `BIGINT`.
 - `each` continues after the last primary key, and keeps no transaction open. With a key of several columns, it first reads the rest with the same first columns, and then what is behind it. One condition with `OR` for both could not start in the index.
-- Covered by `reading` and `batches` in `tests/orm/suite.blood`.
+- Covered by `reading`, `grouping` and `batches` in `tests/orm/suite.blood`.
 
 ## packages/orm/join.blood 48fc0ae733
 `join`, `left_join` and `children`.
@@ -39,7 +42,7 @@ Conditions and sorting as a tree of `Node`, which becomes SQL only when the dial
 - `children` queries 500 ids at a time, or up to 100 ids on SQLite in lists of 5, which always use the index, and keeps the order of the ids, also when an id is there twice.
 - Covered by `joining` in `tests/orm/suite.blood`.
 
-## packages/orm/write.blood 4d0ae9f5cf
+## packages/orm/write.blood 2c03971df7
 Inserts, upserts, `save`, `update`, `delete`, and the hooks around them.
 - One statement without hooks runs alone. Several statements, or any hook, run in one transaction, which is a savepoint within `sql.InTx`.
 - `begin` keeps the isolation level of the user on PostgreSQL. `sql.tx_write` does not.
@@ -49,9 +52,11 @@ Inserts, upserts, `save`, `update`, `delete`, and the hooks around them.
   Each attempt uses up a generated key, as `ON CONFLICT DO UPDATE` does.
 - An update or delete whose filters are true for every row needs `everything()`, or is `Usage`. Filters that are true because of the values in the table, or of their range, are not recognized.
 - `add` takes only types with `Number`, which has the range of the field as SQL. The statement fails on purpose if the sum is outside, because a saved sum that does not fit makes the row unreadable.
+- `replace_all` gets the columns to replace: all but the key for `upsert` and `upsert_by`, and a checked list for `upsert_only`.
+- An update with `set_some` that names no column is a query (`unchanged`): no write, no hooks, and still `Usage` without a filter.
 - `perform` calls the hooks after each statement, once for each returned row, and sends their statements as one batch. Used by `bl.auth`. Covered by `writing`, `conflicts` and `hooks` in `tests/orm/suite.blood`.
 
-## packages/orm/package.blood eea1bc627e
+## packages/orm/package.blood ea86a20086
 The package `bl.orm`, which depends only on `sql`.
 
 ## packages/db/migrate.blood e5e718c16f
@@ -100,7 +105,7 @@ Logs slow statements, long transactions, many statements, and transactions that 
 - Only the first of several open transactions is timed. After a failed commit it still counts as open, until the rollback.
 - Covered by `tests/db/watch_tests.blood`.
 
-## packages/db/package.blood 1cfa1089c4
+## packages/db/package.blood c0abb8edc7
 The package `bl.db`.
 
 ## packages/migrate/folder.blood 4f6140ed50
@@ -119,5 +124,5 @@ The command `migrate` of an application.
 - Prints the difference of `info` before and after, also after a failure, because work without a transaction stays.
 - Covered by `tests/migrate/command_tests.blood` and `scripts/database.sh`.
 
-## packages/migrate/package.blood 7892120917
+## packages/migrate/package.blood 98c5380528
 The package `bl.migrate`, which depends on `bl.db` and `sql`.

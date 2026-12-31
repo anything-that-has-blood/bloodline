@@ -1,8 +1,8 @@
 # Index: packages/auth, jwt, ratelimit, mcp, settings, and examples/login
 
-Read at version 0.20.0 (Blood 0.0.26).
+Read at version 0.20.0, and compared with each change up to 0.22.0 (Blood 0.0.28).
 
-## packages/auth/package.blood bb908773b5
+## packages/auth/package.blood f808122ca9
 Manifest of `bl.auth`, which needs `bl`, `bl.db`, `bl.orm`, `http` and `sql`.
 - The package has no tests of its own: they are in `tests/auth`, against pretend providers, on SQLite (`suite_tests.blood`) and PostgreSQL (`main.blood`).
 
@@ -30,7 +30,7 @@ Users, identities, sessions and logins in progress, and their migrations.
 - Expired sessions are deleted at the next login, expired attempts at the next start. A session is extended at most once a day.
 - `delete_user` and `disconnect` run in `sql.tx_write`; `disconnect` first updates the user row to lock it. Tests: `tests/auth/suite.blood`.
 
-## packages/auth/provider.blood d6a8251bd6
+## packages/auth/provider.blood e8a6fa1491
 The conversation with a provider: authorize address, code exchange, ID token checks, GitHub API.
 - The signature of an ID token is not checked, on purpose: it comes straight from the token address over HTTPS.
 - All calls of one login share `BUDGET_MS`. Answers are limited to 256 KiB. 5xx and 429 become 503, any other status than 200 a 502.
@@ -68,17 +68,17 @@ Replacement of `Live` for the tests of an app.
 - The cookie `bl_auth_fake` contains the whole user, so it believes every request. `/auth/...` is not answered.
 - Tests: `tests/auth/suite_tests.blood`; used in `examples/login/app.blood`.
 
-## packages/jwt/package.blood 33740c7284
+## packages/jwt/package.blood 3e9bc1b75d
 Manifest of `bl.jwt`, on `bl` and Blood's `jwt`.
 
-## packages/jwt/jwt.blood ec63d738ac
+## packages/jwt/jwt.blood e36cb5ac6e
 Checks the bearer token of a request with Blood's `jwt` package.
 - The algorithm comes from the key. Blood's package refuses `none`, `crit`, duplicate keys and oversized tokens, and checks the signature before the claims.
 - `exp`, `iss` and `aud` are always required. Empty rules refuse everybody. Every reason is a plain 401.
 - No key download and no `kid` handling: there is exactly one key.
 - Tests: `packages/jwt/jwt_tests.blood`.
 
-## packages/ratelimit/package.blood c19236620b
+## packages/ratelimit/package.blood 9c737dd1e0
 Manifest of `bl.ratelimit`, on `bl` and Blood's `ratelimit`.
 
 ## packages/ratelimit/ratelimit.blood a97e4adbeb
@@ -89,18 +89,19 @@ Token buckets for each visitor and rule, in memory.
 - `visitor_of` reads `raw_headers` itself, because the last line counts and `req.header` gives the first.
 - Tests: `packages/ratelimit/ratelimit_tests.blood`, `examples/guide/ratelimit.blood`.
 
-## packages/mcp/package.blood 09c60b747d
+## packages/mcp/package.blood 92bb53ea19
 Manifest of `bl.mcp`, on `bl`, `jsonrpc` and Blood's `mcp`.
 
-## packages/mcp/mcp.blood e6f9eaea89
+## packages/mcp/mcp.blood da06886c77
 One MCP message for each POST, with a new `mcp.Session` every time.
 - Order: origin (403), method (405), content type (400 or 415), version header (400), then JSON-RPC, whose errors are a 200 with an error body.
 - For versions before 2026-07-28, `shake_hands` feeds a greeting first and throws its answer away. `begins_alone` says when not to.
 - Notifications give a 202. `.Later` keeps nothing: the app stores the request and calls `respond` again.
 - Authentication is up to the app, before `respond`.
+- The longest message is fixed at 4 MiB, whatever Blood's own limit is.
 - Tests: `packages/mcp/mcp_tests.blood`.
 
-## packages/settings/package.blood c6fbff43f8
+## packages/settings/package.blood c5f6386199
 Manifest of `bl.settings`, on Blood's `config` only; it does not use `bl`.
 
 ## packages/settings/settings.blood 4263aba244
@@ -110,16 +111,16 @@ Loads a `config.Config` struct from the environment, `.env.local` and `.env`.
 - It prints the report to standard error itself and fails too.
 - Tests: `packages/settings/settings_tests.blood`.
 
-## examples/login/package.blood fc525b0983
+## examples/login/package.blood 0aebff4b52
 Manifest of the example, with `login.main` as entry.
 
-## examples/login/main.blood 10dcbe21f9
+## examples/login/main.blood 33a059296b
 Settings, wiring for PostgreSQL and SQLite, and the server. Parts between `docs:` marks are shown in docs/pages/login.md.
 - `Providers.Live(4)` is provided once, below the 8 threads; the other layers are provided for each request.
 - `/auth/` has a 10 s database deadline, since the callback waits for the provider first; other paths have 2 s.
 - PostgreSQL has a pool for each thread, SQLite one shared database.
 
-## examples/login/app.blood 08eefe2800
+## examples/login/app.blood 7baddd79e7
 The app: account page, `/me`, and its tests with `bl.auth.Fake`.
 - Shows both answers without a login: redirect for a page, 401 for an API. Forms carry `csrf_token`.
 - Its tests are in the same file.
