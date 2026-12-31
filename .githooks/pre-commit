@@ -1,0 +1,5 @@
+#!/bin/sh
+# Keeps the index of the code up to date. It never stops a commit.
+unset GIT_DIR GIT_INDEX_FILE
+sh scripts/index.sh || echo "The index of the code was not written. The commit goes on."
+exit 0

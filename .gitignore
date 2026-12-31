@@ -16,3 +16,4 @@ bin/
 client_secret*.json
 profiles/
 uploads/
+.index/

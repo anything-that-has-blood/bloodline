@@ -118,6 +118,7 @@ blood build docs.main -o bin/docs && bin/docs
 | `docs/` | the documentation: pages, theme and server |
 | `tools/` | programs for development: the documentation builder and the speed comparison |
 | `scripts/` | the checks: everything CI runs, end-to-end tests and installation |
+| `docs/code/` | notes about each source file, for the index that `scripts/index.sh` writes to `.index/` |
 
 ## License
 
