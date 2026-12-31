@@ -1,7 +1,7 @@
-## packages/jobs/jobs.blood ae2115977e
+## packages/jobs/jobs.blood 567c772e6c
 The job queue in the app's own database (`bl_jobs`): adding, leasing, running, retrying and setting aside jobs.
 - At least once. Every write after the lease is guarded by `id = ? AND lease_id = ?`, so a worker that lost its lease changes nothing.
-- Order in `run_batch`: lease a batch, then per job check `Stop`, renew the lease and count the attempt, run the handler, delete or reschedule. Attempts are counted before the handler runs.
+- Order in `run_batch`: lease a batch, then per job check `Stop`, renew the lease and count the attempt, run the handler, delete or reschedule (`run_one`). After a database error, the jobs that have not started are given back. Attempts are counted before the handler runs.
 - PostgreSQL leases with `FOR UPDATE SKIP LOCKED`. SQLite selects and marks in one write transaction and names the index `bl_jobs_next`, so the `DUE` conditions and that index belong together.
 - Times are wall-clock milliseconds. A payload that does not decode is failed at once, without retries. Jobs of different types need different queues.
 - Tests: `tests/jobs/jobs_tests.blood`; `scripts/jobs.sh` kills workers on SQLite and PostgreSQL.
@@ -12,10 +12,10 @@ Runs job workers on threads next to a server and tells them to stop.
 - `with_workers` asks for the stop in a `defer`, also when the body fails, and waits for every worker.
 - Tests: `tests/jobs/jobs_tests.blood`, and the SIGTERM part of `scripts/jobs.sh`.
 
-## packages/jobs/cron.blood d45bcb9173
+## packages/jobs/cron.blood 8e06a69d00
 Recurring jobs: adds a job when the time planned in `bl_jobs_cron` has come.
 - Times are UTC; parsing and matching are in Blood's `schedule` package.
-- The first sight of a name only plans it. A changed expression plans anew and adds nothing in that call.
+- The first sight of a name only plans it. A changed expression plans anew and adds nothing in that call, unless a run is due: that one is added first.
 - `start_run` moves `next_ms` with a compare on the old value and adds the job in the same transaction, so one process adds each run. The next time is computed from now, so missed runs collapse into one.
 - Called by `work_until` before each batch. Tests: `tests/jobs/jobs_tests.blood`.
 
@@ -55,14 +55,14 @@ The receiver loop, and `with_receiver`, which runs it next to a server.
 - Load number 0 means that nothing will be kept. A nested `get_or` for the same key waits for itself until `wait_ms`.
 - Tests: `packages/cache/cache_tests.blood`.
 
-## packages/cache/memory.blood 823949e653
+## packages/cache/memory.blood fa6e0d8425
 The cache in process memory, behind one mutex.
 - Only the load whose number is still in `loads` may store its value; `forget`, `clear` and a takeover remove or replace that number.
 - `bytes` must change with every insert and remove through `keep` and `remove`. Waiting threads poll every 2 ms, outside of the mutex.
 - When full, expired entries go first, then the least recently used, with a tenth of the limit extra. Uses the monotonic clock and hashes keys with a secret.
 - Tests: `packages/cache/cache_tests.blood`.
 
-## packages/idempotency/idempotency.blood fdf1ffeb6a
+## packages/idempotency/idempotency.blood d9a68718b9
 Runs a request once per user and `Idempotency-Key`, and replays the stored response.
 - One upsert claims the key; it succeeds only for a new or expired row. An empty `response` means still running.
 - The id is a hash of the length of `who`, `who` and the key. The fingerprint covers method, path, query and body, not headers.
@@ -95,9 +95,10 @@ Spans for requests and steps, the `Tracer` service with `Live` and `Off`.
 - `requests` replaces `bl.trace` and `bl.metrics.requests`, so do not nest them. The client's `traceparent` is read only with `trust_parent`.
 - `record` finishes the span in a `defer` and marks it as failed unless the body returned. Tests: `packages/otel/spans_tests.blood`.
 
-## packages/otel/queries.blood 2e658760ab
+## packages/otel/queries.blood bbb5bda8fe
 Wraps `sql.Db` for one request: a step per statement, and the metrics of `bl.metrics.Queries`.
 - Provide it per request, with the span of the request; do not add `bl.metrics.Queries` as well, or statements count twice.
+- A step is named by the first word of its statement, or `BATCH` and `SCRIPT`.
 - Records the text of a statement, never its parameters.
 
 ## packages/otel/calls.blood fdd30345f0
@@ -115,11 +116,12 @@ Metrics as OTLP JSON, with the OpenTelemetry names.
 - `NAMES` and `LABELS` map the names of `bl.metrics`; a renamed metric there has to change here.
 - Snapshots are cumulative, so bucket counts are differences. Values that are not finite are left out. Tests: `packages/otel/spans_tests.blood`.
 
-## packages/otel/export.blood c6f3fd3a76
+## packages/otel/export.blood 97decff506
 The thread that sends traces, logs and metrics, and `run`, which holds it.
-- One loop sends all three in this order, every 200 ms at most, and looks at `stop` only at its start.
+- One loop sends all three in this order, every 200 ms at most, and looks at `stop` at its start and between the kinds.
 - The round after `stop` uses `hurried` settings: short timeouts and no retries. Failures are logged at most once a minute per kind.
-- `post` is used for logs and metrics, because Blood's `otel.http` sends JSON only for traces. No test covers the loop itself.
+- `post` is used for logs and metrics, because Blood's `otel.http` sends JSON only for traces.
+- Spans of a failed request count as `dropped` in the processor as well, so the loop reads that number before and after each flush. Covered by `spans_tests.blood`.
 
 ## packages/profile/profile.blood 3837f21d74
 The layer that records a request with the right key, and the `Profiler` service.
@@ -144,7 +146,7 @@ Writes recordings as files and serves them.
 - A file has two lines: the entry for the list, then the speedscope document. Ids begin with the time, so names sort by age.
 - `is_id` guards every path. The page, style and script need no key; the list and the recordings do. Tests: `packages/profile/profile_tests.blood`.
 
-## packages/profile/viewer.blood dddf8def35
+## packages/profile/viewer.blood e81c8fc674
 The page, style and script of the viewer, as three constants.
 - They are separate responses because `bl.secure_headers` refuses inline code. All text from recordings goes in as `textContent`.
 - The key is kept in `sessionStorage` and sent as a header. `kind` lists the namespaces that count as packages.

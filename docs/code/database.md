@@ -13,7 +13,7 @@ The `Model` trait that the derive fills in, columns (`Col`), rows as changes (`C
 - Refuses names that are not plain identifiers of up to 63 bytes, a column twice, refined types, and a model without a key. So names need no escaping later.
 - `Option` marks a column as optional, which decides how conditions and sorting treat `NULL`.
 
-## packages/orm/condition.blood 1b984e2dea
+## packages/orm/condition.blood 6da3654b5c
 Conditions and sorting as a tree of `Node`, which becomes SQL only when the dialect is known.
 - Values are always bound. Only names, JSON paths and limits become part of the text; paths with quotes, backslashes or NUL are `Usage`.
 - Missing values follow Blood: `is_not` and `not` include them. `push_nodes` always writes brackets, so AND and OR cannot mix.
@@ -28,19 +28,19 @@ Conditions and sorting as a tree of `Node`, which becomes SQL only when the dial
 - `each` runs one query per batch and continues after the last primary key. It keeps no transaction open.
 - Covered by `reading` and `batches` in `tests/orm/suite.blood`.
 
-## packages/orm/join.blood 3f7d8fab65
+## packages/orm/join.blood 399f89bc93
 `join`, `left_join` and `children`.
 - The tables have the aliases `a` and `b`, and the columns `a_name` and `b_name`. A row of `B` with only empty values counts as none.
 - On SQLite, a sort with a limit picks the rows of `A` in a subquery first (`ahead`). An inner join tries that as a left join, and runs the plain join if a row had no match.
 - `children` queries 500 ids at a time and keeps the order of the ids, also when an id is there twice.
 - Covered by `joining` in `tests/orm/suite.blood`.
 
-## packages/orm/write.blood f3d706a0e2
+## packages/orm/write.blood 87108931b0
 Inserts, upserts, `save`, `update`, `delete`, and the hooks around them.
 - One statement without hooks runs alone. Several statements, or any hook, run in one transaction, which is a savepoint within `sql.InTx`.
 - Inserts are divided by the number of bound values (`max_bind_params`, at most 30,000).
 - Upserts of a model with hooks run row by row: update first, then insert, up to 3 times, then `Busy`.
-- An update or delete without a filter needs `everything()`, or is `Usage`.
+- An update or delete without a filter, or with only an empty `all_of`, needs `everything()`, or is `Usage`.
 - `perform` calls the hooks after each statement, once for each returned row. Used by `bl.auth`. Covered by `writing`, `conflicts` and `hooks` in `tests/orm/suite.blood`.
 
 ## packages/orm/package.blood c7b40d156c
@@ -54,22 +54,23 @@ Applies, undoes, lists and checks migrations, and records them in `bl_migrations
 - Repeatable migrations have version 0 in the table, and run after those of all owners.
 - Covered by `tests/db/suite.blood` on both databases, `tests/migrate/released_tests.blood`, and the race in `scripts/database.sh`.
 
-## packages/db/statements.blood b0ea0d7f81
+## packages/db/statements.blood 29f29ed16a
 Splits a script into statements with their lines, for `migrate.blood`.
-- Knows quotes, `E'..'`, dollar quotes and nested comments of PostgreSQL, `[..]` and backticks of SQLite, trigger bodies and `BEGIN ATOMIC`.
+- Knows quotes, `E'..'`, dollar quotes and nested comments of PostgreSQL, `[..]` and backticks of SQLite, trigger bodies and `BEGIN ATOMIC`. In PostgreSQL, a `;` in brackets does not end a statement, for `CREATE RULE`.
 - Refuses statements that control a transaction, also for migrations without one.
 - Covered by `splitting` in `tests/db/suite.blood`.
 
-## packages/db/shared.blood 26347cd2e2
+## packages/db/shared.blood f83c80c691
 Serves one `sql.Db` to several threads through two queues: readers, and one writer.
 - Statements outside a transaction with the kind `.Query` go to the readers, everything else to the writer.
 - While a transaction is open, jobs of others wait in `waiting` and run in their order afterwards. Statements of a transaction that has ended go to the database, which refuses them.
+- The idle limit of a transaction runs from its last answer (`since`), however many other jobs arrive.
 - Each caller blocks for its answer, so a thread has one job in the queues at most.
 - A failed commit is rolled back by the lane. Covered by `tests/db/shared_tests.blood`.
 
-## packages/db/guard.blood fa53097e79
+## packages/db/guard.blood 04dd2b7a03
 The circuit breaker (`Breaker`) and `Guard`, which uses it and retries reads.
-- Only `Connection` and `Timeout` count as failures, and each attempt of a retry counts as one. Any other answer closes the breaker.
+- Only `Connection` and `Timeout` count as failures, and only the last attempt of a retry is reported. Any other answer closes the breaker.
 - When it is open, a compare-exchange on `retry_at` lets one call through per pause. Statements within a transaction never ask it, but report to it.
 - Only a `SELECT` outside a transaction and `begin` are retried, up to 3 attempts.
 - Covered by `tests/db/suite_tests.blood`.
@@ -94,11 +95,11 @@ Logs slow statements, long transactions, many statements, and transactions that 
 ## packages/db/package.blood 64e156493b
 The package `bl.db`.
 
-## packages/migrate/folder.blood daaa10fba2
+## packages/migrate/folder.blood 4f6140ed50
 Reads migrations from SQL files, with Flyway's names and the older `001_name.sql`.
 - Underscores in names become spaces, and CRLF becomes LF, so that the checksum does not depend on Git.
 - Files are sorted so that the files of one version are next to each other: up before down, PostgreSQL before SQLite.
-- `-- no transaction` counts only as the exact first line, and in all files of a version or none.
+- `-- no transaction` counts only as the exact first line, after a byte order mark if there is one, and in all files of a version or none.
 - Covered by `tests/migrate/folder_tests.blood`.
 
 ## packages/migrate/embed.blood b2cede2b63

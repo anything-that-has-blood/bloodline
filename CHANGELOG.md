@@ -4,6 +4,37 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## Unreleased
+
+### Added
+
+- `bl.tsgen.Op` has the field `texts` for path parameters that are text, although they are named `id` or end in `_id`. See [Parameters](https://anything-that-has-blood.github.io/bloodline/typescript#parameters).
+
+### Changed
+
+- `bl.Sessions.save` with `Sessions.File` fails with `Unauthorized` if the session no longer exists. [Session stores](https://anything-that-has-blood.github.io/bloodline/sessions#session-stores) of your own should do the same.
+- `bl.auth` stores email addresses in lower case. The migration of `bl_auth` converts those that are stored.
+- `bl.server.typescript` takes the type of a path parameter from the service, and fails for operations with a required query parameter or a wildcard, whose hooks did not work.
+- A database call that `bl.db.Guard` repeats counts once for the circuit breaker, and no longer once for each attempt.
+
+### Fixed
+
+- `serve_workers_on` counted the time to receive a body as time in the queue, so slow uploads were rejected with a `503`.
+- `serve_workers_on` logs requests whose body cannot be read, and a response over `max_response` has the security headers.
+- Logouts and `Sessions.destroy` report a failure of the store. Before, the response was a success although the session was still valid.
+- A session that was destroyed while another request was using it could be created again by `Sessions.save`.
+- `bl.server.processes` gives up after three crashes at startup, also if each of them took longer than a second.
+- `bl.ratelimit` reads IPv6 addresses in brackets, with or without a port. Before, all of them shared one limit.
+- `bl.orm`: a join with a sort, a limit and a negative or very large `skip` returned too few rows on SQLite. `one_of` with `0.0` and `-0.0` returned rows twice.
+- `bl.jobs`: after a database error, the jobs of the batch that have not started are returned to the queue at once. A recurring job that is due is added when its expression has changed. A reason with a zero byte is stored on PostgreSQL.
+- `bl.db.share`: `tx_idle_ms` applies while other requests wait to write. Before, each of them extended it.
+- `bl.db.migrate`: a `CREATE RULE` with several statements in brackets works on PostgreSQL, and `-- no transaction` works after a byte order mark.
+- `bl.otel` names the reason when spans cannot be sent, stops faster, and names statements and batches correctly.
+- `bl.auth`: authorization addresses that already have a query work, and a zero byte in a token name or an id is no longer a `500`.
+- Durations close to the largest number, such as `std.u64.MAX` for "no limit", no longer stop the process.
+- A `HEAD` request to a live response has the headers of the `GET` response.
+- `bl.serve_file` ignores ranges with a `+`, such as `bytes=+0-+3`.
+
 ## 0.20.0 - 2026-12-30
 
 To move from 0.19, follow [From 0.19 to 0.20](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-19-to-0-20).

@@ -10,14 +10,14 @@ Manifests of the 17 published packages; all have one shared version.
 - Examples, tests, docs and tools carry the same version, but nothing checks theirs.
 - `caps` are repeated in docs pages, example and test manifests and `scripts/install.sh`.
 
-## scripts/check.sh e5404cc774
+## scripts/check.sh 7b6e0840da
 Everything that must pass; `tests` and `builds` are the two halves that CI runs as separate jobs.
 - `tests`: release notes exist, `blood check`, lint (only `packages/`), `blood test`.
 - `builds`: a hand-written list of entries, then docsite, then the trials (processes, database, jobs, idempotency, bus, profile), then `install.sh`.
 - A new program or trial has to be added to the list by hand. `profiletrial` is built apart, with `--symbols`.
 - Builds one at a time on purpose: sharing one store between blood commands is not known to be safe.
 
-## scripts/install.sh 453361c1d5
+## scripts/install.sh f6f83e7b95
 Installs the packages into empty apps, from a temporary git repository made of the working tree.
 - The first app is the manifest on the page "Getting started" plus `hello.blood`; the tag it names must equal the version of `packages/core`.
 - The second app uses all packages, with a manifest and code inside the script. New capabilities or API changes must be repeated there.
@@ -27,8 +27,9 @@ Installs the packages into empty apps, from a temporary git repository made of t
 Installs the pinned toolchain on a Linux CI runner and checks installer and archive by checksum.
 - Needs `RUNNER_TEMP` and `GITHUB_PATH`. Its hash is part of the key of the CI build cache.
 
-## scripts/release.sh 478844f7d1
+## scripts/release.sh a3229eb2ad
 Creates the tag and the GitHub release for the version in `packages/core/package.blood`, unless the tag exists.
+- Every manifest of the repository must have that version.
 - `notes` only prints the CHANGELOG section `## <version> - <date>`; `check.sh tests` uses it as a check.
 - Called by the job `release` in check.yml, on each push to main.
 
@@ -37,15 +38,15 @@ Tests `bl.server.processes` from outside with the program `crashy`: crashes, orp
 - Eight cases run at once, each in a subshell with its own port, log and trap.
 - Only Linux checks that every process gets requests; on macOS one process gets every connection.
 
-## scripts/database.sh 11e5850fe9
+## scripts/database.sh bf374731fd
 Runs the trials dbtrial, authtrial, migratetrial and ormtrial on a PostgreSQL of its own, then freezes, stops and restarts it, and kills SQLite writers.
 - Needs `initdb`, `psql`, `sqlite3`, `perl` (for a timeout). `SHOW=1` prints the logs of the failures.
 - Compares `tests/migrate/embedded.blood` with fresh output of `migratetrial ... embed`.
 - `sleep`, `each STOP/CONT` and the 800 ms limit belong together with the 500 ms deadline in dbtrial.
 
-## scripts/jobs.sh 53b30b2796
+## scripts/jobs.sh a1b1fed6f9
 Runs jobs while workers are killed at random, and checks that a server with workers stops cleanly, on SQLite and PostgreSQL.
-- `stops` runs before `trial`. Uses `jobstrial`; the report must be exactly `different=N ... waiting=0 failed=0 held=0`.
+- `stops` runs before `trial`. Uses `jobstrial`; the report must be exactly `different=N ... waiting=0 failed=0 held=0`. A trial in which no worker was killed fails.
 
 ## scripts/idempotency.sh 29a292105b
 Four processes send the same keyed requests, also after one was killed, on PostgreSQL and SQLite.
@@ -55,12 +56,12 @@ Four processes send the same keyed requests, also after one was killed, on Postg
 Three live servers on one database: every client gets every message once, also after a late commit, a restart and a kill.
 - Uses `bustrial`. Expected counts add up through the trial (300, 304, 305, 306), so a new message changes all later ones.
 
-## .github/workflows/check.yml 4f92d35608
+## .github/workflows/check.yml 413c903f85
 Jobs `check` (tests, coverage), `build` (programs, trials, installation), `speed`, `badge`, `release`.
 - `release` needs `check` and `build`, not `speed`. Only `badge` and `release` can write.
 - Only `build` uses the build cache, so a stale entry cannot hide a failing test.
 - Coverage comes from Bloodwork at a pinned commit, limit 90%. `speed` compares with the commit before the push, or the base of the pull request.
-- A newer push cancels a run that is still going.
+- A newer push cancels the run of a pull request, but never one on `main`, which could be releasing.
 
 ## .github/workflows/docs.yml 966d3049f7
 Builds `docsite` and publishes `docs/site` to GitHub Pages on each push to main, without waiting for `check`.
@@ -83,7 +84,7 @@ The Markdown subset of the pages; it refuses other lines instead of guessing.
 ## tools/docs/highlight.blood 5ab793bf79
 Escapes and marks up code for blood, ts, js, sh and json; other languages are only escaped.
 
-## tools/docs/home.blood 61452a5b9e
+## tools/docs/home.blood 72dba089c7
 Fills `docs/theme/home.html` with samples and drawings.
 - `ACTS` must describe each layer of the sample `stack`, or the build fails. The same goes for the changed lines of `failing`.
 - `DRAW_MS` and the classes `t0` to `t17` must match `home.css`: no style attributes, because the content security policy forbids them.
@@ -103,13 +104,13 @@ Template and styles of the documentation pages.
 - `{{name}}` values come from `page()` in `tools/docs/main.blood`; an unknown name fails the build.
 - The menu is a native popover: a sidebar above 52rem, opened by the button below that. Ids in use: main, search, results, theme, menu, nav.
 
-## docs/theme/style.css 8593930ec4
+## docs/theme/style.css 4694bb3153
 See the note about `docs/theme/page.html`.
 
-## docs/theme/site.js 847d6df6ee
+## docs/theme/site.js ad764264c7
 Theme, copy buttons, search and the current section in "On this page". Pages work without it.
 - Addresses are resolved from the script's own address, so the prefix needs no setting.
-- `search.json` is loaded at the first search. The theme is stored in `localStorage.theme`, which `home.js` reads too.
+- `search.json` is loaded at the first search, and again if that failed. A hidden line with `role="status"` tells screen readers the result. The theme is stored in `localStorage.theme`, which `home.js` reads too.
 
 ## docs/theme/home.html 82741c9f21
 The homepage: a carousel of five packages made of radio buttons, then one section for each subject.
@@ -128,18 +129,19 @@ Runs the carousel, plays drawings when they are seen, copies commands.
 ## tests/processes/crashy.blood 4bb290d671
 The app for `scripts/processes.sh`: `/trap`, `/slow` (2 s) and the process id, in the modes plain, live, workers and broken.
 
-## tests/db 8222ba9816
+## tests/db 7ad1c4aa67
 Program `dbtrial` (`suite`, `migrate`, `write`, `watch`) for `scripts/database.sh`, and tests on SQLite.
 - `suite` prints only `suite: ` when all holds.
 
-## tests/auth 839f3e4e24
+## tests/auth 6652a9af21
 Program `authtrial <url>`: every login scenario on PostgreSQL with a pretended provider, and logins at the same time. `providers` asks the real ones.
 
-## tests/migrate 0aba0717db
+## tests/migrate 7305809617
 Program `migratetrial` with SQL files in `sql/`, for the command, both databases and SQL as code.
 - `embedded.blood` is generated: run the program with `embed` after a change in `sql/`.
+- `released_tests.blood` has the checksum of every migration of the packages. A new migration needs a line there.
 
-## tests/jobs 591458755a
+## tests/jobs 27c5c7f886
 Programs `jobstrial`, `oncetrial` and `bustrial` for the scripts of the same name, and tests on SQLite.
 - Leases are short in the trials (2 s and 1 s), but the default of 5 minutes in `jobstrial serve`, so that a held job shows.
 
@@ -149,7 +151,7 @@ See the note about `tests/jobs`.
 ## tests/bus 96beb1936d
 See the note about `tests/jobs`.
 
-## tests/orm b5b5348272
+## tests/orm 7123d7c2ae
 Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if all holds. `blood test` runs it on SQLite.
 
 ## tests/profile/main.blood f23f8e2ff6
@@ -159,7 +161,7 @@ Program `profiletrial <empty directory>`: records real requests and checks where
 Program `soak`: hours of load with failures of the database, watching memory, files and connections. CI only builds it.
 - Needs `oha` and PostgreSQL. Replaces port 8080 in the text of two examples, and fails if they no longer contain it.
 
-## examples/guide ed466b60b8
+## examples/guide ce4d48068f
 Every sample of the documentation, one file for each subject, with tests; regions are marked `// docs: name` to `// docs: end`.
 - The entry is `hello.main`; other programs have a namespace of their own, such as `ormstart.main` or `profiled.main`.
 - `hello.blood` is also in README.md, in "Getting started" and in `install.sh`.
@@ -169,11 +171,11 @@ Every sample of the documentation, one file for each subject, with tests; region
 ## examples/api/api.blood f99b1ba5bf
 A JSON API from an annotated service, with the TypeScript client. The homepage shows its region `api-service` from `@derive(http.Api)` on.
 
-## examples/tasks 80cd4841ef
+## examples/tasks 670acdb6a6
 A complete app: router, all layers, guest sessions, CSRF, `bl.orm` on SQLite, on the event loop.
 - `docs/pages/tasks.md` shows `store`, `app` and `main` as whole files, and one test copied by hand.
 
-## examples/login 770a46f04b
+## examples/login 02dd57ae32
 Login with Google and GitHub, on PostgreSQL (a pool for each thread) or SQLite (`bl.db.share`), with worker threads.
 - `/auth/` has a longer deadline (10 s), because the callback waits for the provider first.
 - Providers without a client id are left out. `tokens.blood` is only a sample for the page about API tokens.
