@@ -19,7 +19,7 @@ The examples use this model. Its table has a unique constraint on `email`:
 | `insert_if_new(row)`, `insert_all_if_new(rows)` | adds the rows that violate no unique constraint, and returns those |
 | `upsert(row)`, `upsert_all(rows)` | adds rows, or replaces those with the same primary key |
 | `upsert_by(row, columns)`, `upsert_all_by(rows, columns)` | the same, by [other unique columns](orm-writes#batches) |
-| `save(row)` | replaces the row with the same primary key, or returns `None` if there is none |
+| `save(row)` | replaces the row with the same primary key, or returns `None` if there is none. The model needs a column besides its key |
 | `update<M>()` | changes columns of all rows that match |
 | `delete<M>()` | removes all rows that match |
 
@@ -32,7 +32,7 @@ The examples use this model. Its table has a unique constraint on `email`:
 
 Use `set(column, value)` for all other changes. A [JSON](orm-queries#json) column is replaced as a whole. An update that changes a column twice fails with `sql.Error.Usage`.
 
-`add` works with numbers. For an optional column, write `add(c.visits.filled(), 1)`. A missing value stays missing.
+`add` works with numbers. For an optional column, write `add(c.visits.filled(), 1)`. A missing value stays missing. If the field cannot hold the sum, the update fails with `sql.Error.Decode`.
 
 `save` writes every field, and overwrites what other requests have changed since you read the row.
 
@@ -43,7 +43,7 @@ Use `set(column, value)` for all other changes. A [JSON](orm-queries#json) colum
 
 `run()` returns the number of rows, and `rows()` the rows themselves, for updates and deletes alike.
 
-An update or delete without a filter fails with `sql.Error.Usage`, and so does one whose conditions are true for every row, such as `not(c.id.one_of([]))`. To change the whole table, call `everything()`.
+An update or delete without a filter fails with `sql.Error.Usage`, and so does one whose conditions are true whatever a row contains, such as `not(c.id.one_of([]))`. To change the whole table, call `everything()`.
 
 ## Transactions
 
@@ -63,7 +63,7 @@ The functions that take several rows send them with as few statements as possibl
 
 A replaced row keeps its primary key. All other columns get the values of the new row, here also `visits` and `version`. To change only some of the columns, use `update`.
 
-If several columns are unique together, list all of them. Two rows with the same values in one call fail with `sql.Error.Usage`, because it would not be clear which one to keep.
+If several columns are unique together, list all of them. Two rows with the same values in one call fail with `sql.Error.Usage`, because it would not be clear which one to keep. For a column that ignores upper and lower case (`CITEXT`, or `COLLATE NOCASE` on SQLite), convert the values to one case first, because `bl.orm` compares them exactly.
 
 On PostgreSQL, two batches that change the same rows in a different order can block each other, and PostgreSQL cancels one of them. Sort large batches by their key.
 

@@ -3,7 +3,7 @@ lead: Run statements for every row that is added, changed or removed, and push t
 
 ## Quick Start
 
-Set `hooks: true` on the model, and implement `bl.orm.Hooks` for it. This hook records every change in a second table:
+Set `hooks: true` on the model, and implement `bl.orm.Hooks` for it. Without `hooks: true`, the implementation is never called. This hook records every change in a second table:
 
 ```blood orm-hooks
 ```

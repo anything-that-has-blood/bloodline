@@ -24,56 +24,56 @@ pub fn Join.filter<A, B>(move j: Join<A, B>, c: Cond<B>) -> Join<A, B> { j.filte
 pub fn LeftJoin.filter<A, B>(move j: LeftJoin<A, B>, c: Cond<B>) -> LeftJoin<A, B> { j.join.filter.push(c.node.clone()); j }
 
 /// Blood's SQLite sorts all pairs of a join before it takes the first ones. With a sort and a limit, only as many rows of
-/// `A` can matter as there are pairs, if each of them has one. This is so for a left join, and `ahead` says to do it.
-priv fn joined<A: Model, B: Model>(j: Join<A, B>, d: sql.Dialect, word: str, ahead: bool) -> sql.Query {
+/// `A` can matter as there are pairs, if each of them has one. So those are picked first. It also uses no index for a list of
+/// values in a join, so rows that are found by one are picked before it too.
+priv fn joined<A: Model, B: Model>(j: Join<A, B>, d: sql.Dialect, left: bool) -> sql.Query {
+    // In `EXISTS`, Blood's SQLite only compares columns, and no fields of JSON.
+    let ahead = d is .Sqlite && j.left.most is .Some(_) && !j.left.order.is_empty() && (left || (j.from_col.kind == .Column && j.to_col.kind == .Column))
+    let within = ahead || (d is .Sqlite && j.left.filter.any({ n => n is .OneOf { .. } }))
     let b = sql.begin(32, 128)
     b.lit("SELECT ")
     push_columns(mut b, "a", Model.names<A>())
     b.lit(", ")
     push_columns(mut b, "b", Model.names<B>())
-    if ahead {
+    if within {
         b.lit(" FROM (SELECT a.*")
         push_from(mut b, d, "a", Model.table<A>(), j.left.filter)
-        let first = j.left.clone()
-        first.most = first.most.map { move n => std.i64.saturating_add(n, std.num.max<i64>(first.skip, 0)) }
-        first.skip = 0
-        push_rest(mut b, d, "a", first)
+        if ahead {
+            if !left {
+                b.lit(if j.left.filter.is_empty() { " WHERE EXISTS (SELECT 1 FROM " } else { " AND EXISTS (SELECT 1 FROM " })
+                push_table(mut b, "b", Model.table<B>()); b.lit(" WHERE "); push_on(mut b, d, j); b.lit(")")
+            }
+            let first = j.left.clone()
+            first.most = first.most.map { move n => std.i64.saturating_add(n, std.num.max<i64>(first.skip, 0)) }
+            first.skip = 0
+            push_rest(mut b, d, "a", first)
+        }
         b.lit(") AS a")
     } else {
         b.lit(" FROM "); push_table(mut b, "a", Model.table<A>())
     }
-    b.lit(" "); b.lit(word); b.lit(" ")
-    b.push_query(sql.internal.table_ident(Model.table<B>()))
-    b.lit(" AS b ON ")
-    push_place(mut b, d, "a", j.from_col); b.lit(" = "); push_place(mut b, d, "b", j.to_col)
-    for node in j.filter { b.lit(" AND "); push_node(mut b, d, "b", node) }
-    if !ahead { push_where(mut b, d, "a", j.left.filter) }
+    b.lit(if left { " LEFT JOIN " } else { " JOIN " }); push_table(mut b, "b", Model.table<B>())
+    b.lit(" ON "); push_on(mut b, d, j)
+    if !within { push_where(mut b, d, "a", j.left.filter) }
     push_rest(mut b, d, "a", j.left)
     b.finish()
 }
 
-priv fn can_go_ahead<A, B>(j: Join<A, B>, d: sql.Dialect) -> bool { d is .Sqlite && j.left.most is .Some(_) && !j.left.order.is_empty() }
+/// Which rows of `B` belong to a row of `A`.
+priv fn push_on<A, B>(mut b: sql.QueryBuilder, d: sql.Dialect, j: Join<A, B>) {
+    push_place(mut b, d, "a", j.from_col); b.lit(" = "); push_place(mut b, d, "b", j.to_col)
+    if !j.filter.is_empty() { b.lit(" AND "); push_nodes(mut b, d, "b", j.filter, " AND ", "") }
+}
 
 pub fn Join.all<A: Model + sql.Row, B: Model + sql.Row>(j: Join<A, B>) -> Vec<Pair<A, B>> needs { sql.Db } fails { sql.Error } {
+    let rows = joined(j, sql.Db.dialect(), false).query_as<Both<A, B>>()?
     let out: Vec<Pair<A, B>> = []
-    // As a left join it is fast, and the same if every row has a match. If one does not, the page could be too short.
-    if can_go_ahead(j, sql.Db.dialect()) && j.filter.is_empty() && j.left.skip == 0 {
-        let whole = true
-        for r in move joined(j, .Sqlite, "LEFT JOIN", true).query_as<Both<A, B>>()? {
-            let Both { first, second } = move r
-            if move second is .Some(row) { out.push(Pair { first, second: row }) } else { whole = false }
-        }
-        if whole { return out }
-        out = []
-    }
-    let rows = joined(j, sql.Db.dialect(), "JOIN", false).query_as<Both<A, B>>()?
     for r in move rows { let Both { first, second } = move r; out.push(Pair { first, second: move second ?? fail sql.Error.Decode }) }
     out
 }
 
 pub fn LeftJoin.all<A: Model + sql.Row, B: Model + sql.Row>(j: LeftJoin<A, B>) -> Vec<Pair<A, Option<B>>> needs { sql.Db } fails { sql.Error } {
-    let d = sql.Db.dialect()
-    let rows = joined(j.join, d, "LEFT JOIN", can_go_ahead(j.join, d)).query_as<Both<A, B>>()?
+    let rows = joined(j.join, sql.Db.dialect(), true).query_as<Both<A, B>>()?
     let out: Vec<Pair<A, Option<B>>> = []
     for r in move rows { let Both { first, second } = move r; out.push(Pair { first, second }) }
     out
@@ -118,15 +118,18 @@ impl<A: Model + sql.Row, B: Model + sql.Row> sql.Row for Both<A, B> {
 
 /// How many ids go into one query, if the database uses an index for that many.
 priv const IDS: u64 = 500
+/// Blood's SQLite uses no index for a list that matches many rows, so it gets up to 100 ids in short lists. For more ids,
+/// reading the table once is better than that many queries.
+priv const FEW_IDS: u64 = 5
 
 /// The rows that belong to each of these ids, in the order of `ids`: `children(ids, c.note_id) { x => x.note_id }`. It takes
-/// one query for 500 ids, or for 100 on SQLite, instead of one for each.
+/// one query for 500 ids instead of one for each, and on SQLite one for 5 if there are at most 100.
 pub fn children<M: Model + sql.Row + std.Clone, K: sql.ToVal + std.Ord + std.Clone>(ids: [K], col: Col<M, K>, id_of: M -> K from { id_of }) -> Vec<Vec<M>> needs { sql.Db } fails { sql.Error } {
     let out: Vec<Vec<M>> = []
     let order: Vec<u64> = []
     for i in 0..ids.len { out.push([]); order.push(i) }
     order.sort_by { x, y => std.Ord.cmp(ids[x], ids[y]) }
-    let most = if sql.Db.dialect() is .Sqlite { LISTED } else { IDS }
+    let most = if sql.Db.dialect() is .Sqlite && ids.len <= 100 { FEW_IDS } else { IDS }
     let start: u64 = 0
     while start < ids.len {
         let end = std.num.min<u64>(ids.len, start + most)

@@ -62,6 +62,11 @@ For pages, filter by the last row of the previous page. This stays fast for any 
 ```blood orm-pages
 ```
 
+If you sort by a column that is not unique, compare the key where the column is equal. The first filter below repeats part of the second one, so that PostgreSQL can use an index:
+
+```blood orm-pages-by
+```
+
 `skip(n)` leaves out the first rows. The database still reads them, so use it only for short lists.
 
 ## Joins
@@ -80,7 +85,7 @@ Conditions before the join are about the first table, and conditions after it ab
 
 ## Related Rows
 
-To load the rows that belong to several others, use `children`. It runs one query for every 500 ids, or every 100 on SQLite, and returns the rows in the order of the ids:
+To load the rows that belong to several others, use `children`. It runs one query for every 500 ids, or on SQLite one for every 5 if there are at most 100, and returns the rows in the order of the ids:
 
 ```blood orm-children
 ```
@@ -93,7 +98,7 @@ Filter and sort by the fields of a `bl.orm.Json` column with `text`, `int`, `rea
 ```
 
 - The compiler does not check these paths. A field that is absent, or that has another type, counts as a missing value.
-- `int` finds whole numbers of up to 18 digits. Larger ones count as missing.
+- `int` finds whole numbers of up to 18 digits, however they are written, such as `3.0`. All others count as missing, and so do numbers that are too large for `real`.
 - Conditions cannot search inside arrays, or compare the whole value. `is(.None)` on an optional JSON column finds the rows without one.
 - If you often filter by a field, store it in a column of its own with an index. A condition on JSON reads every row that the other conditions leave.
 

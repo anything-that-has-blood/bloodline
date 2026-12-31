@@ -153,7 +153,7 @@ priv fn replace_one<M: Model + sql.Row + std.Clone>(row: M, on: Vec<str>) -> M n
     let values = values_of(row, columns)?
     let u = update<M>()
     for i in 0..on.len() { u.filter.push(.Compare { at: plain(on[i]), op: "=", val: key[i].clone() }) }
-    for i in 0..columns.len() { u.sets.push(Set { name: columns[i].clone(), add: false, val: values[i].clone() }) }
+    for i in 0..columns.len() { u.sets.push(Set { name: columns[i].clone(), add: .None, val: values[i].clone() }) }
     let quoted: Vec<str> = []
     for c in on { quoted.push("\"$c\"") }
     // The insert comes first, because it fails if the columns are not unique. An update would then change several rows.
@@ -174,21 +174,22 @@ pub fn save<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db 
     let u = update<M>()
     for i in 0..names.len() {
         if has(Model.keys<M>(), names[i]) { u.filter.push(.Compare { at: plain(names[i]), op: "=", val: values[i].clone() }) }
-        else if !has(Model.generated<M>(), names[i]) { u.sets.push(Set { name: names[i].clone(), add: false, val: values[i].clone() }) }
+        else if !has(Model.generated<M>(), names[i]) { u.sets.push(Set { name: names[i].clone(), add: .None, val: values[i].clone() }) }
     }
     if u.sets.is_empty() { fail sql.Error.Usage }
     let rows = u.rows()?
     if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
 }
 
-priv struct Set { name: str, add: bool, val: sql.Val }
+/// `add` has the smallest and the largest sum that the field can hold.
+priv struct Set { name: str, add: Option<(i64, i64)>, val: sql.Val }
 
 pub struct Update<M> { priv sets: Vec<Set>, priv filter: Vec<Node>, priv broken: Option<sql.Error>, priv everything: bool }
 
 /// Changes columns of all rows that match: `update<Note>().set(n.body, "x").filter(n.id.is(1)).run()?`.
 pub fn update<M: Model>() -> Update<M> { Update { sets: [], filter: [], broken: .None, everything: false } }
 
-priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: bool) -> Update<M> {
+priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: Option<(i64, i64)>) -> Update<M> {
     if !c.at.path.is_empty() || u.sets.any({ s => s.name == c.at.name }) { u.broken = .Some(.Usage); return u }
     match (try sql.ToVal.to_val(x)) {
         .Ok(val) => u.sets.push(Set { name: c.at.name.clone(), add, val })
@@ -198,24 +199,24 @@ priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: bool) -
 }
 
 /// A column can only be changed once in an update. A second time fails with `Usage`.
-pub fn Update.set<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, false) }
+pub fn Update.set<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, .None) }
 
-/// The types that [[Update.add]] can add.
-pub trait Number {}
-impl Number for i64 {}
-impl Number for i32 {}
-impl Number for i16 {}
-impl Number for i8 {}
-impl Number for u64 {}
-impl Number for u32 {}
-impl Number for u16 {}
-impl Number for u8 {}
-impl Number for f64 {}
-impl Number for f32 {}
+/// The types that [[Update.add]] can add, and which whole numbers they can hold.
+pub trait Number { fn range() -> (i64, i64) from {} }
+impl Number for i64 { fn range() -> (i64, i64) { (std.i64.MIN, std.i64.MAX) } }
+impl Number for i32 { fn range() -> (i64, i64) { (-2_147_483_648, 2_147_483_647) } }
+impl Number for i16 { fn range() -> (i64, i64) { (-32_768, 32_767) } }
+impl Number for i8 { fn range() -> (i64, i64) { (-128, 127) } }
+impl Number for u64 { fn range() -> (i64, i64) { (0, std.i64.MAX) } }
+impl Number for u32 { fn range() -> (i64, i64) { (0, 4_294_967_295) } }
+impl Number for u16 { fn range() -> (i64, i64) { (0, 65_535) } }
+impl Number for u8 { fn range() -> (i64, i64) { (0, 255) } }
+impl Number for f64 { fn range() -> (i64, i64) { (std.i64.MIN, std.i64.MAX) } }
+impl Number for f32 { fn range() -> (i64, i64) { (std.i64.MIN, std.i64.MAX) } }
 
 /// Adds to a number, in the database, so that requests at the same time cannot overwrite each other. A missing value stays
-/// missing: `add(c.visits.filled(), 1)`.
-pub fn Update.add<M, T: sql.ToVal + Number>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, true) }
+/// missing: `add(c.visits.filled(), 1)`. It fails with `Decode`, and changes nothing, if the field cannot hold the sum.
+pub fn Update.add<M, T: sql.ToVal + Number>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, .Some(Number.range<T>())) }
 pub fn Update.filter<M>(move u: Update<M>, c: Cond<M>) -> Update<M> { u.filter.push(c.node.clone()); u }
 /// Without this or a filter, an update fails with `Usage`. An empty `all_of` is no filter.
 pub fn Update.everything<M>(move u: Update<M>) -> Update<M> { u.everything = true; u }
@@ -228,16 +229,24 @@ priv fn updated<M: Model>(u: Update<M>, d: sql.Dialect) -> sql.Query {
     for i in 0..u.sets.len() {
         if i > 0 { b.lit(", ") }
         push_name(mut b, "", u.sets[i].name); b.lit(" = ")
-        if !u.sets[i].add { b.push_val(u.sets[i].val.clone()) } else if d is .Sqlite && u.sets[i].val is .Int(_) {
-            // SQLite would keep a sum that is too large as a rounded number. `abs` of the smallest one fails, as PostgreSQL does.
-            b.lit("CASE typeof("); push_sum(mut b, u.sets[i]); b.lit(") WHEN 'real' THEN abs(-9223372036854775807 - 1) ELSE "); push_sum(mut b, u.sets[i]); b.lit(" END")
-        } else { push_sum(mut b, u.sets[i]) }
+        if u.sets[i].add is .Some(range) { push_sum(mut b, d, u.sets[i], range) } else { b.push_val(u.sets[i].val.clone()) }
     }
     push_where(mut b, d, "", u.filter)
     b.finish()
 }
 
-priv fn push_sum(mut b: sql.QueryBuilder, s: Set) { push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone()) }
+priv fn push_sum(mut b: sql.QueryBuilder, d: sql.Dialect, s: Set, range: (i64, i64)) {
+    let (least, most) = range
+    let whole = s.val is .Int(_)
+    if whole {
+        // The database would save a sum that the field cannot hold, and the row could not be read again. So it has to fail.
+        b.lit("CASE WHEN "); push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone())
+        b.lit(" NOT BETWEEN $least AND $most THEN ")
+        if d is .Postgres { push_name(mut b, "", s.name); b.lit(" / 0 ELSE ") } else { b.lit("abs(-9223372036854775807 - 1) ELSE ") }
+    }
+    push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone())
+    if whole { b.lit(" END") }
+}
 
 /// Returns how many rows matched.
 pub fn Update.run<M: Model + sql.Row + std.Clone>(u: Update<M>) -> u64 needs { sql.Db } fails { sql.Error } {

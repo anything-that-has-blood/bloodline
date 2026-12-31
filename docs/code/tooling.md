@@ -38,7 +38,7 @@ Tests `bl.server.processes` from outside with the program `crashy`: crashes, orp
 - Eight cases run at once, each in a subshell with its own port, log and trap.
 - Only Linux checks that every process gets requests; on macOS one process gets every connection.
 
-## scripts/database.sh bf374731fd
+## scripts/database.sh 0d8f9940fc
 Runs the trials dbtrial, authtrial, migratetrial and ormtrial on a PostgreSQL of its own, then freezes, stops and restarts it, and kills SQLite writers.
 - Needs `initdb`, `psql`, `sqlite3`, `perl` (for a timeout). `SHOW=1` prints the logs of the failures.
 - Compares `tests/migrate/embedded.blood` with fresh output of `migratetrial ... embed`.
@@ -151,7 +151,7 @@ See the note about `tests/jobs`.
 ## tests/bus 96beb1936d
 See the note about `tests/jobs`.
 
-## tests/orm 4b7f72c35b
+## tests/orm 503540545f
 Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if all holds. `blood test` runs it on SQLite.
 - `random.blood` compares random queries, joins and batches with a filter in memory. A failure names the seed.
 
@@ -162,7 +162,7 @@ Program `profiletrial <empty directory>`: records real requests and checks where
 Program `soak`: hours of load with failures of the database, watching memory, files and connections. CI only builds it.
 - Needs `oha` and PostgreSQL. Replaces port 8080 in the text of two examples, and fails if they no longer contain it.
 
-## examples/guide ce4d48068f
+## examples/guide 6a1dd96dbb
 Every sample of the documentation, one file for each subject, with tests; regions are marked `// docs: name` to `// docs: end`.
 - The entry is `hello.main`; other programs have a namespace of their own, such as `ormstart.main` or `profiled.main`.
 - `hello.blood` is also in README.md, in "Getting started" and in `install.sh`.

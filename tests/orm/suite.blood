@@ -82,6 +82,11 @@ struct Measure { x: f64 }
 @bl.orm.Model(table: "orm_measures")
 struct Measured { @bl.orm.Model(key: true) id: i64, at: bl.orm.Json<Measure> }
 
+/// Fields that hold less than their columns.
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_small")
+struct Small { @bl.orm.Model(key: true) id: i64, a: u8, b: i32, c: i8, d: Option<u32>, e: u64, f: f32, g: i64 }
+
 struct Checks { failed: Vec<str> }
 
 fn same(mut c: Checks, what: str, got: str, want: str) { if got != want { c.failed.push("$what: $got, and not $want") } }
@@ -108,6 +113,7 @@ fn tables() needs { sql.Db } fails { sql.Error } {
         "CREATE TABLE orm_tickets (id BIGINT PRIMARY KEY, name TEXT NOT NULL, city TEXT NOT NULL)"
         "CREATE TABLE orm_contacts (id $id, team TEXT NOT NULL, email TEXT, name TEXT NOT NULL, version BIGINT NOT NULL, UNIQUE (team, email))"
         "CREATE TABLE orm_names (\"COLUMN1\" BIGINT PRIMARY KEY, a23456789012345678901234567890123456789012345678901234567890123 TEXT NOT NULL, a23456789012345678901234567890123456789012345678901234567890124 DOUBLE PRECISION NOT NULL)"
+        "CREATE TABLE orm_small (id BIGINT PRIMARY KEY, a BIGINT NOT NULL, b INTEGER NOT NULL, c SMALLINT NOT NULL, d BIGINT, e BIGINT NOT NULL, f DOUBLE PRECISION NOT NULL, g INTEGER NOT NULL)"
         "CREATE TABLE orm_numbers (id $id)"
         "CREATE TABLE orm_measures (id BIGINT PRIMARY KEY, at $json NOT NULL)"
         "CREATE TABLE orm_log (id $id, line TEXT NOT NULL)"
@@ -193,6 +199,11 @@ fn joining(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "left join", list(left.map { p => match p.second { .Some(x) => "${p.first.body}/${x.name}", .None => "${p.first.body}/-" } }), "Milk/- milk 100%/- bread/bob säge/-")
     let two = by_id().limit(2).join(n.user_id.filled(), u.id).all()?
     same(mut c, "the first pairs", list(two.map { p => "${p.first.body}/${p.second.name}" }), "Milk/ann milk 100%/ann")
+    let named = bl.orm.from<Note>().order(n.id.desc()).limit(1).skip(1).join(n.user_id.filled(), u.id).filter(u.name.contains("n")).filter(u.name.is_not("bob")).all()?
+    same(mut c, "a page of a join with filters on both", list(named.map { p => "${p.first.body}/${p.second.name}" }), "Milk/ann")
+    let more = by_id().limit(9).join(n.user_id.filled(), u.id)
+    for i in 0i64..200i64 { more = more.filter(u.id.is_not(100 + i)) }
+    same(mut c, "many filters after a join", "${more.all()?.len()}", "3")
     let last = bl.orm.from<Note>().order(n.id.desc()).limit(2).join(n.user_id.filled(), u.id).all()?
     same(mut c, "a limit counts pairs, and not rows without one", list(last.map { p => "${p.first.body}/${p.second.name}" }), "bread/bob milk 100%/ann")
     let later = by_id().limit(2).skip(1).join(n.user_id.filled(), u.id).all()?
@@ -255,6 +266,10 @@ fn json(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (5, '{\"id\": 999999999999999999}', NULL), (6, '{\"id\": 1000000000000000000}', NULL)", [])?
     same(mut c, "whole numbers in json have up to 18 digits", found(i.details.int("id").above(0))?, "5")
     let _ = bl.orm.delete<Item>().filter(i.id.above(4)).run()?
+    let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (5, '{\"x\": 1e400}', NULL), (6, '{\"x\": 1e-400}', NULL), (7, '{\"x\": 1e17}', NULL), (8, '{\"x\": 2.5}', NULL), (9, '{\"x\": 3.0}', NULL), (10, '{\"x\": 0}', NULL)", [])?
+    same(mut c, "numbers of any size in json", found(bl.orm.all_of([i.details.real("x").above(1.0), i.details.real("x").below(1e300)]))?, "7 8 9")
+    same(mut c, "whole numbers in json, however they are written", found(bl.orm.all_of([i.details.int("x").at_least(0), i.id.is_not(6)]))?, "7 9 10")
+    let _ = bl.orm.delete<Item>().filter(i.id.above(4)).run()?
     same(mut c, "json that could not be read again", result(try bl.orm.insert(Measured { id: 1, at: bl.orm.Json { value: Measure { x: 0.0 / 0.0 } } })), "Error.Usage")
     same(mut c, "it is not saved", "${bl.orm.from<Measured>().count()?}", "0")
     let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (4, '{\"color\": 5}', NULL)", [])?
@@ -297,6 +312,7 @@ fn writing(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let _ = bl.orm.update<Note>().set(n.place, std.i64.MAX).filter(n.id.is(1)).run()?
     same(mut c, "a sum that is too large", if (try bl.orm.update<Note>().add(n.place, 1).filter(n.id.is(1)).run()) is .Err(_) { "fails" } else { "works" }, "fails")
     same(mut c, "the number before it stays", "${(bl.orm.from<Note>().filter(n.id.is(1)).first()?).map { move x => x.place } ?? 0}", "${std.i64.MAX}")
+    sums(mut c)?
     same(mut c, "new rows without values", "${(bl.orm.insert_if_new(Number { id: 0 })?).is_some()} ${(bl.orm.insert_all_if_new([Number { id: 0 }, Number { id: 0 }])?).len()}", "true 2")
     same(mut c, "delete returns rows", bodies(bl.orm.delete<Note>().filter(n.id.is(3)).rows()?), "bread")
     same(mut c, "delete counts", "${bl.orm.delete<Note>().everything().run()?}", "3")
@@ -306,6 +322,19 @@ fn writing(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     for i in 0i64..12_000i64 { many.push(Page { site: "b", number: if i == 11_999 { 0 } else { i }, body: "x" }) }
     same(mut c, "all or none", result(try bl.orm.insert_all(many)), "Error.UniqueViolation")
     same(mut c, "none", "${bl.orm.from<Page>().filter(p.site.is("b")).count()?}", "0")
+}
+
+/// A sum that the field cannot hold is refused, and the row stays as it was.
+fn sums(mut c: Checks) needs { sql.Db } fails { sql.Error } {
+    let row = Small { id: 1, a: 255, b: 2_147_483_647, c: -128, d: .None, e: 0, f: 1.5, g: 7 }
+    let _ = bl.orm.insert(row)?
+    let s = Small.c()
+    let u = bl.orm.update<Small>().filter(s.id.is(1))
+    let refused = [try u.clone().add(s.a, 1).run(), try u.clone().add(s.b, 1).run(), try u.clone().add(s.c, -1).run(), try u.clone().add(s.g, std.i64.MAX).run()]
+    for r in refused { same(mut c, "a sum that the field cannot hold", if r is .Err(_) { "fails" } else { "works" }, "fails") }
+    same(mut c, "the row stays", "${bl.orm.from<Small>().first()? == .Some(row)}", "true")
+    let sum = u.add(s.a, 0).add(s.b, -7).add(s.c, 28).add(s.d.filled(), 1).add(s.e, 3).add(s.f, 1.0).add(s.g, -9).rows()?[0].clone()
+    same(mut c, "sums", std.text.show(sum), "Small { id: 1, a: 255, b: 2147483640, c: -100, d: Option.None, e: 3, f: 2.5, g: -2 }")
 }
 
 fn contact(email: str, name: str) -> Contact { Contact { id: 0, team: "t", email: if email == "" { .None } else { .Some(email.clone()) }, name: name.clone(), version: 1 } }

@@ -77,7 +77,9 @@ The derive adds `Note.c()`, which returns the columns for use in queries. It als
 | `Option<T>` | a column without `NOT NULL` | a column without `NOT NULL` |
 | `bl.orm.Json<T>` | `JSONB` | `TEXT` |
 
-`Json<T>` stores any type that implements `std.Json`. In the JSON of your API, it appears as the value itself. A type of your own, such as an enum, can be a column if it implements `sql.ToVal` and `sql.FromVal`.
+`Json<T>` stores any type that implements `std.Json`. In the JSON of your API, it appears as the value itself. A type of your own, such as an enum, can be a column if it implements `sql.ToVal` and `sql.FromVal`. It must not become `NULL`. Use an `Option` for that.
+
+A `u64` above the largest `i64` fails with `sql.Error.Usage`.
 
 Other column types are not supported. A value that the field cannot represent fails with `sql.Error.Decode` when the row is read. A single `insert` or `update` can then already be saved, because the database returns the row after the write.
 
@@ -94,6 +96,16 @@ Use SQL for joins of more than two tables, aggregates and reports. `sql.query_as
 
 PostgreSQL returns `sum` of a `BIGINT` column as `NUMERIC`. To read it as an `i64` on both databases, write `CAST(sum(visits) AS BIGINT)`.
 
+## Errors
+
+The functions fail with `sql.Error`, as SQL does. `Usage` means that the call or the table is wrong, and not the data:
+
+- The table or one of its columns does not exist.
+- An update or delete has no filter, or changes a column twice.
+- The columns of an upsert have no unique constraint, or two of its rows have the same values in them.
+- A JSON column is compared as a whole, or its path contains quotes.
+- A list or a condition is too large for the database.
+
 ## Performance
 
 Statements are prepared once per connection and reused. Compared with the same statement written by hand, on an M4 Pro with a local database:
@@ -102,14 +114,14 @@ Statements are prepared once per connection and reused. Compared with the same s
 |---|---|---|
 | one row | 49 µs instead of 48 | 3.3 µs instead of 1.7 |
 | 50 rows | the same | the same |
-| a sorted join, 50 rows of 20,000 | 92 µs instead of 91 | 36 µs instead of 1,614 |
+| a sorted join, 50 rows of 20,000 | 92 µs instead of 91 | 82 µs instead of 1,614 |
 | `upsert_all` with 1,000 rows | 2.2 ms instead of 24.6 for single statements | 1.4 ms instead of 2.2 |
 
-Blood's SQLite sorts a whole join before it applies `LIMIT`. `bl.orm` writes a left join, and an inner join without `skip` and without conditions on the second table, in a form that avoids this.
+Blood's SQLite sorts a whole join before it applies `LIMIT`. `bl.orm` writes joins with a sort and a limit in a form that avoids this, except for an inner join by a field of a JSON column.
 
 - Create an index for the columns that you filter, sort and join by.
 - With SQLite, declare a numeric key as `INTEGER PRIMARY KEY`. Reading rows in the order of the key is then about 7 times as fast as with `BIGINT PRIMARY KEY`.
-- On SQLite, `one_of` with more than 100 values reads the whole table, and so does every `one_of` in an update or delete without another indexed condition.
+- On SQLite, `one_of` can use an index for up to 100 values in a query. With more values, if they match a large part of the table, and in updates and deletes, it reads the whole table.
 - On SQLite, sorting by an optional column does not use an index.
 - [`bl.db.Watch`](diagnostics) logs slow statements and queries in a loop.
 
@@ -126,7 +138,9 @@ The package does not compare your models with the tables. A model that does not 
 
 - MySQL is not supported, because Blood has no client for it.
 - PostgreSQL sorts text by the language settings of the database, and SQLite by the bytes. The order of text can therefore differ.
-- SQLite has no `NaN` and stores it as `NULL`. PostgreSQL stores it. In a `Json` column, both databases refuse it with `sql.Error.Usage`.
+- SQLite has no `NaN` and stores it as `NULL`. PostgreSQL stores it. JSON has neither `NaN` nor infinity. In a `Json` column, they fail with `sql.Error.Usage`, or become `None` in an `Option`.
+- PostgreSQL stores no text with a zero byte, and fails with `sql.Error.Decode`. This also applies to a search text.
+- The names of tables and columns are quoted. PostgreSQL converts names without quotes to lower case, so use lower case, or quote the names in your migrations too.
 - A statement can have 32,767 values on PostgreSQL, and about 8,000 in one list on SQLite. A longer `one_of` fails with `sql.Error.Usage`, so split long lists.
 - A table is named without its schema, and generic structs cannot be models.
 - A model that is `priv` can only be used in its own file, because its columns are private too.

@@ -6,7 +6,8 @@ pub struct Cond<M> { priv node: Node }
 
 priv enum Node {
     Compare { at: Place, op: str, val: sql.Val }
-    OneOf { at: Place, vals: Vec<sql.Val> }
+    /// `most` is the longest list that SQLite gets as `IN (?, ..)`.
+    OneOf { at: Place, vals: Vec<sql.Val>, most: u64 }
     All { of: Vec<Node> }
     Any { of: Vec<Node> }
     Not { of: Vec<Node> }
@@ -42,7 +43,7 @@ pub fn Col.one_of<M, T: sql.ToVal>(c: Col<M, T>, xs: [T]) -> Cond<M> {
             .Err(why) => return Cond { node: .Broken { why } }
         }
     }
-    Cond { node: .OneOf { at: c.at.clone(), vals } }
+    Cond { node: .OneOf { at: c.at.clone(), vals, most: SHORT } }
 }
 
 /// The text appears somewhere in the column. Upper and lower case differ. It reads every row, so it is for small tables, or
@@ -102,15 +103,25 @@ priv fn push_place(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, at: Plac
         .Postgres => {
             b.lit("(CASE WHEN jsonb_typeof("); push_field(mut b, alias, at)
             b.lit(match at.kind { .Text => ") = 'string'", .Bool => ") = 'boolean'", _ => ") = 'number'" })
-            if at.kind == .Int { b.lit(" AND "); push_field(mut b, alias, at); b.lit("::text SIMILAR TO '-?[0-9]{1,18}'") }
-            b.lit(" THEN "); push_field(mut b, alias, at)
-            b.lit(match at.kind { .Text => " #>> '{}' END)", .Bool => "::boolean END)", .Int => "::bigint END)", _ => "::double precision END)" })
+            if at.kind == .Text || at.kind == .Bool {
+                b.lit(" THEN "); push_field(mut b, alias, at)
+                b.lit(if at.kind == .Text { " #>> '{}' END)" } else { "::boolean END)" })
+                return
+            }
+            // JSON has numbers of any size, and one that does not fit would end the query.
+            b.lit(" THEN CASE WHEN "); push_field(mut b, alias, at)
+            if at.kind == .Int { b.lit("::numeric % 1 = 0 AND abs("); push_field(mut b, alias, at); b.lit("::numeric) < 1e18 THEN "); push_field(mut b, alias, at); b.lit("::bigint END END)"); return }
+            b.lit("::numeric = 0 OR abs("); push_field(mut b, alias, at); b.lit("::numeric) BETWEEN 5e-324 AND 1.7976931348623157e308 THEN "); push_field(mut b, alias, at); b.lit("::double precision END END)")
         }
         .Sqlite => {
             b.lit("(CASE WHEN "); push_json(mut b, "json_type", alias, at)
-            b.lit(match at.kind { .Text => " = 'text'", .Bool => " IN ('true', 'false')", .Int => " = 'integer'", _ => " IN ('integer', 'real')" })
-            // The same 18 digits as on PostgreSQL.
-            if at.kind == .Int { b.lit(" AND "); push_json(mut b, "json_extract", alias, at); b.lit(" BETWEEN -999999999999999999 AND 999999999999999999") }
+            b.lit(match at.kind { .Text => " = 'text'", .Bool => " IN ('true', 'false')", _ => " IN ('integer', 'real')" })
+            if at.kind == .Int {
+                b.lit(" AND "); push_json(mut b, "json_extract", alias, at); b.lit(" BETWEEN -999999999999999999 AND 999999999999999999 AND ")
+                push_json(mut b, "json_extract", alias, at); b.lit(" = CAST("); push_json(mut b, "json_extract", alias, at); b.lit(" AS INTEGER) THEN CAST(")
+                push_json(mut b, "json_extract", alias, at); b.lit(" AS INTEGER) END)")
+                return
+            }
             b.lit(" THEN "); push_json(mut b, "json_extract", alias, at); b.lit(" END)")
         }
         _ => b.record_error(.Usage)
@@ -150,7 +161,7 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
             b.push_val(val.clone())
             if or_none { b.lit(")") }
         }
-        .OneOf { at, vals } => {
+        .OneOf { at, vals, most } => {
             // `IN` never finds a missing value.
             let there: Vec<sql.Val> = []
             for v in vals { if !v.is_null() { there.push(v.clone()) } }
@@ -163,9 +174,9 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
                 push_place(mut b, d, alias, at); b.lit(" = "); b.push_val(there[0].clone())
             } else if !there.is_empty() {
                 push_place(mut b, d, alias, at)
-                // Blood's SQLite uses an index for a list, but without one it compares each row with every value. A subquery
-                // always reads the whole table, and looks each row up.
-                if d is .Sqlite && there.len() > LISTED { b.lit(" IN ("); push_values(mut b, there); b.lit(")") } else { b.lit(" IN "); b.push_query(sql.list(there)) }
+                // Without an index, Blood's SQLite compares each row with every value of a list. A subquery always reads the whole
+                // table, and looks each row up.
+                if d is .Sqlite && there.len() > most { b.lit(" IN ("); push_values(mut b, there); b.lit(")") } else { b.lit(" IN "); b.push_query(sql.list(there)) }
             }
             b.lit(")")
         }
@@ -205,8 +216,10 @@ priv fn push_nodes(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec
 /// SQLite refuses one that is too deep.
 priv const WIDEST: u64 = 16
 
-/// The longest list that SQLite gets as `IN (?, ..)`.
+/// How long a list can be on SQLite where it uses an index for it, which is only in a `SELECT` from one table.
 priv const LISTED: u64 = 100
+/// And everywhere else.
+priv const SHORT: u64 = 16
 
 priv fn push_values(mut b: sql.QueryBuilder, vals: Vec<sql.Val>) {
     b.lit("VALUES ")
@@ -216,7 +229,7 @@ priv fn push_values(mut b: sql.QueryBuilder, vals: Vec<sql.Val>) {
 /// Writes the table with its filters: ` FROM .. WHERE ..`.
 priv fn push_from(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, table: str, filter: Vec<Node>) {
     b.lit(" FROM "); push_table(mut b, alias, table)
-    push_where(mut b, d, alias, filter)
+    push_where(mut b, d, alias, filter.map { n => match n { .OneOf { at, vals, .. } => .OneOf { at: at.clone(), vals: vals.clone(), most: LISTED }, _ => n.clone() } })
 }
 
 priv fn push_table(mut b: sql.QueryBuilder, alias: str, table: str) {

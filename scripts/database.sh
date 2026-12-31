@@ -20,7 +20,7 @@ fail() { echo "FAILED: $1"; cat "$tmp"/*.out; tail -20 "$tmp/server.log"; exit 1
 timeout_() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 longest() { sed -n 's/^longest: //p' "$1"; }
 
-"$bin/initdb" -D "$tmp/data" -U postgres -A trust >/dev/null
+"$bin/initdb" -D "$tmp/data" -U postgres -A trust --locale=C --encoding=UTF8 >/dev/null
 printf "port = %s\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\nfsync = off\n" "$port" >> "$tmp/data/postgresql.conf"
 server start
 

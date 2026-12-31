@@ -1,7 +1,7 @@
 /// `@derive(bl.orm.Model)`, which runs in the compiler.
 namespace bl.orm
 
-@budget(max_steps: 500000)
+@budget(max_steps: 2000000)
 pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {
     try { model_plan(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
 }

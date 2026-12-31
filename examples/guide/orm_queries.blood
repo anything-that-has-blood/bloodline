@@ -85,6 +85,17 @@ fn page(after: i64) -> Vec<Note> needs { sql.Db } fails { sql.Error } {
 }
 // docs: end
 
+// docs: orm-pages-by
+/// The notes after `last`, with the most stars first.
+fn page_by_stars(last: Note) -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    let n = Note.c()
+    bl.orm.from<Note>()
+        .filter(n.stars.at_most(last.stars))
+        .filter(bl.orm.any_of([n.stars.below(last.stars), bl.orm.all_of([n.stars.is(last.stars), n.id.below(last.id)])]))
+        .order(n.stars.desc()).order(n.id.desc()).limit(50).all()?
+}
+// docs: end
+
 // docs: orm-join
 fn with_authors() -> Vec<str> needs { sql.Db } fails { sql.Error } {
     let n = Note.c()
@@ -145,6 +156,7 @@ test "the queries of the documentation" {
         assert important()?.map { n => n.id } == [1]
         assert search(.None, .None)?.len() == 2 && search(.Some("shop"), .Some(4))?.is_empty()
         assert page(1)?.map { n => n.id } == [2]
+        assert page_by_stars(find(1)? ?? fail sql.Error.NotFound)?.map { n => n.id } == [2]
         assert with_authors()? == ["milk by ann", "bread by ann"]
         assert users_without_notes()? == ["bob"]
         assert notes_of(bl.orm.from<User>().order(User.c().id.asc()).all()?)?.map { x => x.len() } == [2, 0]
