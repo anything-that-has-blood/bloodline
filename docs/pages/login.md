@@ -42,7 +42,7 @@ Create the configuration, the provider client and the tables in `main`:
 
 - `bl.auth.config` validates the configuration. A missing secret or an invalid URL stops the application at startup.
 - `bl.auth.Providers.Live(4)` limits the calls to providers that run at the same time. Keep the number below `threads`, so that a provider that stops responding cannot occupy all of them. Logins over the limit receive a `503` immediately.
-- [`bl.auth.migrations()`](migrations#owners) creates the tables `bl_auth_users`, `bl_auth_identities`, `bl_auth_sessions` and `bl_auth_attempts`.
+- [`bl.auth.migrations()`](migrations#owners) creates the tables `bl_auth_users`, `bl_auth_identities`, `bl_auth_sessions`, `bl_auth_attempts` and `bl_auth_tokens`.
 
 The complete application is in `examples/login`. To run it, put the credentials of at least one provider into `.env` and start it with `blood run login.main`.
 
@@ -103,6 +103,8 @@ GITHUB_CLIENT_SECRET=...
 `GET /auth/login`, `GET /auth/<provider>` and `POST /auth/connect/<provider>` accept a parameter `return_to` with the path to open afterwards, in the query or, for `connect`, also as a form field. Anything other than a path of this application is replaced with `/`.
 
 The `POST` routes require the [CSRF token](sessions#csrf-protection) of the session, either in the header `x-csrf-token` or in a form field named `csrf_token`. Other paths under `/auth/` are passed on to your application.
+
+Every login that is started is stored in the database until it expires. Use [`bl.ratelimit`](ratelimit) to limit how often a client can request `/auth/<provider>`.
 
 ## The Current User
 

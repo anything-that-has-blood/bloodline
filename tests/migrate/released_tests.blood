@@ -4,6 +4,7 @@ namespace migratetrial
 // Never change a line. Only add one for each new migration.
 priv const RELEASED: str = "bl_auth 1 both 9ed55a4147bc550912a4e7b79751b06dfa18bd49a7dffc16b91dab52d7f36076
 bl_auth 2 both f3c371fed423be88008690c5adc4cbc066c5778b188f04d76ea338784e183ae2
+bl_auth 3 both 06b4a7e461d4c6bc65c4c0fa440bcb3912d076e795efc97e532d00310a856a48
 bl_jobs 1 both 4300d9fa6dc4d39576976ac9255c686fe38d2054febdd3fca3f5dbff81b059d2
 bl_jobs 2 both c8aa8f8c7ce1ea941b65172873db26033c0cb0b92c5b1861b5903527af150a13
 bl_idempotency 1 both 142800853887799f72b062671c5df350a063a072faf29d8214ebeb3917288038

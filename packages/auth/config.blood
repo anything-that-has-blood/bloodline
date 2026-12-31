@@ -122,7 +122,7 @@ priv fn is_origin(url: str) -> bool {
     let host = url[if secure { 8 } else { 7 }..]
     if host == "" { return false }
     for b in std.bytes.of_str(host) {
-        let ok = (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 58 // a-z 0-9 - . :
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == ':'
         if !ok { return false }
     }
     if secure { return true }
@@ -134,7 +134,7 @@ priv fn is_origin(url: str) -> bool {
 priv fn is_name(name: str) -> bool {
     if name == "" || name.len() > 40 { return false }
     for b in std.bytes.of_str(name) {
-        if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45) { return false } // a-z 0-9 -
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
     }
     true
 }

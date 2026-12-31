@@ -54,6 +54,7 @@ pub fn migrations() -> bl.db.Migrations {
                 up: .Both("CREATE TABLE bl_auth_users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, picture TEXT NOT NULL, role TEXT NOT NULL, created_s BIGINT NOT NULL); CREATE INDEX bl_auth_users_email ON bl_auth_users (email); CREATE TABLE bl_auth_identities (provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES bl_auth_users (id), email TEXT NOT NULL, created_s BIGINT NOT NULL, PRIMARY KEY (provider, subject), UNIQUE (user_id, provider)); CREATE TABLE bl_auth_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES bl_auth_users (id), agent TEXT NOT NULL, created_s BIGINT NOT NULL, seen_s BIGINT NOT NULL, expires_s BIGINT NOT NULL); CREATE INDEX bl_auth_sessions_user ON bl_auth_sessions (user_id); CREATE INDEX bl_auth_sessions_expires ON bl_auth_sessions (expires_s); CREATE TABLE bl_auth_attempts (id TEXT PRIMARY KEY, provider TEXT NOT NULL, return_to TEXT NOT NULL, user_id TEXT NOT NULL, expires_s BIGINT NOT NULL); CREATE INDEX bl_auth_attempts_expires ON bl_auth_attempts (expires_s)")
             }
             bl.db.Migration { version: 2, name: "tokens for programs", up: .Both(TOKENS) }
+            bl.db.Migration { version: 3, name: "email addresses in lower case", up: .Both("UPDATE bl_auth_users SET email = lower(email); UPDATE bl_auth_identities SET email = lower(email)") }
         ]
     }
 }
@@ -72,7 +73,7 @@ priv fn secret() -> str needs { std.sys.Random } fails { bl.Fail } {
 priv fn is_secret(text: str) -> bool {
     if text.len() != 43 { return false }
     for b in std.bytes.of_str(text) {
-        let ok = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 45 || b == 95
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
         if !ok { return false }
     }
     true
@@ -80,6 +81,13 @@ priv fn is_secret(text: str) -> bool {
 
 /// Only this reaches the database, so that a copy of it logs nobody in.
 priv fn hash(secret: str) -> str { std.enc.hex_32(std.crypto.sha256(secret)) }
+
+/// The shape of `hash()`. PostgreSQL refuses a text with the byte 0, so an id from a request is checked first.
+priv fn is_hash(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for b in std.bytes.of_str(text) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false } }
+    true
+}
 
 priv fn db_failure(e: sql.Error) -> bl.Fail {
     if e is .Connection | .Timeout | .Busy { .ServiceUnavailable } else { .Internal }
@@ -282,6 +290,7 @@ pub fn this_device(req: bl.Req) -> Option<str> {
 
 /// Logs a user out in one browser. The user's id is needed so that nobody can end the session of another.
 pub fn log_out(user_id: str, device_id: str) needs { sql.Db } fails { bl.Fail } {
+    if !is_hash(device_id) { fail .NotFound }
     let s = Session.c()
     let ended = bl.orm.delete<Session>().filter(s.user_id.is(user_id)).filter(s.id.is(device_id)).run() catch { e => fail db_failure(e) }
     if ended == 0 { fail .NotFound }

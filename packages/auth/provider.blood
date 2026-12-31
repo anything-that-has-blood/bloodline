@@ -44,7 +44,9 @@ priv fn authorize_address(p: Provider, callback: str, key: str) -> str {
         pairs.push(("nonce", derived(key, "nonce")))
         if domain != "" { pairs.push(("hd", domain.clone())) }
     }
-    "${p.authorize_url}?${query(pairs)}"
+    // The address of some providers has a query already.
+    let mark = if p.authorize_url.contains("?") { "&" } else { "?" }
+    "${p.authorize_url}$mark${query(pairs)}"
 }
 
 /// Whether the provider sent this state back for the login with this key.
@@ -176,7 +178,7 @@ priv fn check_claims(p: Provider, issuers: Vec<str>, domain: str, claims: [u8], 
         bl.Log.line("bl.auth: ${p.name}: an account outside of $domain")
         fail .Forbidden
     }
-    let email = if is_true(claims, "email_verified") { text_at(claims, "email") } else { "" }
+    let email = if is_true(claims, "email_verified") { std.text.lower(text_at(claims, "email")) } else { "" }
     Person { provider: p.name.clone(), subject, name: text_at(claims, "name"), email, picture: text_at(claims, "picture") }
 }
 
@@ -187,7 +189,7 @@ priv fn github_person(who: [u8], mails: [u8]) -> Option<Person> {
     let id: Option<u64> = try { std.json.Cursor.new(who).field("id")?.as_u64()? }
     let email = ""
     let all = std.json.decode_bytes<Vec<Address>>(mails) ?? return .None
-    for one in all { if one.primary && one.verified { email = one.email.clone() } }
+    for one in all { if one.primary && one.verified { email = std.text.lower(one.email) } }
     // Many people have not set a name.
     let name = text_at(who, "name")
     if name == "" { name = text_at(who, "login") }

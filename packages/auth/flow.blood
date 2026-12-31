@@ -147,7 +147,11 @@ priv fn finish_connect(config: Config, p: Provider, req: bl.Req, a: Attempt, per
 priv fn logout(config: Config, req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
     let me = require_user(req)?
     require_token(req)?
-    if req.query("everywhere") is .Some(_) { log_out_everywhere(me.id)? } else { log_out(me.id, this_device(req) ?? "") ?? () }
+    if req.query("everywhere") is .Some(_) { log_out_everywhere(me.id)? } else {
+        // Without a session of this device, it is logged out already.
+        let ended = try log_out(me.id, this_device(req) ?? "")
+        if ended is .Err(e) && !(e is .NotFound) { fail e }
+    }
     // A script gets an empty answer, and a form gets the next page.
     let resp = if req.header("x-csrf-token") is .Some(_) { bl.Resp.empty(204) } else { redirect("${config.url}/") }
     set_cookie(resp, config, session_cookie(config), "", 0)

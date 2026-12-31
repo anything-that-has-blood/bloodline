@@ -120,7 +120,7 @@ priv fn redirect(to: str) -> bl.Resp { bl.Resp.empty(303).with_header("location"
 /// as the address of another server, and drop tabs and line breaks before they look.
 priv fn local_path(path: str) -> str {
     if !path.starts_with("/") || path.starts_with("//") || path.len() > 2_000 { return "/" }
-    for b in std.bytes.of_str(path) { if b <= 32 || b == 92 || b >= 127 { return "/" } }
+    for b in std.bytes.of_str(path) { if b <= ' ' || b == '\\' || b >= 127 { return "/" } }
     path.clone()
 }
 

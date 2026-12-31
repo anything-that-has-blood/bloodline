@@ -220,3 +220,41 @@ test "calls to providers over the limit are refused at once" {
         }
     }
 }
+
+test "a logout that the database refuses is not reported as done" {
+    provide { World, bl.Log.Off, bl.auth.SignUp.Anyone, bl.auth.Live(settings()?), App } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        let b = Browser {}
+        assert b.log_in("google", ADA).status == 303
+        let _ = sql.exec("CREATE TRIGGER keep BEFORE DELETE ON bl_auth_sessions BEGIN SELECT RAISE(ABORT, 'no'); END", [])?
+        assert b.post("/auth/logout").status == 500
+    }
+}
+
+test "the address of a provider may already have a query" {
+    let at = bl.auth.Oidc { name: "acme", label: "Acme", issuer: "https://a.example", authorize_url: "https://a.example/authorize?p=signin", token_url: "https://a.example/token" }
+    let config = bl.auth.config("https://app.example.com", [bl.auth.oidc(at, "id", std.Redacted.new("secret"))])?
+    provide { std.sys.Random.Live } {
+        let url = bl.auth.login_url(config, bl.auth.begin(config, "acme", "/with/acme")?)?
+        assert url.starts_with("https://a.example/authorize?p=signin&client_id=id&")
+    }
+}
+
+test "capital letters do not make another account" {
+    provide { World, bl.Log.Off, bl.auth.SignUp.Anyone, bl.auth.Live(settings()?), App } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        let a = Browser {}
+        assert a.log_in("google", ADA).status == 303
+        let b = Browser {}
+        assert b.log_in("github", "sub=5&email=Ada@Example.com").status == 409
+    }
+}
+
+test "a byte 0 in a name or an id is refused before the database" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        assert (try bl.auth.create_token("ann", "a\0b", ["read"], 1)) is .Err(e) && e.to_resp().status == 422
+        // Without the tables, a statement would fail with another error.
+        assert (try bl.auth.revoke_token("ann", "a\0b")) is .Err(.NotFound)
+        assert (try bl.auth.log_out("ann", "a\0b")) is .Err(.NotFound)
+    }
+}

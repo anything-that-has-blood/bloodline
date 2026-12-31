@@ -48,6 +48,7 @@ priv fn delete_tokens(user_id: str) -> u64 needs { sql.Db } fails { sql.Error } 
 /// token cannot make others.
 pub fn create_token(user_id: str, name: str, scopes: [str], days: i64) -> NewToken needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
     if name.trim() == "" || name.len() > 100 { fail bl.invalid("name", "must have 1 to 100 bytes") }
+    if name.contains("\0") { fail bl.invalid("name", "must not contain the byte 0") }
     if days < 1 || days > LONGEST_DAYS { fail bl.invalid("days", "must be 1 to $LONGEST_DAYS") }
     if scopes.len() == 0 { fail bl.invalid("scopes", "must have at least one") }
     for scope in scopes { if !is_scope(scope) { fail bl.invalid("scopes", "must be letters, digits and . : _ -") } }
@@ -55,6 +56,9 @@ pub fn create_token(user_id: str, name: str, scopes: [str], days: i64) -> NewTok
     let id = hash(key)
     let now = now_s()
     let row = Token { id: id.clone(), user_id: user_id.clone(), name: name.trim(), scopes: std.text.join(std.slice.to_vec(scopes), " "), created_s: now, seen_s: 0, expires_s: now + days * DAY_S }
+    // Nobody sees those that have ended, and without this they would stay for ever.
+    let t = Token.c()
+    let _ = bl.orm.delete<Token>().filter(t.user_id.is(user_id)).filter(t.expires_s.at_most(now)).run() catch { e => fail db_failure(e) }
     let _ = bl.orm.insert(row) catch { e => fail db_failure(e) }
     NewToken { id, token: "$TOKEN_PREFIX$key" }
 }
@@ -68,6 +72,7 @@ pub fn tokens(user_id: str) -> Vec<ApiToken> needs { sql.Db, std.sys.Clock } fai
 
 /// Ends a token. The user's id is needed so that nobody can end the token of another.
 pub fn revoke_token(user_id: str, id: str) needs { sql.Db } fails { bl.Fail } {
+    if !is_hash(id) { fail .NotFound }
     let t = Token.c()
     let ended = bl.orm.delete<Token>().filter(t.user_id.is(user_id)).filter(t.id.is(id)).run() catch { e => fail db_failure(e) }
     if ended == 0 { fail .NotFound }

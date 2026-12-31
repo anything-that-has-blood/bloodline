@@ -53,6 +53,8 @@ pub fn api_tokens() needs { bl.Web, bl.auth.Auth, sql.Db, std.sys.Clock, std.sys
     assert status_of(try bl.auth.require_scope(with_token(made.token), "tasks:read")) == 401
     assert bl.auth.tokens(ada.id)?.is_empty()
     let second = bl.auth.create_token(ada.id, "second", ["a"], 1)?
+    // A new token removes those that have ended.
+    assert sql.query_one<Count>("SELECT count(*) AS n FROM bl_auth_tokens WHERE user_id = ?", [sql.text(ada.id)])?.n == 1
     bl.auth.revoke_token(ada.id, second.id)?
     assert status_of(try bl.auth.require_scope(with_token(second.token), "a")) == 401
 
