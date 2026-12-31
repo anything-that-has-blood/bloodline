@@ -2,7 +2,7 @@
 
 Read at version 0.20.0 (Blood 0.0.26). log, later and supervisor are not covered here.
 
-## packages/core/package.blood 45aeba4f23
+## packages/core/package.blood 4459b9a84c
 Manifest of package `bl`, which depends on nothing outside the standard library.
 - Tests and `bench.blood` are in their own batch, so they are not part of the package.
 

@@ -2,7 +2,7 @@
 Package {
     name: "authtrial"
     entry: "authtrial.main"
-    version: "0.20.0"
+    version: "0.21.0"
     deps: [
         Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.orm", source: .Path { path: "../../packages/orm" }, caps: [.Clock] }

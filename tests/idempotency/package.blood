@@ -2,7 +2,7 @@
 Package {
     name: "oncetrial"
     entry: "oncetrial.main"
-    version: "0.20.0"
+    version: "0.21.0"
     deps: [
         Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.idempotency", source: .Path { path: "../../packages/idempotency" }, caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }

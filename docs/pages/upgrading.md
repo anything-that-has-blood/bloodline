@@ -1,6 +1,18 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.20 to 0.21
+
+Change `tag` to `"v0.21.0"` for all Bloodline packages, and run `blood pkg lock`.
+
+- [`bl.auth`](login) has a new migration, which converts the stored email addresses to lower case. Run your [migrations](migrations) before you start the new version. If you compare these addresses with a table of your own, use lower case there too.
+- [`Update.add`](orm-writes#updating-rows) only compiles for columns with numbers. For an optional column, write `add(c.visits.filled(), 1)`. It fails if the field cannot hold the sum.
+- An [update or delete](orm-writes#deleting-rows) of `bl.orm` whose conditions are true whatever a row contains needs `everything()`. An update that changes a column twice fails with `sql.Error.Usage`.
+- [`children`](orm-queries) fails with `sql.Error.Usage` for a row whose id is not in the list. Before, it left the row out.
+- An `Option` field cannot be the primary key of a [model](orm#defining-models), and a generic struct cannot be a model. Neither compiles any more.
+- `bl.Sessions.save` can fail with `Unauthorized`. In a [session store of your own](sessions#session-stores), fail in the same way if the session no longer exists.
+- [`bl.server.typescript`](typescript) takes the types of path parameters from the service, so the types in the generated client can change. It fails for operations that require a query parameter or have a wildcard in their path. Call these with your own client.
+
 ## From 0.19 to 0.20
 
 Change `tag` to `"v0.20.0"` for all Bloodline packages, and run `blood pkg lock`. The tables stay the same.

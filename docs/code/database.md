@@ -51,7 +51,7 @@ Inserts, upserts, `save`, `update`, `delete`, and the hooks around them.
 - `add` takes only types with `Number`, which has the range of the field as SQL. The statement fails on purpose if the sum is outside, because a saved sum that does not fit makes the row unreadable.
 - `perform` calls the hooks after each statement, once for each returned row, and sends their statements as one batch. Used by `bl.auth`. Covered by `writing`, `conflicts` and `hooks` in `tests/orm/suite.blood`.
 
-## packages/orm/package.blood c7b40d156c
+## packages/orm/package.blood eea1bc627e
 The package `bl.orm`, which depends only on `sql`.
 
 ## packages/db/migrate.blood e5e718c16f
@@ -100,7 +100,7 @@ Logs slow statements, long transactions, many statements, and transactions that 
 - Only the first of several open transactions is timed. After a failed commit it still counts as open, until the rollback.
 - Covered by `tests/db/watch_tests.blood`.
 
-## packages/db/package.blood 64e156493b
+## packages/db/package.blood 1cfa1089c4
 The package `bl.db`.
 
 ## packages/migrate/folder.blood 4f6140ed50
@@ -119,5 +119,5 @@ The command `migrate` of an application.
 - Prints the difference of `info` before and after, also after a failure, because work without a transaction stays.
 - Covered by `tests/migrate/command_tests.blood` and `scripts/database.sh`.
 
-## packages/migrate/package.blood 5f1c0e2dbc
+## packages/migrate/package.blood 7892120917
 The package `bl.migrate`, which depends on `bl.db` and `sql`.

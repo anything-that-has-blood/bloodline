@@ -14,7 +14,7 @@ Dep {
     name: "bl.cache"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.20.0"
+        tag: "v0.21.0"
         path: "packages/cache"
     }
     caps: [.Clock, .Random]
