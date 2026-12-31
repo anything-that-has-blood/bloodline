@@ -45,3 +45,8 @@ test "a report without benchmarks is an error" {
     let accepted: Option<Map<str, Best>> = try results(["{}"])
     assert accepted is .None
 }
+
+test "the version of Blood comes from the workspace" {
+    assert toolchain("Workspace {\n    members: [\"a\"]\n    toolchain: \"0.0.28\"\n}\n") == "0.0.28"
+    assert toolchain("Workspace {}") == ""
+}

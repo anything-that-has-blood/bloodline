@@ -114,9 +114,17 @@ fn compare(before: Map<str, Best>, after: Map<str, Best>, old: Map<str, str>, ne
     (table, problems)
 }
 
-priv fn check(commit: str, base: str) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.json.Bad, std.sys.IoError, std.Malformed } {
+/// The version of Blood that a workspace is built with.
+fn toolchain(workspace: str) -> str {
+    for line in workspace.lines() { if line.trim().starts_with("toolchain:") { return line.split("\"").get_cloned(1) ?? "" } }
+    ""
+}
+
+priv fn check(commit: str, base: str) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Failed, std.json.Bad, std.sys.IoError, std.Malformed } {
     let _ = output(".", ["git", "archive", "-o", "$base/base.tar", commit.clone()])?
     let _ = output(base, ["tar", "-xf", "base.tar"])?
+    let (was, now) = (toolchain(std.sys.Fs.read_text("$base/workspace.blood")?), toolchain(std.sys.Fs.read_text("workspace.blood")?))
+    if was != now && std.sys.Env.var("CI") is .Some(_) { return ("not compared: $was and $now of Blood, and only one of them is installed here\n", []) }
     for folder in [base.clone(), "."] { let _ = output(folder, ["blood", "pkg", "fetch"])? }
     let before: Map<str, Best> = Map.new()
     let after: Map<str, Best> = Map.new()

@@ -90,8 +90,9 @@ Fills `docs/theme/home.html` with samples and drawings.
 - `DRAW_MS` and the classes `t0` to `t17` must match `home.css`: no style attributes, because the content security policy forbids them.
 - The numbers in `bars` repeat the table in `docs/pages/workers.md`. Covered by `home_tests.blood`.
 
-## tools/speed/main.blood 1960f41123
+## tools/speed/main.blood 20322f5b3a
 `speed <commit>`: compares benchmarks of the checkout with another commit; fails at more allocations or over 10% more time.
+- In CI, two versions of Blood are not compared, because only one is installed there.
 - Takes the best of three alternating rounds. A benchmark whose own code changed is not compared.
 - Covered by `main_tests.blood`.
 
