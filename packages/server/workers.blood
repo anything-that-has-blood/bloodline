@@ -46,14 +46,14 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
     // not have it blocked would end the process instead of letting it drain.
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
-    provide { http.SseHub.None, http.PipeLane.None, WorkerAdapter(workers.queue_timeout_ms, workers.max_response, timeouts(workers, limits)) } {
+    let timed = timeouts(workers, limits)
+    provide { http.SseHub.None, http.PipeLane.None, WorkerAdapter(workers.queue_timeout_ms, workers.max_response, timed.clone()) } {
         let most = http.WorkerPool.max_workers()
         if workers.threads > most { fail std.sys.io(.Invalid, "${workers.threads} worker threads, but this machine allows $most") }
-        let config = http.WorkerConfig { workers: workers.threads, offload: http.OffloadOptions { max_in_flight: workers.max_in_flight }, max_response_bytes: workers.max_response + HEAD_ROOM }
+        let config = http.WorkerConfig { workers: workers.threads, offload: http.OffloadOptions { max_in_flight: workers.max_in_flight }, max_response_bytes: std.u64.saturating_add(workers.max_response, HEAD_ROOM) }
         let pool = http.WorkerPool.new(config) ?? fail std.sys.io(.Invalid, "worker threads")
         defer pool.release()
         let place = process()
-        let timed = timeouts(workers, limits)
         let tick: Option<u64> = if timed.any({ ms => ms > 0 }) { .Some(std.num.min(tick_for(readiness, place) ?? TIMEOUT_TICK_MS, TIMEOUT_TICK_MS)) } else { tick_for(readiness, place) }
         let (server, handle) = bind(address, port, limits, 5_000, tick, place)?
         defer handle.release()
@@ -152,11 +152,11 @@ priv layer WorkerAdapter(queue_timeout_ms: u64, max_response: u64, timeouts: Vec
 }
 
 priv fn work(req: http.Request, max_response: u64) -> http.Response needs { Worker, bl.Log } {
-    let resp = if read_request(req) is .Some(whole) { Worker.respond(whole) } else { bl.secure_headers(read_head(req)) { _ => bl.Fail.BadRequest.to_resp() } }
+    let resp = if read_request(req) is .Some(whole) { Worker.respond(whole) } else { refuse_unread(read_head(req), .BadRequest) }
     let size = std.num.max(resp.data.len(), resp.body.len())
     if size > max_response {
         bl.Log.error("response too large: ${method_name(req.method())} ${std.text.from_utf8_lossy(req.path())}: $size bytes, max_response is $max_response")
-        return write_response(bl.Fail.Internal.to_resp())
+        return write_response(bl.secure_headers(read_head(req)) { _ => bl.Fail.Internal.to_resp() })
     }
     if resp.topic == "" && resp.later == "" { write_response(resp) } else { http.Response.empty(501) }
 }

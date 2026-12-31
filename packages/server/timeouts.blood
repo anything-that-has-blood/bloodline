@@ -36,14 +36,15 @@ priv layer TimedLane(timeouts: Vec<u64>): http.WorkerLane needs { http.SseHub, h
     fn in_flight() -> u64 { http.WorkerLane.in_flight() }
 
     fn try_submit(reactor_id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        // `http` counts from the head of the request, so a slow upload would look like a wait for a thread.
+        let meta = http.RequestMeta { start_ns: std.sys.Clock.now(), ..meta }
         if std.sync.Mutex.with<Timed, bool>(state, { mut t => t.pending.contains(conn.raw()) }) {
             let running = http.WorkerLane.in_flight()
             return .Err((http.Overloaded { in_flight: running, max_in_flight: running, retry_after_secs: .Some(1) }, move req))
         }
         let after_ms = timeout_of(meta.route_id, timeouts)
         if after_ms == 0 { return http.WorkerLane.try_submit(reactor_id, conn, meta, move req, move body) }
-        let head = read_head(req)
-        let one = Pending { conn, asked: "${head.method} ${head.path}", due_ns: due_ns(meta, after_ms), after_ms, answered: false }
+        let one = Pending { conn, asked: "${method_name(req.method())} ${std.text.from_utf8_lossy(req.path())}", due_ns: due_ns(meta, after_ms), after_ms, answered: false }
         let sent = http.WorkerLane.try_submit(reactor_id, conn, meta, move req, move body)
         if sent is .Ok(_) { std.sync.Mutex.with<Timed, ()>(state, { mut t => t.start(one) }) }
         sent

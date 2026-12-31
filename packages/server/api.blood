@@ -38,16 +38,29 @@ pub fn refuse(failure: bl.Fail) -> http.Answered {
 
 /// The TypeScript client for an annotated service, from the same definition that serves it:
 /// `bl.server.typescript("Tasks", TasksApi.Http.contract())`.
+///
+/// Fails for an operation that needs a query parameter, which its hook could not send, and for one with a wildcard path.
 pub fn typescript(service: str, contract: http.ApiContract) -> str fails { bl.tsgen.Error } {
     let ops: Vec<bl.tsgen.Op> = []
     for endpoint in contract.endpoints {
-        ops.push(bl.tsgen.Op {
-            method: method_name(endpoint.method).clone()
-            name: endpoint.operation.clone()
-            path: endpoint.path.clone()
-        })
+        let method = method_name(endpoint.method).clone()
+        let subject = "operation \"${endpoint.operation}\" ($method ${endpoint.path})"
+        let texts: Vec<str> = []
+        for param in endpoint.params {
+            if param.wildcard { fail bl.tsgen.Error { subject, reason: "the parameter \"${param.wire_name}\" is a wildcard" } }
+            if param.location is .Query && param.required { fail bl.tsgen.Error { subject, reason: "it needs the query parameter \"${param.wire_name}\", which a hook does not send" } }
+            if param.location is .Path && !is_number(param.type_name) { texts.push(param.wire_name.clone()) }
+        }
+        ops.push(bl.tsgen.Op { method, name: endpoint.operation.clone(), path: endpoint.path.clone(), texts })
     }
     bl.tsgen.client(service, ops)?
+}
+
+priv const NUMBERS: [str; 11] = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16", "f32", "f64"]
+
+priv fn is_number(type_name: str) -> bool {
+    for name in NUMBERS { if name == type_name { return true } }
+    false
 }
 
 /// The request as HTTP/1.1 text. The body is already whole, so the headers that described how it

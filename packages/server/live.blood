@@ -51,7 +51,7 @@ priv layer LiveAdapter(limits: Limits, ready: Option<str>): http.Exchange needs 
         // A path that no pattern matches, such as one with a `..` segment, has only the largest limit of all routes.
         let resp = if meta.route_id == http.NO_ROUTE && req.body_bytes().len() > limits.body { refuse_unread(read_head(req), .PayloadTooLarge) } else { respond(req) }
         if resp.topic == "" && resp.later == "" { return http.Outcome.Reply(write_response(resp)) }
-        if bodiless { return http.Outcome.Reply(http.Response.empty(resp.status)) }
+        if bodiless { return http.Outcome.Reply(write_response(bl.Resp { topic: "", later: "", ..resp })) }
         if resp.later != "" {
             let number = std.num.parse_u64(resp.later) ?? return http.Outcome.Reply(http.Response.empty(500))
             return http.Outcome.Pull { head: with_headers(http.ResponseHead.new(resp.status), resp), flight: http.FlightId.new(number) }

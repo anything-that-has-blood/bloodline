@@ -64,3 +64,13 @@ test "SIGINT, a second signal and the end of the delay stop the server" {
         assert leave(signals, 3_000, .None) == .Stop
     }
 }
+
+test "a delay without an end does not stop the server" {
+    provide { std.sys.Signals.Test, std.sys.Clock.Test, std.sys.Poll.Live, LeavingCell } {
+        let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+        defer { std.sys.SignalWatcher.close(move signals) ?? () }
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        std.sys.Signals.Test.inject(.Term)
+        assert leave(signals, std.u64.MAX, .None) == .Continue
+    }
+}

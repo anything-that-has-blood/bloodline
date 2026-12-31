@@ -35,7 +35,7 @@ process 2 ended after 48210 ms: a trap. It starts again in 0 ms.
 
 ### Failing at Startup
 
-Restarting does not fix a missing setting or an unreachable database. Until the server has accepted its first connection, the supervisor treats an exit as final: it stops the other processes and exits with the same status, so your service manager can report the failure. Traps and fatal signals are retried, and become final after three in a row.
+Restarting does not fix a missing setting or an unreachable database. Until the server has accepted its first connection, the supervisor treats an exit as final: it stops the other processes and exits with the same status, so your service manager can report the failure. Traps and fatal signals are retried, and become final after three in a row, no matter how long each attempt took.
 
 ## Graceful Shutdown
 
@@ -59,5 +59,6 @@ Without `processes`, the index is always `0`, so the same code works in developm
 
 - Processes do not share memory. A connection pool exists once per process, so divide the [connection limit](database#connection-limits) of your database by the number of processes.
 - With `bl.server.Sender`, `bl.Live.send` only reaches clients that are connected to the same process. Use [`bl.bus`](bus) for [live updates](live) across all of them.
+- Environment variables that are not valid UTF-8 are not passed on to the server processes.
 - Standard input belongs to the supervisor and cannot be read in a server process.
 - Nothing restarts the supervisor. Run it under systemd, launchd or a container runtime.

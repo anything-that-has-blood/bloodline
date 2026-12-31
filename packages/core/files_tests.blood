@@ -84,7 +84,7 @@ test "a range past the end is a 416 that gives the size" {
 test "a range that makes no sense is ignored" {
     provide { std.sys.MemFs } {
         seed_assets()?
-        for range in ["wat", "bytes=", "bytes=5-2", "bytes=a-b", "bytes=0-1,3-4", "bytes=99999999999999999999-"] {
+        for range in ["wat", "bytes=", "bytes=5-2", "bytes=a-b", "bytes=0-1,3-4", "bytes=+0-+3", "bytes=-+2", "bytes=99999999999999999999-"] {
             assert fetch("digits.txt", "range", range).status == 200
         }
     }

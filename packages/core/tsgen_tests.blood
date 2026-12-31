@@ -58,7 +58,7 @@ test "a QUERY is a query with its body in the key" {
 test "nested paths keep each parameter in the key and the url" {
     let path = "/users/{user_id}/posts/{slug}"
     assert key(parts(path)) == "\"users\", user_id, \"posts\", slug"
-    assert params(path) == "user_id: number, slug: string"
+    assert params(Op { method: "GET", name: "get", path: path.clone() }) == "user_id: number, slug: string"
     assert key(collection(path)) == "\"users\", user_id, \"posts\""
     assert url("/") == "`/`"
 }

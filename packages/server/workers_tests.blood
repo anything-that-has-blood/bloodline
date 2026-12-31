@@ -216,3 +216,28 @@ test "a response over the limit is a 500 and not a closed connection" {
         assert raised == "HTTP/1.1 200"
     }
 }
+
+/// Sends the head at once, and the body after 300 ms.
+priv fn upload_slowly(port: u16) -> str needs { std.sys.Net } {
+    let answer: Option<str> = try {
+        let conn = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer { std.sys.Net.close(move conn) ?? () }
+        std.sys.Net.send(conn, b"POST /up HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nConnection: close\r\n\r\n")?
+        nap(300)
+        std.sys.Net.send(conn, b"hi")?
+        let all = std.bytes.Bytes.new()
+        while std.sys.Net.recv(conn, mut all)? > 0 {}
+        std.text.from_utf8_lossy(all.view_of())
+    }
+    answer ?? "the upload failed"
+}
+
+test "a slow upload does not count as waiting for a thread" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, bl.Log.Off } {
+        let said = serving(Workers { queue_timeout_ms: 100 }, Limits { body: 64 }) { port =>
+            let _ = get(port, "/warm")
+            upload_slowly(port)
+        }?
+        assert said.starts_with("HTTP/1.1 200") && said.ends_with("POST /up q= body=hi")
+    }
+}

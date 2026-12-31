@@ -81,8 +81,8 @@ priv fn pack(a: [u8; 4]) -> u32 {
     (a[0].to_u32() << 24) | (a[1].to_u32() << 16) | (a[2].to_u32() << 8) | a[3].to_u32()
 }
 
-/// Answers a request whose body the application must not get, such as one that is not the text that it should be. The application never sees it, so its log line and
-/// secure headers are added here.
+/// Answers a request whose body the application must not get, such as one that is not the text that it should be. The
+/// application never sees it, so its log line and secure headers are added here.
 priv fn refuse_unread(head: bl.Req, why: bl.Fail) -> bl.Resp needs { bl.Log } {
     bl.access_log(bl.Req { trace_id: "untraced", ..head.clone() }) { req =>
         bl.secure_headers(req) { _ => why.to_resp() }

@@ -109,7 +109,7 @@ priv struct Slot {
     child: Option<std.sys.IoChild>
     /// When the child started, or when the next one may.
     since: u64
-    /// How many children in a row ended early.
+    /// How many children in a row ended early, or before the server ever listened.
     early: u64
 }
 
@@ -164,7 +164,8 @@ priv fn watch(program: Program, address: [u8; 4], port: u16, count: u64, stop_ms
             let exit = ended(mut slots[i]) ?? continue
             if stopping is .Some(_) { continue }
             let lived = now_ms().saturating_sub(slots[i].since)
-            slots[i].early = if lived < EARLY_MS { slots[i].early + 1 } else { 0 }
+            // A server that needs longer than that to fail has not worked either.
+            slots[i].early = if !up || lived < EARLY_MS { slots[i].early + 1 } else { 0 }
             match next(exit, up, slots[i].early) {
                 .Again(pause) => {
                     slots[i].since = now_ms() + pause
@@ -185,7 +186,7 @@ priv fn watch(program: Program, address: [u8; 4], port: u16, count: u64, stop_ms
         }
         if stopping is .Some(at) {
             if idle(slots) { break }
-            if now_ms() > at + stop_ms { tell(slots, 9) }
+            if now_ms() > std.u64.saturating_add(at, stop_ms) { tell(slots, 9) }
             continue
         }
         for i in 0..count {

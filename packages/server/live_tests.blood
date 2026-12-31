@@ -40,8 +40,11 @@ test "a live response stays open for events, and ends with the server" {
             let port = free_port()?
             scope {
                 let client = fork {
+                    let _ = get(port, "/")
+                    // It ends at once, with the headers of the response.
+                    let head = send(port, b"HEAD /listen HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
                     let heard: Option<str> = try listen(port)
-                    heard ?? "the request failed"
+                    if head.starts_with("HTTP/1.1 200") && std.text.lower(head).contains("x-room: 7") { heard ?? "the request failed" } else { head }
                 }
                 let served: Option<()> = try serve_live_on([127, 0, 0, 1], port, Limits {})
                 let heard = std.text.lower(std.tasks.Task.join_ok(move client))

@@ -13,6 +13,8 @@ pub struct Op {
     pub name: str
     /// The pattern given to the router. A trailing slash is kept, because it is a different path.
     pub path: str
+    /// Path parameters that are text, although they are named `id` or end in `_id`.
+    pub texts: Vec<str> = []
 }
 
 /// Why `client` refused to generate.
@@ -142,7 +144,7 @@ priv fn query_hook(hook: str, op: Op) -> str {
     let path = op.path
     let method = op.method.lower()
     let asks = op.method == "QUERY"
-    let args = if !asks { params(path) } else if params(path) == "" { "body: unknown" } else { "${params(path)}, body: unknown" }
+    let args = if !asks { params(op) } else if params(op) == "" { "body: unknown" } else { "${params(op)}, body: unknown" }
     let more = if asks { ", body" } else { "" }
     """
     export function ${hook}(${args}) {
@@ -159,7 +161,7 @@ priv fn mutation_hook(hook: str, op: Op) -> str {
     let method = op.method.lower()
     let (binder, args) = if op.method == "DELETE" { ("()", "") } else { ("(body: unknown)", ", body") }
     """
-    export function ${hook}(${params(op.path)}) {
+    export function ${hook}(${params(op)}) {
       const queryClient = useQueryClient()
       return useMutation({
         mutationFn: ${binder} => client.${method}(${url(op.path)}${args}),
@@ -196,12 +198,12 @@ priv fn variable(name: str) -> str {
     if has_word(USED, name) { "${name}$" } else { name.clone() }
 }
 
-/// `id: number`. Parameters named `id`, or ending in `_id`, are numbers; the rest are strings.
-priv fn params(path: str) -> str {
+/// `id: number`. Parameters named `id`, or ending in `_id`, are numbers, unless `op.texts` has them; the rest are strings.
+priv fn params(op: Op) -> str {
     let out: Vec<str> = []
-    for part in parts(path) {
+    for part in parts(op.path) {
         if param_name(part) is .Some(name) {
-            let kind = if name == "id" || name.ends_with("_id") { "number" } else { "string" }
+            let kind = if (name == "id" || name.ends_with("_id")) && !op.texts.contains(name) { "number" } else { "string" }
             out.push("${variable(name)}: ${kind}")
         }
     }

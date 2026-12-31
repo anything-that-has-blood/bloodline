@@ -107,3 +107,13 @@ test "requests that wait for a thread time out too, and are not run" {
         assert said == "503 200"
     }
 }
+
+test "a worker logs a body that is not text" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker, LinesMem } {
+        let said = serving(Workers {}, Limits {}) { port =>
+            send(port, b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nConnection: close\r\n\r\n\xff\xfe")[9..12].clone()
+        }?
+        assert said == "400"
+        assert Lines.all().contains("POST /x -> 400")
+    }
+}

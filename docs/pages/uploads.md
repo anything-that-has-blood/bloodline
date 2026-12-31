@@ -77,4 +77,4 @@ A test can send a form as text. `std.sys.MemFs` replaces the disk:
 - A [`RouteLimit`](operations#limits-per-route) applies to the whole body, which is a little larger than the files in it. A larger body is refused before it is received.
 - With `serve`, whose limit is fixed, `bl.limit_body(req, bytes)?` sets a lower one in a handler. It runs after the body was received.
 - A form can have at most 1,000 parts.
-- The whole body is kept in memory, and `form()` copies the files. Plan with about three times the size of the uploads that run at the same time. For files of more than about 100 MB, let the browser upload to an object storage such as S3 directly.
+- The whole body is kept in memory, and `form()` copies the files. The layers `bl.trace` and `bl.sessions` and `Router.resolve` each copy the request as well. Plan with about six times the size of the uploads that run at the same time, or respond to uploads before these layers. For files of more than about 100 MB, let the browser upload to an object storage such as S3 directly.

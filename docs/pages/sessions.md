@@ -69,7 +69,7 @@ To store sessions elsewhere, such as in a database, implement `bl.Sessions` as a
 
 - `create(data)?` stores the data under a new id and returns the session.
 - `load(id)?` returns an `Option<Session>`. Return `.None` only if the session does not exist or has expired, and fail with `bl.Fail.Internal` if the store does not respond.
-- `save(session)?` updates the data of a session.
+- `save(session)?` updates the data of a session. Fail with `bl.Fail.Unauthorized` if the session no longer exists. Otherwise, a request that runs during a logout would create the session again.
 - `destroy(id)?` deletes a session, and succeeds if the id does not exist.
 
 Your store is then also responsible for expiration.

@@ -459,7 +459,7 @@ $("record").addEventListener("submit", async (event) => {
     await answer.arrayBuffer()
     const id = answer.headers.get(HEADER)
     if (id === "busy") say("Another request is being recorded. Try again.")
-    else if (!id || id === "failed") say("Nothing was recorded. The log of the server may say why.")
+    else if (!id || id === "failed") say("Nothing was recorded. Check that the server can write to the folder of the recordings.")
     else { history.replaceState(null, "", "#" + id); await refresh() }
   } catch (error) { failed(error) }
 })

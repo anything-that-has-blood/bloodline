@@ -97,6 +97,8 @@ priv fn new_limiter(rule: Rule) -> ratelimit.KeyedLimiter<u64> fails { ratelimit
 
 /// The first four groups of an IPv6 address, an IPv4 address without its port, and any other text as it is.
 priv fn network_of(address: str) -> str {
+    // An IPv6 address with a port after it is in brackets.
+    if address.starts_with("[") { return network_of(address[1..std.text.find_byte_in(address, 0, address.len(), ']')].clone()) }
     // The longest address has 45 letters.
     if address.len() > 45 { return "unknown" }
     if !address.contains(":") { return address.clone() }

@@ -1,7 +1,7 @@
 title: TypeScript client
 lead: Generate TanStack Query hooks for your API from a list of operations.
 
-`bl.tsgen.client` returns the source of a TypeScript module with one hook per operation. `GET` operations become queries, and all others become mutations that invalidate the affected queries.
+`bl.tsgen.client` returns the source of a TypeScript module with one hook per operation. `GET` and `QUERY` operations become queries, and all others become mutations that invalidate the affected queries.
 
 ## Quick Start
 
@@ -78,7 +78,15 @@ A path without parameters is its own collection. `POST /tasks/archive` therefore
 
 ## Parameters
 
-Hooks take path parameters as positional arguments. A parameter that is named `id` or ends in `_id` is a `number`, and all others are a `string`.
+Hooks take path parameters as positional arguments. A parameter that is named `id` or ends in `_id` is a `number`, and all others are a `string`. List those that are text in `texts`:
+
+```text
+bl.tsgen.Op { method: "GET", name: "show", path: "/orders/{id}", texts: ["id"] }
+```
+
+For an [annotated service](api#generating-clients), `bl.server.typescript` takes the types from the service.
+
+Hooks do not send query parameters. `bl.server.typescript` ignores optional ones, and fails for an operation that requires one or that has a wildcard in its path. Call these with your own `client`.
 
 If the name of a parameter is already used in the generated code, such as `client` or `body`, a `$` is appended to it. This does not affect callers.
 

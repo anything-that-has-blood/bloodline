@@ -42,7 +42,7 @@ priv fn leave(signals: std.sys.SignalWatcher, delay_ms: u64, place: Option<Place
         if signal == .Int || Leaving.since() is .Some(_) { return .Stop }
         Leaving.begin(now)
     }
-    if Leaving.since() is .Some(at) && now >= at + delay_ms { .Stop } else { .Continue }
+    if Leaving.since() is .Some(at) && now >= std.u64.saturating_add(at, delay_ms) { .Stop } else { .Continue }
 }
 
 priv layer LeavingTicker(signals: view std.sys.SignalWatcher, delay_ms: u64, place: Option<Place>): http.Ticker needs { Leaving, std.sys.Clock, std.sys.Poll, std.sys.Signals } {

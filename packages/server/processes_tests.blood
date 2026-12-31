@@ -132,3 +132,11 @@ test "a server without a parent has nothing to watch" {
         assert tick_ms(.Some(Place { index: 0, count: 1 })) == .Some(PARENT_MS)
     }
 }
+
+test "a server that crashes three times after a slow start is given up" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        let ran = run_children("echo x >> $$log; sleep 1.1; [ $$(wc -l < $$log) -ge 4 ] && exit 0; kill -SEGV $$$$", 1, free_port()?)?
+        assert ran.code == 139
+        assert ran.log == "x\nx\nx\n"
+    }
+}

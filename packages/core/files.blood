@@ -37,10 +37,10 @@ pub fn serve_file(root: str, path: str, req: Req) -> Resp needs { std.sys.Fs } f
 }
 
 /// A response with these bytes, as text when they are.
-priv fn filled(status: u16, bytes: [u8]) -> Resp {
+priv fn filled(status: u16, move bytes: Vec<u8>) -> Resp {
     match (try std.text.from_utf8_slice(bytes)) {
         .Ok(body) => Resp { status, body }
-        .Err(_) => Resp { status, data: std.slice.to_vec(bytes) }
+        .Err(_) => Resp { status, data: bytes }
     }
 }
 
@@ -155,7 +155,7 @@ priv fn matches_etag(header: str, etag: str) -> bool {
 /// Reads `bytes=a-b`, `bytes=a-` and `bytes=-n` into a half-open range. As HTTP asks, a header
 /// that makes no sense is ignored, and one that points past the end is a 416.
 priv fn parse_range(header: str, size: u64) -> Option<(u64, u64)> fails { Fail } {
-    if !header.starts_with("bytes=") || header.contains(",") {
+    if !header.starts_with("bytes=") || header.contains(",") || header.contains("+") {
         return .None
     }
     let spec = header[6..].clone()

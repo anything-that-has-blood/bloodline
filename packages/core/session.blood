@@ -16,6 +16,8 @@ pub service Sessions {
     fn create(data: str) -> Session fails { Fail }
     /// The session with this id, if the store has it. Fails when the store cannot say, so that nobody looks logged out then.
     fn load(id: str) -> Option<Session> fails { Fail }
+    /// Replaces the data of a session that `create` made. Fails for one that was destroyed, so that a request that is still
+    /// running does not log somebody in again.
     fn save(session: Session) fails { Fail }
     fn destroy(id: str) fails { Fail }
 }
@@ -57,16 +59,21 @@ pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random, std.sys.Cl
     }
 
     fn save(session: Session) fails { Fail } {
+        let there = std.sys.Fs.exists(session_path(session.id)) catch {
+            _ => fail .Internal
+        }
+        if !there {
+            fail .Unauthorized
+        }
         write_session(session)?
     }
 
     fn destroy(id: str) fails { Fail } {
-        let path = session_path(id)
-        if !is_session_id(id) || !(std.sys.Fs.exists(path) ?? false) {
+        if !is_session_id(id) {
             return
         }
-        std.sys.Fs.remove(path) catch {
-            _ => fail .Internal
+        std.sys.Fs.remove(session_path(id)) catch {
+            std.sys.IoError { kind, .. } => if kind != .NotFound { fail .Internal }
         }
     }
 }

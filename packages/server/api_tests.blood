@@ -201,3 +201,29 @@ test "an annotated QUERY reads its body, and needs a type for it" {
         assert (try Api.respond(ask)) is .Err(.BadRequest)
     }
 }
+
+@derive(http.Api)
+pub service Search {
+    @http.get(path: "/search")
+    fn find(term: str) -> str
+}
+
+@derive(http.Api)
+pub service Orders {
+    @http.get(path: "/orders/{id}")
+    fn show(id: str) -> str
+    @http.get(path: "/orders")
+    fn list(limit: Option<u32>) -> str
+}
+
+test "the client refuses an endpoint whose query it could not send" {
+    let refused = try typescript("Search", Search.Http.contract())
+    assert refused is .Err(e) && e.subject == "operation \"find\" (GET /search)" && e.reason.contains("\"term\"")
+}
+
+test "the client takes the type of a parameter from the service" {
+    let made = typescript("Orders", Orders.Http.contract())?
+    assert made.contains("useShowOrders(id: string)")
+    assert made.contains("useListOrders()")
+    assert typescript("Tasks", ApiTasks.Http.contract())?.contains("id: number")
+}

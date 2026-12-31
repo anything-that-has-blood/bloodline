@@ -57,7 +57,7 @@ An inline request avoids the overhead of switching threads, and is not affected 
 Requests that cannot start immediately wait in a queue. Two options limit it, and requests past either limit receive a `503` with a `Retry-After` header:
 
 - `max_in_flight` is the number of requests admitted at once, both running and queued. It defaults to `256`. Requests over the limit are rejected without queueing.
-- `queue_timeout_ms` is the longest a request can wait for a thread. It defaults to `5000`. A request that waited longer is rejected without calling your handler, since the client has most likely given up.
+- `queue_timeout_ms` is the longest a request can wait for a thread. It defaults to `5000`. The time to receive the body does not count. A request that waited longer is rejected without calling your handler, since the client has most likely given up.
 
 ```text
 bl.server.Workers { threads: 16, max_in_flight: 512, queue_timeout_ms: 2_000 }
@@ -67,7 +67,7 @@ Rejected requests do not reach your application, so they do not appear in the ac
 
 ## Request Timeouts
 
-`timeout_ms` limits how long a request can take, including the time that it waits for a thread. It is off by default. After the timeout, the client receives a `503` and the connection is closed:
+`timeout_ms` limits how long a request can take, including the time that it waits for a thread, but not the time to receive its body. It is off by default. After the timeout, the client receives a `503` and the connection is closed:
 
 ```text
 bl.server.Workers { threads: 16, timeout_ms: 10_000 }
@@ -106,5 +106,7 @@ Use workers when handlers wait for something: a networked database, an HTTP API 
 - [Live](live) and [deferred](later) responses are not supported and return a `501`. Use `serve_live_on` or `serve_later_on`.
 - Paths with a `.` or `..` segment, and paths where a segment ends in a dot or a space, return a `404` without reaching your application.
 - A trap in a worker still terminates the process. Combine workers with [multiple processes](processes) to recover from it.
+- A handler that never returns keeps the process from ending after a `SIGTERM`, because the server waits for its threads. Set deadlines for [databases](resilience) and HTTP calls, and let your service manager kill the process after a while.
+- While the server shuts down, request timeouts are checked less often, and a `503` can arrive later than `timeout_ms`.
 - With one PostgreSQL pool for all threads, memory grows slowly. Give [each thread its own pool](database#a-pool-for-each-thread).
 - Threads that start before the server, such as those of `bl.db.share`, need [`bl.server.graceful`](operations#threads-of-your-own) around them for a graceful shutdown.

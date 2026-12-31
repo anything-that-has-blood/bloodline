@@ -123,3 +123,26 @@ test "csrf: changing without a session is refused" {
 test "csrf: the token does not contain the session id" {
     assert !csrf_token(Session { id: TEST_ID, data: "" }).contains(TEST_ID)
 }
+
+test "saving a destroyed session does not bring it back" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
+        let session = Sessions.create("ada")?
+        Sessions.destroy(session.id)?
+        assert (try Sessions.save(session)) is .Err(.Unauthorized)
+        assert Sessions.load(session.id)?.is_none()
+    }
+}
+
+test "a session that cannot be deleted is not reported as gone" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
+        std.sys.Fs.symlink("sessions", "sessions")?
+        assert (try Sessions.destroy(TEST_ID)) is .Err(.Internal)
+    }
+}
+
+test "a store that cannot write fails, and gives no session" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Log.Off, Sessions.File } {
+        std.sys.write_text("sessions", "a file, where the folder should be")?
+        assert (try Sessions.create("ada")) is .Err(.Internal)
+    }
+}
