@@ -70,7 +70,7 @@ The derive adds `Note.c()`, which returns the columns for use in queries. It als
 |---|---|---|
 | `i64` | `BIGINT` | `BIGINT`, or `INTEGER` for a primary key |
 | `i32`, `i16`, `i8`, `u64`, `u32`, `u16`, `u8` | `BIGINT` | `BIGINT` |
-| `f64` | `DOUBLE PRECISION` | `REAL` |
+| `f64`, `f32` | `DOUBLE PRECISION` | `REAL` |
 | `bool` | `BOOLEAN` | `BOOLEAN` |
 | `str` | `TEXT` | `TEXT` |
 | `Vec<u8>` | `BYTEA` | `BLOB` |
@@ -81,7 +81,7 @@ The derive adds `Note.c()`, which returns the columns for use in queries. It als
 
 A `u64` above the largest `i64` fails with `sql.Error.Usage`.
 
-Other column types are not supported. A value that the field cannot represent fails with `sql.Error.Decode` when the row is read. A single `insert` or `update` can then already be saved, because the database returns the row after the write.
+Other column types are not supported, although some work: `INTEGER`, `SMALLINT` and `VARCHAR` on PostgreSQL, and `UUID`, `DATE` and enum types as a `str`. In a `REAL` column of PostgreSQL, `is` does not find an `f64` such as 0.1, and in a column of type `JSON`, conditions on fields fail. A value that the field cannot represent fails with `sql.Error.Decode` when the row is read. A single `insert` or `update` can then already be saved, because the database returns the row after the write.
 
 ### Creating the Tables
 
@@ -106,6 +106,8 @@ The functions fail with `sql.Error`, as SQL does. `Usage` means that the call or
 - A JSON column is compared as a whole, or its path contains quotes.
 - A list or a condition is too large for the database.
 
+`Busy` means that PostgreSQL cancelled the statement because of a deadlock or a conflict with another transaction. Repeat the whole transaction, for example with `sql.tx_retry`.
+
 ## Performance
 
 Statements are prepared once per connection and reused. Compared with the same statement written by hand, on an M4 Pro with a local database:
@@ -122,7 +124,9 @@ Blood's SQLite sorts a whole join before it applies `LIMIT`. `bl.orm` writes joi
 - Create an index for the columns that you filter, sort and join by.
 - With SQLite, declare a numeric key as `INTEGER PRIMARY KEY`. Reading rows in the order of the key is then about 7 times as fast as with `BIGINT PRIMARY KEY`.
 - On SQLite, `one_of` can use an index for up to 100 values in a query. With more values, if they match a large part of the table, and in updates and deletes, it reads the whole table.
+- On SQLite, a join with a sort and a limit is slower than plain SQL if a condition on the second table matches only a few rows of a large first table. Start from the second table in this case.
 - On SQLite, sorting by an optional column does not use an index.
+- PostgreSQL plans a statement for all values alike after it ran a few times on a connection. If a column has a few very frequent values, add `options=-c%20plan_cache_mode%3Dforce_custom_plan` to the address of the database. Each statement then takes a few microseconds longer.
 - [`bl.db.Watch`](diagnostics) logs slow statements and queries in a loop.
 
 ## Testing
@@ -142,5 +146,5 @@ The package does not compare your models with the tables. A model that does not 
 - PostgreSQL stores no text with a zero byte, and fails with `sql.Error.Decode`. This also applies to a search text.
 - The names of tables and columns are quoted. PostgreSQL converts names without quotes to lower case, so use lower case, or quote the names in your migrations too.
 - A statement can have 32,767 values on PostgreSQL, and about 8,000 in one list on SQLite. A longer `one_of` fails with `sql.Error.Usage`, so split long lists.
-- A table is named without its schema, and generic structs cannot be models.
+- A table is named without its schema. For another schema than `public`, set `search_path` for the user or the database. Generic structs cannot be models.
 - A model that is `priv` can only be used in its own file, because its columns are private too.

@@ -52,6 +52,8 @@ Combine several writes as with SQL:
 ```blood orm-transaction
 ```
 
+`sql.tx_write` uses the isolation level `READ COMMITTED` on PostgreSQL, whatever is set for the database.
+
 On PostgreSQL, a write that fails ends the whole transaction, so do not catch its error and continue. If a row may exist already, use `insert_if_new`.
 
 ## Batches
@@ -65,7 +67,7 @@ A replaced row keeps its primary key. All other columns get the values of the ne
 
 If several columns are unique together, list all of them. Two rows with the same values in one call fail with `sql.Error.Usage`, because it would not be clear which one to keep. For a column that ignores upper and lower case (`CITEXT`, or `COLLATE NOCASE` on SQLite), convert the values to one case first, because `bl.orm` compares them exactly.
 
-On PostgreSQL, two batches that change the same rows in a different order can block each other, and PostgreSQL cancels one of them. Sort large batches by their key.
+On PostgreSQL, two batches that change the same rows in a different order can block each other, and PostgreSQL cancels one of them with `sql.Error.Busy`. Sort large batches by their key.
 
 ## Concurrent Changes
 

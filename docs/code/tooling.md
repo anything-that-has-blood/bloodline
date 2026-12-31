@@ -151,7 +151,7 @@ See the note about `tests/jobs`.
 ## tests/bus 96beb1936d
 See the note about `tests/jobs`.
 
-## tests/orm 503540545f
+## tests/orm 0be755059f
 Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if all holds. `blood test` runs it on SQLite.
 - `random.blood` compares random queries, joins and batches with a filter in memory. A failure names the seed.
 

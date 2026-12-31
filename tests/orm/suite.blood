@@ -225,6 +225,7 @@ fn joining(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let own = bl.orm.from<User>().join(u.id, u.id).all()?
     same(mut c, "a table with itself", "${own.len()}", "3")
     let kids = bl.orm.children([2i64, 1, 3, 1], n.user_id.filled()) { x => x.user_id ?? 0 }?
+    same(mut c, "children by another field", result(try bl.orm.children([1i64], n.user_id.filled()) { x => x.place + 100 }), "Error.Usage")
     same(mut c, "children", list(kids.map { k => "[${bodies(k)}]" }), "[bread] [Milk milk 100%] [] [Milk milk 100%]")
 }
 
@@ -268,6 +269,7 @@ fn json(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let _ = bl.orm.delete<Item>().filter(i.id.above(4)).run()?
     let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (5, '{\"x\": 1e400}', NULL), (6, '{\"x\": 1e-400}', NULL), (7, '{\"x\": 1e17}', NULL), (8, '{\"x\": 2.5}', NULL), (9, '{\"x\": 3.0}', NULL), (10, '{\"x\": 0}', NULL)", [])?
     same(mut c, "numbers of any size in json", found(bl.orm.all_of([i.details.real("x").above(1.0), i.details.real("x").below(1e300)]))?, "7 8 9")
+    same(mut c, "a number that is too large is missing", found(i.details.real("x").above(1.0))?, "7 8 9")
     same(mut c, "whole numbers in json, however they are written", found(bl.orm.all_of([i.details.int("x").at_least(0), i.id.is_not(6)]))?, "7 9 10")
     let _ = bl.orm.delete<Item>().filter(i.id.above(4)).run()?
     same(mut c, "json that could not be read again", result(try bl.orm.insert(Measured { id: 1, at: bl.orm.Json { value: Measure { x: 0.0 / 0.0 } } })), "Error.Usage")
@@ -326,14 +328,14 @@ fn writing(mut c: Checks) needs { sql.Db } fails { sql.Error } {
 
 /// A sum that the field cannot hold is refused, and the row stays as it was.
 fn sums(mut c: Checks) needs { sql.Db } fails { sql.Error } {
-    let row = Small { id: 1, a: 255, b: 2_147_483_647, c: -128, d: .None, e: 0, f: 1.5, g: 7 }
+    let row = Small { id: 1, a: 255, b: 2_147_483_647, c: -128, d: .None, e: 0, f: 3.0e38, g: 7 }
     let _ = bl.orm.insert(row)?
     let s = Small.c()
     let u = bl.orm.update<Small>().filter(s.id.is(1))
-    let refused = [try u.clone().add(s.a, 1).run(), try u.clone().add(s.b, 1).run(), try u.clone().add(s.c, -1).run(), try u.clone().add(s.g, std.i64.MAX).run()]
+    let refused = [try u.clone().add(s.a, 1).run(), try u.clone().add(s.b, 1).run(), try u.clone().add(s.c, -1).run(), try u.clone().add(s.g, std.i64.MAX).run(), try u.clone().add(s.f, 3.4e38f32).add(s.g, 0).run()]
     for r in refused { same(mut c, "a sum that the field cannot hold", if r is .Err(_) { "fails" } else { "works" }, "fails") }
     same(mut c, "the row stays", "${bl.orm.from<Small>().first()? == .Some(row)}", "true")
-    let sum = u.add(s.a, 0).add(s.b, -7).add(s.c, 28).add(s.d.filled(), 1).add(s.e, 3).add(s.f, 1.0).add(s.g, -9).rows()?[0].clone()
+    let sum = u.add(s.a, 0).add(s.b, -7).add(s.c, 28).add(s.d.filled(), 1).add(s.e, 3).set(s.f, 2.5).add(s.g, -9).rows()?[0].clone()
     same(mut c, "sums", std.text.show(sum), "Small { id: 1, a: 255, b: 2147483640, c: -100, d: Option.None, e: 3, f: 2.5, g: -2 }")
 }
 

@@ -56,7 +56,7 @@ priv fn joined<A: Model, B: Model>(j: Join<A, B>, d: sql.Dialect, left: bool) ->
     b.lit(" ON "); push_on(mut b, d, j)
     if !within { push_where(mut b, d, "a", j.left.filter) }
     push_rest(mut b, d, "a", j.left)
-    b.finish()
+    sized(b.finish())
 }
 
 /// Which rows of `B` belong to a row of `A`.
@@ -124,6 +124,7 @@ priv const FEW_IDS: u64 = 5
 
 /// The rows that belong to each of these ids, in the order of `ids`: `children(ids, c.note_id) { x => x.note_id }`. It takes
 /// one query for 500 ids instead of one for each, and on SQLite one for 5 if there are at most 100.
+/// It fails with `Usage` if `id_of` returns an id that was not asked for.
 pub fn children<M: Model + sql.Row + std.Clone, K: sql.ToVal + std.Ord + std.Clone>(ids: [K], col: Col<M, K>, id_of: M -> K from { id_of }) -> Vec<Vec<M>> needs { sql.Db } fails { sql.Error } {
     let out: Vec<Vec<M>> = []
     let order: Vec<u64> = []
@@ -144,6 +145,8 @@ pub fn children<M: Model + sql.Row + std.Clone, K: sql.ToVal + std.Ord + std.Clo
                 let middle = (low + high) / 2
                 if std.Ord.cmp(ids[order[middle]], id) is .Less { low = middle + 1 } else { high = middle }
             }
+            // The database found it, so another rule decided there what is equal, or `id_of` returns another field.
+            if low == order.len() || !(std.Ord.cmp(ids[order[low]], id) is .Equal) { fail sql.Error.Usage }
             while low < order.len() && std.Ord.cmp(ids[order[low]], id) is .Equal {
                 if order[low] >= start && order[low] < end { out[order[low]].push(row.clone()) }
                 low += 1

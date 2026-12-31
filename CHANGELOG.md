@@ -35,8 +35,11 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - `bl.orm`: `add` fails if the field cannot hold the sum. Before, it was saved, and the row could no longer be read. A `Json` value that could not be read again, such as `NaN` in an `f64`, fails with `Usage` and is not saved.
 - `bl.orm`: joins work with column names of 62 and 63 bytes on PostgreSQL.
 - `bl.orm`: `is(.None)` works for optional JSON columns, `first` returns nothing after `limit(0)`, `any_of` takes more than 80 conditions on SQLite, and `insert_if_new` works for a model with only generated columns.
-- `bl.orm`: `int` in JSON finds the same whole numbers on both databases, of up to 18 digits. A number in JSON that is too large for an `f64` no longer makes queries with `real` fail on PostgreSQL.
+- `bl.orm`: `int` in JSON finds whole numbers of up to 18 digits on both databases, also if they are written as `3.0` or `1e3`. A number in JSON that is too large for an `f64` no longer makes queries with `real` fail on PostgreSQL.
+- `bl.orm`: `children` fails with `Usage` for rows whose id is not in the list. Before, it left them out.
 - `bl.orm`: joins with a sort and a limit are fast on SQLite, also with `skip`, with conditions on the second table, and if a row has no match.
+- `bl.orm`: on PostgreSQL, writes with hooks and large batches use the isolation level that is set for the database or the user. Before, it was always `READ COMMITTED`.
+- `bl.orm`: on PostgreSQL, `not` and conditions with booleans can use an index. Queries with a varying number of conditions no longer fill the memory of the connections.
 - `bl.orm`: writes with hooks send the statements of the hooks together, and batches of different sizes no longer fill the memory of the database.
 - `bl.jobs`: after a database error, the jobs of the batch that have not started are returned to the queue at once. A recurring job that is due is added when its expression has changed. A reason with a zero byte is stored on PostgreSQL.
 - `bl.db.share`: `tx_idle_ms` applies while other requests wait to write. Before, each of them extended it.

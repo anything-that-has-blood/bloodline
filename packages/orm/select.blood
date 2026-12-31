@@ -44,8 +44,12 @@ priv fn select<M: Model>(s: Select<M>, d: sql.Dialect) -> sql.Query {
     push_columns(mut b, "", Model.names<M>())
     push_from(mut b, d, "", Model.table<M>(), s.filter)
     push_rest(mut b, d, "", s)
-    b.finish()
+    sized(b.finish())
 }
+
+/// Each number of conditions is a statement of its own, and a connection keeps those that it prepared. So it does not prepare
+/// the large ones, of which there can be any number.
+priv fn sized(move q: sql.Query) -> sql.Query { if q.param_count() > 32 { q.with_prepare(.Never) } else { q } }
 
 /// Every row that matches, in memory at once. For many rows, use [[Select.each]].
 pub fn Select.all<M: Model + sql.Row>(s: Select<M>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
@@ -64,7 +68,7 @@ pub fn Select.count<M: Model>(s: Select<M>) -> i64 needs { sql.Db } fails { sql.
     let b = sql.begin(8, 32)
     b.lit("SELECT count(*)")
     push_from(mut b, sql.Db.dialect(), "", Model.table<M>(), s.filter)
-    b.finish().scalar<i64>()?
+    sized(b.finish()).scalar<i64>()?
 }
 
 /// Runs `f` for every row that matches, in the order of the primary key, with `batch` rows in memory at a time.

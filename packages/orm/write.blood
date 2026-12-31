@@ -6,9 +6,7 @@ priv enum How { Add, Change, Remove }
 
 /// Adds a row, and returns it with the values that the database made.
 pub fn insert<M: Model + sql.Row + std.Clone>(row: M) -> M needs { sql.Db } fails { sql.Error } {
-    let made = perform<M>([insert_of([row.clone()], "")], .Add)?
-    if made.len() != 1 { fail sql.Error.Internal }
-    made[0].clone()
+    only_one(perform<M>([insert_of([row.clone()], "")], .Add)?)?
 }
 
 /// Adds rows, all or none, with as few statements as possible.
@@ -18,7 +16,7 @@ pub fn insert_all<M: Model + sql.Row + std.Clone>(rows: [M]) -> Vec<M> needs { s
 
 /// As few statements as the database allows for the number of values in one.
 priv fn inserts<M: Model>(rows: [M], conflict: str, d: sql.Dialect) -> Vec<sql.Query> {
-    let width = std.num.max<u64>((Model.names<M>()).len(), 1)
+    let width = Model.width<M>()
     // SQLite only takes one row without any value at a time.
     let bare = width == (Model.generated<M>()).len()
     let most = if bare { 1 } else { std.num.max<u64>(std.num.min<u64>(d.caps().max_bind_params, 30_000) / width, 1) }
@@ -117,12 +115,12 @@ priv fn replace_all<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> 
         let _ = seen.insert(text)
     }
     if Model.hooked<M>() { return one_by_one(rows, on)? }
-    let quoted: Vec<str> = []
-    for c in on { quoted.push("\"$c\"") }
     let sets: Vec<str> = []
     for c in replaced_columns<M>(on) { sets.push("\"$c\" = excluded.\"$c\"") }
-    perform<M>(inserts(rows, " ON CONFLICT (${std.text.join(quoted, ", ")}) DO UPDATE SET ${std.text.join(sets, ", ")}", sql.Db.dialect()), .Add)?
+    perform<M>(inserts(rows, "${on_conflict(on)} UPDATE SET ${std.text.join(sets, ", ")}", sql.Db.dialect()), .Add)?
 }
+
+priv fn on_conflict(on: Vec<str>) -> str { " ON CONFLICT (${std.text.join(on.map { c => "\"$c\"" }, ", ")}) DO" }
 
 /// Empty values are never equal for a unique constraint.
 priv fn any_null(values: Vec<sql.Val>) -> bool {
@@ -132,7 +130,7 @@ priv fn any_null(values: Vec<sql.Val>) -> bool {
 
 /// A hook has to know whether the row was there, so the two cases are statements of their own.
 priv fn one_by_one<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
-    let tx = sql.Db.begin(.Immediate)?
+    let tx = begin()?
     let done = false
     defer { if !done { sql.Db.rollback(tx) ?? () } }
     let out: Vec<M> = []
@@ -154,12 +152,10 @@ priv fn replace_one<M: Model + sql.Row + std.Clone>(row: M, on: Vec<str>) -> M n
     let u = update<M>()
     for i in 0..on.len() { u.filter.push(.Compare { at: plain(on[i]), op: "=", val: key[i].clone() }) }
     for i in 0..columns.len() { u.sets.push(Set { name: columns[i].clone(), add: .None, val: values[i].clone() }) }
-    let quoted: Vec<str> = []
-    for c in on { quoted.push("\"$c\"") }
     // The insert comes first, because it fails if the columns are not unique. An update would then change several rows.
     // Another request can add or remove the row between the two.
     for _ in 0..3 {
-        let made = with_hooks<M>([insert_of([row.clone()], " ON CONFLICT (${std.text.join(quoted, ", ")}) DO NOTHING")], .Add)?
+        let made = with_hooks<M>([insert_of([row.clone()], "${on_conflict(on)} NOTHING")], .Add)?
         if !made.is_empty() { return made[0].clone() }
         let changed = with_hooks<M>([returning<M>(updated(u, sql.Db.dialect()))], .Change)?
         if !changed.is_empty() { return changed[0].clone() }
@@ -182,17 +178,17 @@ pub fn save<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db 
 }
 
 /// `add` has the smallest and the largest sum that the field can hold.
-priv struct Set { name: str, add: Option<(i64, i64)>, val: sql.Val }
+priv struct Set { name: str, add: Option<(str, str)>, val: sql.Val }
 
 pub struct Update<M> { priv sets: Vec<Set>, priv filter: Vec<Node>, priv broken: Option<sql.Error>, priv everything: bool }
 
 /// Changes columns of all rows that match: `update<Note>().set(n.body, "x").filter(n.id.is(1)).run()?`.
 pub fn update<M: Model>() -> Update<M> { Update { sets: [], filter: [], broken: .None, everything: false } }
 
-priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: Option<(i64, i64)>) -> Update<M> {
+priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: Option<(str, str)>) -> Update<M> {
     if !c.at.path.is_empty() || u.sets.any({ s => s.name == c.at.name }) { u.broken = .Some(.Usage); return u }
     match (try sql.ToVal.to_val(x)) {
-        .Ok(val) => u.sets.push(Set { name: c.at.name.clone(), add, val })
+        .Ok(val) => u.sets.push(Set { name: c.at.name.clone(), add: add.clone(), val })
         .Err(e) => { u.broken = .Some(e) }
     }
     u
@@ -201,18 +197,18 @@ priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: Option<
 /// A column can only be changed once in an update. A second time fails with `Usage`.
 pub fn Update.set<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, .None) }
 
-/// The types that [[Update.add]] can add, and which whole numbers they can hold.
-pub trait Number { fn range() -> (i64, i64) from {} }
-impl Number for i64 { fn range() -> (i64, i64) { (std.i64.MIN, std.i64.MAX) } }
-impl Number for i32 { fn range() -> (i64, i64) { (-2_147_483_648, 2_147_483_647) } }
-impl Number for i16 { fn range() -> (i64, i64) { (-32_768, 32_767) } }
-impl Number for i8 { fn range() -> (i64, i64) { (-128, 127) } }
-impl Number for u64 { fn range() -> (i64, i64) { (0, std.i64.MAX) } }
-impl Number for u32 { fn range() -> (i64, i64) { (0, 4_294_967_295) } }
-impl Number for u16 { fn range() -> (i64, i64) { (0, 65_535) } }
-impl Number for u8 { fn range() -> (i64, i64) { (0, 255) } }
-impl Number for f64 { fn range() -> (i64, i64) { (std.i64.MIN, std.i64.MAX) } }
-impl Number for f32 { fn range() -> (i64, i64) { (std.i64.MIN, std.i64.MAX) } }
+/// The types that [[Update.add]] can add, with the smallest and the largest number that they hold, as SQL.
+pub trait Number { fn range() -> (str, str) from {} }
+impl Number for i64 { fn range() -> (str, str) { ("-9223372036854775808", "9223372036854775807") } }
+impl Number for i32 { fn range() -> (str, str) { ("-2147483648", "2147483647") } }
+impl Number for i16 { fn range() -> (str, str) { ("-32768", "32767") } }
+impl Number for i8 { fn range() -> (str, str) { ("-128", "127") } }
+impl Number for u64 { fn range() -> (str, str) { ("0", "9223372036854775807") } }
+impl Number for u32 { fn range() -> (str, str) { ("0", "4294967295") } }
+impl Number for u16 { fn range() -> (str, str) { ("0", "65535") } }
+impl Number for u8 { fn range() -> (str, str) { ("0", "255") } }
+impl Number for f64 { fn range() -> (str, str) { ("-1.7976931348623157e308", "1.7976931348623157e308") } }
+impl Number for f32 { fn range() -> (str, str) { ("-3.4028234663852886e38", "3.4028234663852886e38") } }
 
 /// Adds to a number, in the database, so that requests at the same time cannot overwrite each other. A missing value stays
 /// missing: `add(c.visits.filled(), 1)`. It fails with `Decode`, and changes nothing, if the field cannot hold the sum.
@@ -235,17 +231,12 @@ priv fn updated<M: Model>(u: Update<M>, d: sql.Dialect) -> sql.Query {
     b.finish()
 }
 
-priv fn push_sum(mut b: sql.QueryBuilder, d: sql.Dialect, s: Set, range: (i64, i64)) {
-    let (least, most) = range
-    let whole = s.val is .Int(_)
-    if whole {
-        // The database would save a sum that the field cannot hold, and the row could not be read again. So it has to fail.
-        b.lit("CASE WHEN "); push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone())
-        b.lit(" NOT BETWEEN $least AND $most THEN ")
-        if d is .Postgres { push_name(mut b, "", s.name); b.lit(" / 0 ELSE ") } else { b.lit("abs(-9223372036854775807 - 1) ELSE ") }
-    }
-    push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone())
-    if whole { b.lit(" END") }
+/// The database would save a sum that the field cannot hold, and the row could not be read again. So the statement has to fail.
+priv fn push_sum(mut b: sql.QueryBuilder, d: sql.Dialect, s: Set, range: (str, str)) {
+    b.lit("CASE WHEN "); push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone())
+    b.lit(" NOT BETWEEN ${range.0} AND ${range.1} THEN ")
+    if d is .Postgres { push_name(mut b, "", s.name); b.lit(" / 0") } else { b.lit("abs(-9223372036854775807 - 1)") }
+    b.lit(" ELSE "); push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone()); b.lit(" END")
 }
 
 /// Returns how many rows matched.
@@ -254,7 +245,7 @@ pub fn Update.run<M: Model + sql.Row + std.Clone>(u: Update<M>) -> u64 needs { s
 }
 /// Returns the rows as they are now.
 pub fn Update.rows<M: Model + sql.Row + std.Clone>(u: Update<M>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
-    perform<M>([returning<M>(updated(u, sql.Db.dialect()))], .Change)?
+    perform<M>([sized(returning<M>(updated(u, sql.Db.dialect())))], .Change)?
 }
 
 pub struct Delete<M> { priv filter: Vec<Node>, priv everything: bool }
@@ -279,7 +270,7 @@ pub fn Delete.run<M: Model + sql.Row + std.Clone>(x: Delete<M>) -> u64 needs { s
 }
 /// Returns the rows that it removed.
 pub fn Delete.rows<M: Model + sql.Row + std.Clone>(x: Delete<M>) -> Vec<M> needs { sql.Db } fails { sql.Error } {
-    perform<M>([returning<M>(deleted(x, sql.Db.dialect()))], .Remove)?
+    perform<M>([sized(returning<M>(deleted(x, sql.Db.dialect())))], .Remove)?
 }
 
 priv fn has(names: Vec<str>, name: str) -> bool {
@@ -323,11 +314,15 @@ priv fn returning<M: Model>(q: sql.Query) -> sql.Query {
     b.finish()
 }
 
+/// SQLite has to know at once that it will write. For PostgreSQL, `Immediate` would replace the isolation level that is set for
+/// the database or the user.
+priv fn begin() -> u64 needs { sql.Db } fails { sql.Error } { sql.Db.begin(if sql.Db.dialect() is .Sqlite { .Immediate } else { .Deferred })? }
+
 /// Runs writes that return their rows. Hooks need a transaction around both, and so do several statements.
 priv fn perform<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how: How) -> Vec<M> needs { sql.Db } fails { sql.Error } {
     if queries.is_empty() { return [] }
     if queries.len() == 1 && !Model.hooked<M>() { return queries[0].returning_all<M>()? }
-    let tx = sql.Db.begin(.Immediate)?
+    let tx = begin()?
     let done = false
     defer { if !done { sql.Db.rollback(tx) ?? () } }
     let rows = inside<M>(tx, queries, how)?
@@ -373,6 +368,6 @@ priv fn now_ms() -> i64 needs { sql.Db } fails { sql.Error } {
 }
 
 priv fn count<M: Model + sql.Row + std.Clone>(q: sql.Query, how: How) -> u64 needs { sql.Db } fails { sql.Error } {
-    if !Model.hooked<M>() { return q.exec()?.to_u64() }
-    (perform<M>([returning<M>(q)], how)?).len()
+    if !Model.hooked<M>() { return sized(q.clone()).exec()?.to_u64() }
+    (perform<M>([sized(returning<M>(q.clone()))], how)?).len()
 }

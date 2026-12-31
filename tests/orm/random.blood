@@ -1,4 +1,5 @@
-/// Random queries, compared with a plain filter over the same rows in memory.
+/// Random queries, compared with a plain filter over the same rows in memory. They sort texts by their bytes, as SQLite does
+/// and PostgreSQL with the locale C.
 namespace ormtrial
 
 @derive(Eq, Show, std.Json)
@@ -162,6 +163,7 @@ fn ids(xs: Vec<i64>) -> str { list(xs) }
 /// Returns the queries whose rows differ.
 fn random(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
     let json = if sql.Db.dialect() is .Postgres { "JSONB" } else { "TEXT" }
+    for name in ["orm_samples", "orm_others"] { sql.exec_script("DROP TABLE IF EXISTS $name")? }
     sql.exec_script("CREATE TABLE orm_samples (id BIGINT PRIMARY KEY, k BIGINT NOT NULL, x BIGINT, s TEXT, r DOUBLE PRECISION, b BOOLEAN, j $json, t TEXT NOT NULL)")?
     sql.exec_script("CREATE TABLE orm_others (id BIGINT PRIMARY KEY, x BIGINT, v TEXT)")?
     let g = std.rand.seeded(seed)
@@ -237,8 +239,6 @@ fn random(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error
         pairs(mut bad, "$round left join", got_l, left, most, skip)
         if bad.len() > 12 { return bad }
     }
-    sql.exec_script("DROP TABLE orm_samples")?
-    sql.exec_script("DROP TABLE orm_others")?
     bad
 }
 

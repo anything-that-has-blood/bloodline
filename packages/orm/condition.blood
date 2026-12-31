@@ -122,6 +122,7 @@ priv fn push_place(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, at: Plac
                 push_json(mut b, "json_extract", alias, at); b.lit(" AS INTEGER) END)")
                 return
             }
+            if at.kind == .Real { b.lit(" AND "); push_json(mut b, "json_extract", alias, at); b.lit(" BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308") }
             b.lit(" THEN "); push_json(mut b, "json_extract", alias, at); b.lit(" END)")
         }
         _ => b.record_error(.Usage)
@@ -158,7 +159,8 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
             if or_none { b.lit("("); push_missing(mut b, d, alias, at, true); b.lit(" OR ") }
             push_place(mut b, d, alias, at)
             b.lit(" "); b.lit(op); b.lit(" ")
-            b.push_val(val.clone())
+            // As a word in the statement, so that PostgreSQL can always use an index for the rows with this value.
+            if d is .Postgres && val is .Bool(yes) { b.lit(if yes { "TRUE" } else { "FALSE" }) } else { b.push_val(val.clone()) }
             if or_none { b.lit(")") }
         }
         .OneOf { at, vals, most } => {
@@ -182,8 +184,12 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
         }
         .All { of } => push_nodes(mut b, d, alias, of, " AND ", "1 = 1")
         .Any { of } => push_nodes(mut b, d, alias, of, " OR ", "1 = 0")
-        // A comparison with a missing value is neither true nor false in SQL, and neither would be its opposite.
-        .Not { of } => { b.lit("NOT coalesce("); push_nodes(mut b, d, alias, of, " AND ", "1 = 1"); b.lit(", 1 = 0)") }
+        .Not { of } => {
+            // A comparison with a missing value is neither true nor false in SQL, and neither would be its opposite.
+            let unknown = of.any({ x => can_miss(x) })
+            b.lit(if unknown { "NOT coalesce(" } else { "NOT " }); push_nodes(mut b, d, alias, of, " AND ", "1 = 1")
+            if unknown { b.lit(", 1 = 0)") }
+        }
         .Within { at, text, start } => {
             if start && d is .Postgres {
                 b.lit("starts_with("); push_place(mut b, d, alias, at); b.lit(", "); b.push_val(sql.text(text)); b.lit(")")
@@ -194,6 +200,19 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
             }
         }
         .Broken { why } => b.record_error(why)
+    }
+}
+
+/// Whether a condition compares something that can be missing. Without that, the databases can use an index for its opposite.
+priv fn can_miss(node: Node) -> bool {
+    match node {
+        .Compare { at, .. } => at.optional
+        .OneOf { at, .. } => at.optional
+        .Within { at, .. } => at.optional
+        .All { of } => of.any({ x => can_miss(x) })
+        .Any { of } => of.any({ x => can_miss(x) })
+        .Not { of } => of.any({ x => can_miss(x) })
+        .Broken { .. } => false
     }
 }
 

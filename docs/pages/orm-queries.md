@@ -90,6 +90,8 @@ To load the rows that belong to several others, use `children`. It runs one quer
 ```blood orm-children
 ```
 
+It compares the ids exactly, also if the column ignores upper and lower case, and fails with `sql.Error.Usage` for a row whose id is not in the list.
+
 ## JSON
 
 Filter and sort by the fields of a `bl.orm.Json` column with `text`, `int`, `real` and `bool`. Separate nested fields with a dot, as in `int("size.width")`:
@@ -98,9 +100,9 @@ Filter and sort by the fields of a `bl.orm.Json` column with `text`, `int`, `rea
 ```
 
 - The compiler does not check these paths. A field that is absent, or that has another type, counts as a missing value.
-- `int` finds whole numbers of up to 18 digits, however they are written, such as `3.0`. All others count as missing, and so do numbers that are too large for `real`.
+- `int` finds whole numbers of up to 18 digits, however they are written, such as `3.0`. All others count as missing, and so do numbers that are too large for `real`. On SQLite, a number with a decimal point or an exponent is only exact to about 15 digits.
 - Conditions cannot search inside arrays, or compare the whole value. `is(.None)` on an optional JSON column finds the rows without one.
-- If you often filter by a field, store it in a column of its own with an index. A condition on JSON reads every row that the other conditions leave.
+- A condition on JSON reads every row that the other conditions leave. If you often filter by a field, store it in a column of its own with an index. On PostgreSQL, the database can fill it: declare the column as `color TEXT GENERATED ALWAYS AS (details->>'color') STORED`, and mark its field with `generated: true`.
 
 ## Large Tables
 
