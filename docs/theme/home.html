@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bloodline</title>
-<meta name="description" content="A web framework for the Blood language, with typed failures, composable layers and tests that run without a server.">
+<meta name="description" content="A web framework for Blood with typed errors, middleware and background jobs. It generates TypeScript clients, and works with PostgreSQL and SQLite.">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/home.css">
 </head>
@@ -15,7 +15,7 @@
 <header class="hero">
 <div class="intro">
 <h1><svg viewBox="0 0 552 86" role="img" aria-label="Bloodline"><g transform="translate(7 7)"><path d="M0 0H30Q44 0 44 14V24Q44 36 32 36H0M32 36Q44 36 44 48V58Q44 72 30 72H0V0"/><path d="M70 0V72H106"/><path d="M146 0H162Q176 0 176 14V58Q176 72 162 72H146Q132 72 132 58V14Q132 0 146 0Z"/><path d="M216 0H232Q246 0 246 14V58Q246 72 232 72H216Q202 72 202 58V14Q202 0 216 0Z"/><path d="M272 0H300Q316 0 316 16V56Q316 72 300 72H272Z"/><path d="M342 0V72H378"/><path d="M404 0V72"/><path d="M430 72V0L474 72V0"/><path d="M538 0H500V72H538M500 36H532"/></g></svg></h1>
-<p class="what">Bloodline is a small web framework for the Blood language. Write handlers with <mark>TYPED FAILURES</mark>, compose them with <mark>LAYERS</mark>, and test your app <mark>WITHOUT A SERVER</mark>.</p>
+<p class="what">Bloodline is a web framework for Blood with <mark>TYPED ERRORS</mark>, <mark>MIDDLEWARE</mark> and <mark>BACKGROUND JOBS</mark>. It generates TypeScript clients, and works with PostgreSQL and SQLite.</p>
 <p><em>Bloodline is pre-alpha,</em> and Blood's cryptography has not been audited. Do not use it in production.</p>
 <fieldset class="get"><legend class="hide">Get started with</legend>
 <input type="radio" name="with" id="agent" checked><label for="agent">AGENT</label>
@@ -57,7 +57,7 @@
 
 <section><div class="say"><h2>USE ONLY WHAT YOU NEED</h2>
 <p>Start with <b>bl</b> and <b>bl.server</b>. Add login, background jobs or rate limiting when you need them.</p></div>
-<ul class="show packs"><li class="r full"><b>bl</b><span>Requests, routing, layers, guards, sessions, static files and supervision</span></li><li class="r full"><b>bl.server</b><span>HTTP server, worker threads and multiple processes</span></li><li class="r"><b>bl.settings</b><span>Typed settings from environment variables and .env files</span></li><li class="r"><b>bl.db</b><span>Migrations, deadlines, a circuit breaker and query diagnostics</span></li><li class="r"><b>bl.migrate</b><span>Migrations from SQL files, and a migrate command</span></li><li class="r"><b>bl.orm</b><span>Typed queries, joins and hooks for your tables</span></li><li class="r"><b>bl.auth</b><span>Authentication with Google, GitHub and OpenID Connect</span></li><li class="r"><b>bl.jobs</b><span>Background jobs with retries and cron schedules</span></li><li class="r"><b>bl.ratelimit</b><span>Rate limiting per client and route</span></li><li class="r"><b>bl.bus</b><span>Pub/sub across processes, over the database</span></li><li class="r"><b>bl.cache</b><span>Results of slow queries, kept in memory</span></li><li class="r"><b>bl.idempotency</b><span>Repeated requests that run once</span></li><li class="r"><b>bl.mcp</b><span>MCP server that exposes tools to AI agents</span></li></ul></section>
+<ul class="show packs"><li class="r full"><b>bl</b><span>Requests, routing, layers, guards, sessions, static files and supervision</span></li><li class="r full"><b>bl.server</b><span>HTTP server, worker threads and multiple processes</span></li><li class="r"><b>bl.settings</b><span>Typed settings from environment variables and .env files</span></li><li class="r"><b>bl.db</b><span>Migrations, deadlines, a circuit breaker and query diagnostics</span></li><li class="r"><b>bl.migrate</b><span>Migrations from SQL files, and a migrate command</span></li><li class="r"><b>bl.orm</b><span>Typed queries, joins and hooks for your tables</span></li><li class="r"><b>bl.auth</b><span>Authentication with Google, GitHub and OpenID Connect</span></li><li class="r"><b>bl.jwt</b><span>Access tokens from your identity provider</span></li><li class="r"><b>bl.jobs</b><span>Background jobs with retries and cron schedules</span></li><li class="r"><b>bl.ratelimit</b><span>Rate limiting per client and route</span></li><li class="r"><b>bl.bus</b><span>Pub/sub across processes, over the database</span></li><li class="r"><b>bl.cache</b><span>Results of slow queries, kept in memory</span></li><li class="r"><b>bl.idempotency</b><span>Repeated requests that run once</span></li><li class="r"><b>bl.mcp</b><span>MCP server that exposes tools to AI agents</span></li><li class="r"><b>bl.metrics</b><span>Request and query metrics for Prometheus</span></li><li class="r"><b>bl.otel</b><span>Traces, metrics and logs for OpenTelemetry</span></li><li class="r"><b>bl.profile</b><span>Flame graphs of single requests</span></li></ul></section>
 
 <div class="start r"><a href="/start">Create your first app</a><p>Create two files, then run <b>blood pkg lock</b> and <b>blood run</b>.<br><span>Requires Blood 0.0.26 on macOS or Linux.</span></p></div>
 </main>

@@ -1,5 +1,5 @@
 title: Overview
-lead: A web framework for the Blood language, with typed failures, composable layers and tests that run without a server.
+lead: A web framework for Blood with typed errors, middleware and background jobs. It generates TypeScript clients, and works with PostgreSQL and SQLite.
 
 ```blood hello
 ```
