@@ -168,7 +168,8 @@ priv fn grid(name: str, level: u64, rows: u64) -> Grid {
     Grid {
         name: name.clone(), width: 200, height: 76 + rows * 38, x: 8, first: 57, row: 38, level
         head: "M8 19", head_length: 0
-        tail: "", tail_length: 0
+        // To the last stop, whose way `line` has counted.
+        tail: "V${57 + rows * 38}", tail_length: 0
     }
 }
 

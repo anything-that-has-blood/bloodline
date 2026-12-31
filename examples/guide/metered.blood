@@ -55,3 +55,16 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, metrics
     }
 }
 // docs: end
+
+test "an added note is counted" {
+    let meters = bl.metrics.Meters.new()?
+    defer bl.metrics.Meters.close(move meters)
+    let added = meters.registry.counter("notes_added_total", "Notes that were added.")?
+    defer metrics.Counter.close(move added)
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.metrics.Live(meters), bl.metrics.Queries, Counted(added), App("secret") } {
+        let _ = sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)", [])?
+        assert bl.Web.respond(bl.Req.post("/notes", "milk")).status == 201
+        let shown = bl.Web.respond(bl.Req.get("/metrics").with_header("authorization", "Bearer secret"))
+        assert shown.status == 200 && shown.body.contains("notes_added_total 1")
+    }
+}

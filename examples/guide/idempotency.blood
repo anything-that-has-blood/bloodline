@@ -25,13 +25,12 @@ pub fn payments(req: bl.Req, user: str) -> bl.Resp needs { sql.Db, bl.Log, std.s
     bl.idempotency.once(req, user, options) { req => bl.recover(try pay(req, user)) }
 }
 
-priv fn pay(req: bl.Req, user: str) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+priv fn pay(req: bl.Req, user: str) -> bl.Resp needs { sql.Db, bl.Log } fails { bl.Fail } {
     let payment = req.json<Payment>()?
+    if payment.cents <= 0 { fail bl.invalid("cents", "must be more than 0") }
     let transfer = Transfer { id: 0, sender: user.clone(), receiver: payment.to.clone(), cents: payment.cents }
-    match (try bl.orm.insert(transfer)) {
-        .Ok(_) => bl.Resp.json(201, payment)
-        .Err(_) => fail .Internal
-    }
+    let _ = bl.orm.insert(transfer) catch { e => { bl.Log.error("payment not stored: $e"); fail .Internal } }
+    bl.Resp.json(201, payment)
 }
 // docs: end
 
@@ -43,6 +42,8 @@ test "a payment that is sent twice is made once" {
         assert payments(req, "ann").status == 201
         assert payments(req, "ann").header("idempotent-replayed") == .Some("true")
         assert bl.orm.from<Transfer>().all()?.len() == 1
+        let refund = bl.Req.post("/payments", "{\"to\":\"bob\",\"cents\":-500}").with_header("idempotency-key", "5b1d02c4")
+        assert payments(refund, "ann").status == 422
     }
 }
 // docs: end

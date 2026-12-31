@@ -32,3 +32,9 @@ test "a sample that lost a line stops the build" {
     assert answers("a\nb", [("b", "404", "gone")])?.contains("<b class=\"red\">404</b>")
     assert (try answers("a", [("b", "404", "gone")])) is .Err(_)
 }
+
+test "the line reaches the last stop" {
+    let out = line(grid("wide", 32, 1), [Step { depth: 0, code: "bl.recover(try handle(req))", note: "" }])
+    assert out.contains("V95\"/>")
+    assert out.contains("cy=\"95\"")
+}

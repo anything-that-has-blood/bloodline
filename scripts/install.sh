@@ -39,7 +39,7 @@ Package {
         Dep { name: "bl.db", $(from_repo db), caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "bl.migrate", $(from_repo migrate), caps: [.Clock, .Fs, .Net, .Scheduler, .Stdio] }
         Dep { name: "bl.auth", $(from_repo auth), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "bl.cache", $(from_repo cache), caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "bl.cache", $(from_repo cache), caps: [.Clock, .Random] }
         Dep { name: "bl.bus", $(from_repo bus), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.orm", $(from_repo orm), caps: [.Clock] }
         Dep { name: "bl.idempotency", $(from_repo idempotency), caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }

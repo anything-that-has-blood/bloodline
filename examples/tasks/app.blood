@@ -38,7 +38,7 @@ pub layer App: bl.Web needs { sql.Db, bl.Sessions, bl.Log, std.sys.Random } {
     }
 }
 
-priv fn handle(req: bl.Req) -> bl.Resp needs { sql.Db, bl.Sessions } fails { bl.Fail } {
+priv fn handle(req: bl.Req) -> bl.Resp needs { sql.Db, bl.Log, bl.Sessions } fails { bl.Fail } {
     bl.limit_body(req, 64 * 1024)?
     let (route, req) = ROUTES.resolve(req)?
     // Anyone may start a session or read. Every other change needs a session and its CSRF token.
@@ -65,7 +65,7 @@ priv struct NewTask {
     title: str
 }
 
-priv fn create_task(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+priv fn create_task(req: bl.Req) -> bl.Resp needs { sql.Db, bl.Log } fails { bl.Fail } {
     let title = req.json<NewTask>()?.title.trim().clone()
     if title == "" {
         fail bl.invalid("title", "required")

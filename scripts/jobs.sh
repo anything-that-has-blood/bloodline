@@ -9,7 +9,7 @@ bin=$(pg_config --bindir 2>/dev/null || true)
 while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
 tmp=$(mktemp -d)
 pids=()
-trap 'kill -9 "${pids[@]}" 2>/dev/null || true; "$bin/pg_ctl" -D "$tmp/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+trap 'kill -9 ${pids[@]+"${pids[@]}"} 2>/dev/null || true; "$bin/pg_ctl" -D "$tmp/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 
 "$bin/initdb" -D "$tmp/data" -U postgres -A trust >/dev/null
 printf "port = %s\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\nfsync = off\n" "$port" >> "$tmp/data/postgresql.conf"
@@ -33,6 +33,7 @@ trial() {
         fi
     done
     wait 2>/dev/null || true
+    [ "$kills" -gt 0 ] || { echo "FAILED: $name: no worker was killed, so nothing was tried"; exit 1; }
     local said; said=$("$app" "$db" report)
     case "$said" in
         "different=$count runs="*" waiting=0 failed=0 held=0") ;;

@@ -44,7 +44,6 @@ priv fn account(config: bl.auth.Config, req: bl.Req, user: bl.auth.User) -> bl.R
 }
 // docs: end
 
-
 // docs: login-test
 test "the account page belongs to who is logged in" {
     let ada = bl.auth.User { id: "1", name: "Ada <3", email: "ada@example.com", picture: "", role: "" }

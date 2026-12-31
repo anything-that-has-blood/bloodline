@@ -51,7 +51,7 @@ curl http://127.0.0.1:8080/tasks
 
 | Request | Description | Session required |
 |---|---|---|
-| `GET /tasks` | returns all tasks | no |
+| `GET /tasks` | returns the first 100 tasks | no |
 | `GET /tasks/{id}` | returns one task | no |
 | `POST /tasks` | creates a task | yes |
 | `POST /tasks/{id}/done` | marks a task as done | yes |

@@ -19,7 +19,7 @@ priv fn import_tasks(req: bl.Req) -> bl.Resp needs { bl.Log } fails { bl.Fail } 
     if empty > 0 { bl.Log.warn("import skipped empty lines", [.Uint("skipped", empty)]) }
     if lines.len() > 1_000 {
         bl.Log.error("import is too large", [.Uint("lines", lines.len())])
-        fail .Internal
+        fail .PayloadTooLarge
     }
     bl.Resp.text(200, "${lines.len() - empty}")
 }

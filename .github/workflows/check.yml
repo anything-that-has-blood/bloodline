@@ -7,10 +7,10 @@ on:
 permissions:
   contents: read
 
-# A newer push replaces a run that is still going.
+# A newer push to a pull request replaces a run that is still going. On `main` each one finishes, because it can release.
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -36,7 +36,7 @@ jobs:
           git -C "$RUNNER_TEMP/bloodwork" checkout -q FETCH_HEAD
           (cd "$RUNNER_TEMP/bloodwork" && blood build bloodwork.main --release -o bloodwork)
           mkdir "$RUNNER_TEMP/badges"
-          "$RUNNER_TEMP/bloodwork/bloodwork" packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/orm packages/mcp packages/jobs --exclude packages/core/bench.blood --exclude packages/server/bench.blood --exclude packages/orm/derive.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
+          "$RUNNER_TEMP/bloodwork/bloodwork" packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/orm packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt --exclude packages/core/bench.blood --exclude packages/server/bench.blood --exclude packages/orm/derive.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -115,7 +115,7 @@ jobs:
           gh auth setup-git
           git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" badges
 
-  # A version without a tag is released once everything passes. To make a release, change the version
+  # A version without a tag is released once `check` and `build` pass. `speed` only informs, as a busy machine can fail it. To make a release, change the version
   # of all packages and rename "Unreleased" in CHANGELOG.md, whose section becomes the notes.
   release:
     needs: [check, build]

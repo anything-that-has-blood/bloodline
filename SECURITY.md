@@ -8,4 +8,4 @@ says only that you found something, and we answer there with a private way.
 ## What to know before you use it
 
 Blood is pre-alpha, and so is Bloodline. Nobody has audited Blood's cryptography and TLS, which sessions, logins, tokens and connections
-use. Do not use Bloodline in production. [Limitations](docs/pages/limits.md) lists what is missing.
+use. [Limitations](docs/pages/limits.md) lists what is missing.

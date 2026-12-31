@@ -48,7 +48,7 @@ When a setting is defined in more than one place, the first of these wins:
 3. `.env`, for the defaults of the project
 4. The default value of the field
 
-Variables that are set in production therefore always take precedence over a file. Both files are optional, and are read from the working directory. To load them from another directory, pass its path:
+Variables that are set in production therefore always take precedence over a file. Both files are optional, and are read from the working directory. A variable of the environment that is not valid UTF-8 counts as not set. To load the files from another directory, pass its path:
 
 ```text
 let settings = bl.settings.load<Settings>("conf")?
@@ -65,6 +65,8 @@ configuration error (3 issues):
   3. PORT: invalid value: expected u16, got <REDACTED> (from ./.env:1:1 (PORT))
 blood failure: config.Error
 ```
+
+A line in a `.env` file that cannot be parsed ends the check early: the report then only contains the syntax errors, and the fields are checked once they are corrected.
 
 Values are never part of the report, whether or not the field is a secret.
 

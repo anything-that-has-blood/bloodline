@@ -51,13 +51,30 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const input = $("search"), list = $("results")
+  const found = document.createElement("p") // for screen readers, which do not see the list open
+  found.className = "sr"
+  found.setAttribute("role", "status")
+  list.after(found)
   let index
-  const load = async () => (index ??= await (await fetch(new URL("search.json", site))).json())
+  const load = async () => {
+    if (index) return index
+    const answer = await fetch(new URL("search.json", site))
+    if (!answer.ok) throw new Error(answer.status)
+    return (index = await answer.json())
+  }
+  const say = (text) => {
+    const item = document.createElement("li"), p = document.createElement("p")
+    p.textContent = found.textContent = text
+    item.append(p)
+    list.replaceChildren(item)
+    list.hidden = false
+  }
   const show = async () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean)
-    if (!words.length) { list.hidden = true; return }
+    if (!words.length) { list.hidden = true; found.textContent = ""; return }
     const typed = input.value
-    const all = await load()
+    let all
+    try { all = await load() } catch { if (input.value === typed) say("The search could not be loaded. Type again to retry."); return }
     if (input.value !== typed) return
     const score = (e) => words.reduce((sum, w) => {
       const title = e.t.toLowerCase()
@@ -74,12 +91,8 @@ document.addEventListener("DOMContentLoaded", () => {
       item.append(a)
       return item
     }))
-    if (!hits.length) {
-      const item = document.createElement("li"), p = document.createElement("p")
-      p.textContent = `No results for “${typed}”.`
-      item.append(p)
-      list.append(item)
-    }
+    if (!hits.length) return say(`No results for “${typed}”.`)
+    found.textContent = hits.length === 1 ? "1 result" : `${hits.length} results`
     list.hidden = false
   }
   input.addEventListener("input", show)
@@ -101,5 +114,5 @@ document.addEventListener("DOMContentLoaded", () => {
     const next = at + (e.key === "ArrowDown" ? 1 : -1)
     next < 0 ? input.focus() : links[Math.min(next, links.length - 1)].focus()
   })
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") list.querySelector("a")?.click() })
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !list.hidden) list.querySelector("a")?.click() })
 })

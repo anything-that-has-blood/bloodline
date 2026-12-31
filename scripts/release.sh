@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' packages/core/package.blood)
 [ -n "$version" ] || { echo "packages/core/package.blood has no version" >&2; exit 1; }
-for package in packages/*/package.blood; do
+for package in packages/*/package.blood examples/*/package.blood tests/*/package.blood tools/*/package.blood docs/package.blood; do
     grep -q "^ *version: \"$version\"$" "$package" || { echo "$package does not have version $version" >&2; exit 1; }
 done
 

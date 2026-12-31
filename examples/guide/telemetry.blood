@@ -52,7 +52,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, sql.
     provide {
         bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), std.tasks.PoolTasks
         sql.sqlite.Memory, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
-        App(std.sys.Env.var("OTHER") ?? "http://127.0.0.1:8080")
+        App(std.sys.Env.var("OTHER") ?? "http://127.0.0.1:8081")
     } {
         let _ = sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)", [])?
         let _ = bl.orm.insert_all([Note { id: 0, body: "milk" }, Note { id: 0, body: "bread" }])?

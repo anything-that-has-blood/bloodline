@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks bl.auth, bl.orm and the migrations of all packages with a PostgreSQL of its own, and bl.db while that hangs, stops and restarts, and with an SQLite file
-# that several processes write to while others are killed.
+# Checks bl.auth, bl.orm and the migrations of all packages with a PostgreSQL of its own, and bl.db while that hangs,
+# stops and restarts, and with an SQLite file that several processes write to while others are killed.
 #   scripts/database.sh <the built dbtrial.main> <the built authtrial.main> <the built migratetrial.main> <the built ormtrial.main> [port]
 set -eu
 app=$1 auth=$2 migrate=$3 orm=$4 port=${5:-5490}

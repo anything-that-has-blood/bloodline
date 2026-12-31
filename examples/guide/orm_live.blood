@@ -21,15 +21,16 @@ impl bl.orm.Hooks for Price {
 // docs: end
 
 // docs: orm-live-app
-pub layer App: bl.Web needs { sql.Db } {
+pub layer App: bl.Web needs { sql.Db, bl.Log } {
     fn respond(req: bl.Req) -> bl.Resp { bl.recover(try handle(req)) }
 }
 
-fn handle(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+fn handle(req: bl.Req) -> bl.Resp needs { sql.Db, bl.Log } fails { bl.Fail } {
     match (req.method, req.path) {
         ("GET", "/prices/live") => bl.Resp.live("prices")
         ("PUT", "/prices") => {
-            let price = bl.orm.upsert(req.json<Price>()?) catch { _ => fail .Internal }
+            let sent = req.json<Price>()?
+            let price = bl.orm.upsert(sent) catch { e => { bl.Log.error("price not stored: $e"); fail .Internal } }
             bl.Resp.json(200, price)
         }
         _ => fail .NotFound
