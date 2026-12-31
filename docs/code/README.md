@@ -8,7 +8,7 @@ When a file changed since its note, the script says so. Correct the note, then r
 
 How the packages depend on each other: https://blooddraw.fly.dev/b/sJY-1P_9DaQ88lpkh6nAB5wUX7C8jr00
 
-## Documentation
+### Documentation
 
 Build the documentation and serve it at `http://127.0.0.1:8090`:
 
@@ -17,6 +17,6 @@ blood build docsite.main -o bin/docsite && bin/docsite
 blood build docs.main -o bin/docs && bin/docs
 ```
 
-## Coverage
+### Coverage
 
 CI measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows, and run it with the arguments in `.github/workflows/check.yml`, without `--fail-under` and `--badge`.
