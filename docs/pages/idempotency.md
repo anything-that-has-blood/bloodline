@@ -29,7 +29,7 @@ bl.db.migrate([bl.idempotency.migrations(), tables()])?
 
 ## Quick Start
 
-Wrap a handler in `bl.idempotency.once`:
+Wrap a handler in `bl.idempotency.once`. This one adds a row with [`bl.orm`](orm):
 
 ```blood idempotency
 ```

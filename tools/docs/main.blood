@@ -218,9 +218,10 @@ priv fn build(prefix: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.
     anchors.insert("index", [])
     std.sys.write_text("$SITE/index.html", at_prefix(home(mut book, std.sys.Fs.read_text("docs/theme/home.html")?)?, prefix))?
     std.sys.write_text("$SITE/search.json", "[${std.text.join(search, ",")}]")?
+    std.sys.Fs.make_dir_all("$SITE/fonts")?
     // Read by the badge in README.md, through shields.io.
     std.sys.write_text("$SITE/tests.json", "{\"schemaVersion\":1,\"label\":\"tests\",\"message\":\"${count_tests()?}\",\"color\":\"blue\"}")?
-    for name in ["style.css", "home.css", "site.js", "icon.svg"] { let _ = std.sys.Fs.copy_file("docs/theme/$name", "$SITE/$name")? }
+    for name in ["style.css", "home.css", "home.js", "site.js", "icon.svg", "fonts/figtree.woff2", "fonts/plex-mono.woff2", "fonts/plex-mono-600.woff2", "fonts/figtree-OFL.txt", "fonts/plex-mono-OFL.txt"] { let _ = std.sys.Fs.copy_file("docs/theme/$name", "$SITE/$name")? }
 
     let wrong = problems(book, anchors)
     if !wrong.is_empty() { fail Problem { why: std.text.join(wrong, "\n") } }

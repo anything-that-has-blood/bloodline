@@ -1,8 +1,9 @@
 namespace telemetry
 
 // docs: otel-app
-@derive(sql.Row, std.Json)
-struct Note { id: i64, body: str }
+@derive(bl.orm.Model, std.Json)
+@bl.orm.Model(table: "notes")
+struct Note { @bl.orm.Model(key: true, generated: true) id: i64, body: str }
 
 /// Everything here is recorded: the request, its statements, its calls to other services and its log lines.
 pub layer App(other: str): bl.Web needs { bl.otel.Tracer, bl.metrics.Meter, bl.Log, sql.Db, http.Client, std.sys.Clock } {
@@ -19,7 +20,7 @@ priv fn handle(req: bl.Req, other: str) -> bl.Resp needs { bl.otel.Tracer, sql.D
     let (route, req) = ROUTES.resolve(req)?
     match route {
         .ListNotes => {
-            let notes = sql.query_as<Note>("SELECT id, body FROM notes LIMIT 1000", []) ?? fail .ServiceUnavailable
+            let notes = bl.orm.from<Note>().limit(1_000).all() ?? fail .ServiceUnavailable
             // A step of your own.
             let sorted = bl.otel.step(req.span(), "sort notes") { _ => by_body(notes) }
             bl.Resp.json(200, sorted)
@@ -54,7 +55,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, sql.
         App(std.sys.Env.var("OTHER") ?? "http://127.0.0.1:8080")
     } {
         let _ = sql.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)", [])?
-        let _ = sql.exec("INSERT INTO notes (body) VALUES ('milk'), ('bread')", [])?
+        let _ = bl.orm.insert_all([Note { id: 0, body: "milk" }, Note { id: 0, body: "bread" }])?
         bl.server.graceful() { serve(telemetry)? }
     }
 }

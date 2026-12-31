@@ -40,7 +40,7 @@ Declare the jobs of a queue as an enum with one variant for each job, and implem
 ```blood jobs-define
 ```
 
-Add a job with `bl.jobs.push`. Inside a transaction, the job is part of it:
+Add a job with `bl.jobs.push`. Inside a transaction, the job is part of it. `User` is a model of [`bl.orm`](orm), which this example uses to add the user. Statements of `sql` work in the same way:
 
 ```blood jobs-push
 ```

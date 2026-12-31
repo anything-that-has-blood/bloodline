@@ -17,11 +17,16 @@ layer OnMessage: bl.bus.Listener needs { Prices, http.SseHub } {
 }
 // docs: end
 
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "prices")
+struct Price { @bl.orm.Model(key: true) name: str, cents: i64 }
+
 // docs: bus-send
 fn change_price(name: str, cents: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error, bl.bus.TransportError } {
+    let p = Price.c()
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
-            let _ = sql.exec("UPDATE prices SET cents = ? WHERE name = ?", [sql.int(cents), sql.text(name)])?
+            let _ = bl.orm.update<Price>().set(p.cents, cents).filter(p.name.is(name)).run()?
             bl.bus.send_on_commit(bl.bus.Message { topic: "prices" })?
         }
     }?

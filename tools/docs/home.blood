@@ -1,5 +1,5 @@
-/// The homepage: `docs/theme/home.html`, with samples from the examples and the red line drawn around
-/// them. It has no script. The line follows the scroll position with CSS, see `docs/theme/home.css`.
+/// The homepage: `docs/theme/home.html`, with samples from the examples and the line of a request drawn beside its
+/// layers. `docs/theme/home.js` runs the slides, and the page is complete without it.
 namespace docsite
 
 /// One row of the request path: how deep it is nested, its code, and what the layer does there.
@@ -163,6 +163,15 @@ priv fn sample(mut book: Book, name: str) -> str fails { Problem } {
     code
 }
 
+/// The drawing beside the layers. Phones get narrower levels.
+priv fn grid(name: str, level: u64, rows: u64) -> Grid {
+    Grid {
+        name: name.clone(), width: 200, height: 76 + rows * 38, x: 8, first: 57, row: 38, level
+        head: "M8 19", head_length: 0
+        tail: "", tail_length: 0
+    }
+}
+
 pub fn home(mut book: Book, template: str) -> str fails { Problem } {
     // Its links are checked like those of the other pages.
     let hrefs = template.split(" href=\"/")
@@ -173,19 +182,8 @@ pub fn home(mut book: Book, template: str) -> str fails { Problem } {
     let steps = steps(sample(mut book, "stack")?)?
     let service = std.text.split_once(sample(mut book, "api-service")?, "@derive(http.Api)") ?? fail Problem { why: "home: 'api-service' has no annotated service" }
     let api = "@derive(http.Api)${service.after}"
-    let end: u64 = 132 + steps.len() * 42
-    let wide = Grid {
-        name: "wide", width: 1200, height: 680, x: 536, first: 132, row: 42, level: 36
-        head: "M470 68H528Q536 68 536 76", head_length: 88
-        tail: "V594Q536 606 524 606H318Q306 606 306 618V680", tail_length: 680 - end + 230
-    }
-    let slim = Grid {
-        name: "slim", width: 342, height: 460, x: 8, first: 57, row: 38, level: 16
-        head: "M8 19", head_length: 0
-        tail: "V460", tail_length: 460 - 57 - steps.len() * 38
-    }
     fill(template, [
-        ("lines", "${line(wide, steps)}${line(slim, steps)}")
+        ("lines", "${line(grid("wide", 32, steps.len()), steps)}${line(grid("slim", 14, steps.len()), steps)}")
         ("stack", stack_rows(steps))
         ("failing", answers(sample(mut book, "failing")?, [
             ("bl.limit_body(", "413", "payload_too_large")
@@ -197,6 +195,10 @@ pub fn home(mut book: Book, template: str) -> str fails { Problem } {
         ("hooks", hooks(api)?)
         ("bars", bars())
         ("lanes", lanes())
-        ("jobs", highlight(sample(mut book, "jobs-push")?, "blood"))
+        ("server", highlight(sample(mut book, "home-server")?, "blood"))
+        ("orm", highlight(sample(mut book, "home-orm")?, "blood"))
+        ("jobs", highlight(sample(mut book, "home-jobs")?, "blood"))
+        ("auth", highlight(sample(mut book, "home-auth")?, "blood"))
+        ("mcp", highlight(sample(mut book, "home-mcp")?, "blood"))
     ])?
 }

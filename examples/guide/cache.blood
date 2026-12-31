@@ -1,31 +1,32 @@
 namespace cache
 
-@derive(sql.Row, std.Json, Eq)
-struct Price { name: str, cents: i64 }
-
 // docs: cache-get
+@derive(bl.orm.Model, std.Json)
+@bl.orm.Model(table: "prices")
+struct Price { @bl.orm.Model(key: true) name: str, cents: i64 }
+
 priv fn prices() -> Vec<Price> needs { bl.cache.Cache, sql.Db } fails { sql.Error } {
     bl.cache.get_or<Vec<Price>>("prices", 60_000) {
-        sql.query_as<Price>("SELECT name, cents FROM prices ORDER BY name", [])?
+        bl.orm.from<Price>().order(Price.c().name.asc()).all()?
     }
 }
 // docs: end
 
 // docs: cache-forget
 priv fn change_price(name: str, cents: i64) needs { bl.cache.Cache, sql.Db } fails { sql.Error } {
-    sql.tx_write() { mut t =>
-        provide { sql.InTx(t.id()) } { let _ = sql.exec("UPDATE prices SET cents = ? WHERE name = ?", [sql.int(cents), sql.text(name)])? }
-    }?
-    // After the commit. Before it, another request could load the old price again.
+    let p = Price.c()
+    let _ = bl.orm.update<Price>().set(p.cents, cents).filter(p.name.is(name)).run()?
+    // After the change is committed. Before that, another request could load the old price again.
     bl.cache.forget("prices")
 }
 // docs: end
 
 // docs: cache-bus
 priv fn change_price_everywhere(name: str, cents: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error, bl.bus.TransportError } {
+    let p = Price.c()
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
-            let _ = sql.exec("UPDATE prices SET cents = ? WHERE name = ?", [sql.int(cents), sql.text(name)])?
+            let _ = bl.orm.update<Price>().set(p.cents, cents).filter(p.name.is(name)).run()?
             bl.bus.send_on_commit(bl.bus.Message { topic: "forget", data: "prices" })?
         }
     }?

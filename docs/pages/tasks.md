@@ -62,7 +62,7 @@ curl http://127.0.0.1:8080/tasks
 
 ## Data Access
 
-Each function runs one SQL statement and maps database errors to a [failure](handlers#failing). `AUTOINCREMENT` ensures that the id of a deleted task is never reused.
+Each function reads or changes tasks with [`bl.orm`](orm), and maps database errors to a [failure](handlers#failing). `AUTOINCREMENT` ensures that the id of a deleted task is never reused.
 
 ```blood @examples/tasks/store.blood
 ```

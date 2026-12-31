@@ -3,8 +3,20 @@ namespace guide.idempotency
 @derive(std.Json)
 struct Payment { to: str, cents: i64 }
 
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "payments")
+struct Transfer {
+    @bl.orm.Model(key: true, generated: true) id: i64
+    sender: str
+    receiver: str
+    cents: i64
+}
+
 priv fn tables() -> bl.db.Migrations {
-    bl.db.Migrations { owner: "app", list: [bl.db.Migration { version: 1, name: "payments", up: .Both("CREATE TABLE payments (sender TEXT NOT NULL, receiver TEXT NOT NULL, cents BIGINT NOT NULL)") }] }
+    bl.db.Migrations { owner: "app", list: [bl.db.Migration { version: 1, name: "payments", up: .Each {
+        postgres: "CREATE TABLE payments (id BIGSERIAL PRIMARY KEY, sender TEXT NOT NULL, receiver TEXT NOT NULL, cents BIGINT NOT NULL)"
+        sqlite: "CREATE TABLE payments (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, receiver TEXT NOT NULL, cents BIGINT NOT NULL)"
+    } }] }
 }
 
 // docs: idempotency
@@ -15,7 +27,8 @@ pub fn payments(req: bl.Req, user: str) -> bl.Resp needs { sql.Db, bl.Log, std.s
 
 priv fn pay(req: bl.Req, user: str) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
     let payment = req.json<Payment>()?
-    match (try sql.exec("INSERT INTO payments (sender, receiver, cents) VALUES (?, ?, ?)", [sql.text(user), sql.text(payment.to), sql.int(payment.cents)])) {
+    let transfer = Transfer { id: 0, sender: user.clone(), receiver: payment.to.clone(), cents: payment.cents }
+    match (try bl.orm.insert(transfer)) {
         .Ok(_) => bl.Resp.json(201, payment)
         .Err(_) => fail .Internal
     }
@@ -29,7 +42,7 @@ test "a payment that is sent twice is made once" {
         let req = bl.Req.post("/payments", "{\"to\":\"bob\",\"cents\":500}").with_header("idempotency-key", "8e03978e")
         assert payments(req, "ann").status == 201
         assert payments(req, "ann").header("idempotent-replayed") == .Some("true")
-        assert sql.scalar<i64>("SELECT count(*) FROM payments", [])? == 1
+        assert bl.orm.from<Transfer>().all()?.len() == 1
     }
 }
 // docs: end

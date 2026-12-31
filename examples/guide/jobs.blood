@@ -22,11 +22,15 @@ priv fn tables() -> bl.db.Migrations {
     }
 }
 
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "users")
+struct User { @bl.orm.Model(key: true) name: str }
+
 // docs: jobs-push
 priv fn sign_up(name: str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
-            let _ = sql.exec("INSERT INTO users (name) VALUES (?)", [sql.text(name)])?
+            let _ = bl.orm.insert(User { name: name.clone() })?
             let _ = bl.jobs.push(Mail.Welcome { user: name.clone() })?
             let _ = bl.jobs.push_with(
                 Mail.Reminder { user: name.clone(), days: 3 },

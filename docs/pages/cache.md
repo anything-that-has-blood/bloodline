@@ -25,7 +25,7 @@ Provide `bl.cache.Memory(bl.cache.Options {})` once in `main`, around the server
 
 ## Quick Start
 
-`get_or` returns the stored value. If there is none, it runs the block and keeps the result, here for 60 seconds:
+`get_or` returns the stored value. If there is none, it runs the block and keeps the result, here for 60 seconds. The block reads the prices with [`bl.orm`](orm), but any code can be in it:
 
 ```blood cache-get
 ```

@@ -1,0 +1,141 @@
+/// The samples of the homepage. They are narrow, because they are shown beside the names of the packages. The tests
+/// check the results that the page shows under each of them, see `docs/theme/home.html`.
+namespace guide.home
+
+// docs: home-server
+fn greet(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let name = req.query("name") ?? "world"
+    if name.len() > 40 { fail .BadRequest }
+    bl.Resp.text(200, "Hello, ${name}!")
+}
+
+pub fn main() needs { std.sys.Host }
+    fails { std.sys.IoError, http.RouteConflict }
+{
+    provide { bl.Log.Stderr, App } { bl.server.serve(8080)? }
+}
+// docs: end
+
+pub layer App: bl.Web needs { bl.Log } {
+    fn respond(req: bl.Req) -> bl.Resp { bl.access_log(req) { req => bl.recover(try greet(req)) } }
+}
+
+@derive(bl.orm.Model, std.Json)
+@bl.orm.Model(table: "tasks")
+struct Task {
+    @bl.orm.Model(key: true, generated: true) id: i64
+    title: str
+    done: bool
+}
+
+// docs: home-orm
+fn open_tasks() -> Vec<Task>
+    needs { sql.Db } fails { sql.Error }
+{
+    let t = Task.c()
+    bl.orm.from<Task>()
+        .filter(t.done.is(false))
+        .order(t.id.desc())
+        .limit(20)
+        .all()?
+}
+// docs: end
+
+@derive(std.Json)
+enum Mail { Welcome { user: str } }
+
+impl bl.jobs.Job for Mail { fn queue() -> str { "home" } }
+
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "users")
+struct User { @bl.orm.Model(key: true) name: str }
+
+// docs: home-jobs
+fn sign_up(name: str)
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error }
+{
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } {
+            let _ = bl.orm.insert(User { name: name.clone() })?
+            let mail = Mail.Welcome { user: name.clone() }
+            let _ = bl.jobs.push(mail)?
+        }
+    }?
+}
+// docs: end
+
+// docs: home-auth
+fn me(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let user = bl.auth.require_user(req)?
+    bl.Resp.json(200, user)
+}
+
+pub layer Account: bl.Web needs { bl.auth.Auth } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.auth.routes(req) { req =>
+            bl.recover(try me(req))
+        }
+    }
+}
+// docs: end
+
+@derive(std.Json)
+struct NewTask { title: str }
+
+// docs: home-mcp
+fn use_tool(call: mcp.Tool.Call) -> bl.mcp.Reply {
+    if call.name != "add_task" { return .Unknown }
+    let task = call.decode<NewTask>() catch {
+        _ => return .Tool(mcp.Tool.Result.error("No title."))
+    }
+    let done = "Added ${task.title}."
+    .Tool(mcp.Tool.Result.text(done))
+}
+// docs: end
+
+test "the server greets" {
+    provide { bl.Log.Off, App } {
+        let resp = bl.Web.respond(bl.Req.get("/?name=Ada"))
+        assert resp.status == 200 && resp.body == "Hello, Ada!"
+    }
+}
+
+test "open tasks are read, and finished ones are not" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        let _ = sql.exec("CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done BOOLEAN NOT NULL)", [])?
+        let _ = bl.orm.insert(Task { id: 0, title: "Buy milk", done: false })?
+        let _ = bl.orm.insert(Task { id: 0, title: "Sleep", done: true })?
+        assert std.json.encode<Vec<Task>>(open_tasks()?) == "[{\"id\":1,\"title\":\"Buy milk\",\"done\":false}]"
+    }
+}
+
+test "a new user gets one mail" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let _ = sql.exec("CREATE TABLE users (name TEXT PRIMARY KEY)", [])?
+        sign_up("ada")?
+        let ran = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions {}) { job =>
+            match job { .Welcome { user } => if user == "ada" { .Ok(()) } else { .Err("wrong user") } }
+        }?
+        assert ran == 1 && bl.orm.from<User>().all()?.len() == 1
+    }
+}
+
+test "without a login, the response is a 401" {
+    provide { bl.auth.Fake, Account } {
+        let resp = bl.Web.respond(bl.Req.get("/me"))
+        assert resp.status == 401 && resp.body.contains("\"error\":\"unauthorized\"")
+    }
+}
+
+test "an agent adds a task" {
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"title":"Buy milk"}}}"#
+    let schema = mcp.Schema.parse(r#"{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"#)?
+    let tools = mcp.Catalog.new(tools: [mcp.Tool.new("add_task", "Adds a task to the list.", schema)])?
+    let req = bl.Req.post("/mcp", call).with_header("content-type", "application/json")
+    let resp = bl.mcp.respond(req, bl.mcp.Server { name: "tasks", version: "1.0.0" }, move tools) { event =>
+        match event { .CallTool { call } => use_tool(call), _ => .Unknown }
+    }?
+    assert resp.status == 200 && resp.body.contains("Added Buy milk.")
+}
