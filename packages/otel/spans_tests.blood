@@ -219,7 +219,7 @@ test "bl.otel.the standard variables decide what goes where" {
 }
 
 test "bl.otel.a collector that is away is named as the reason" {
-    provide { std.sys.TlsRoots.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Poll.Live, std.tasks.PoolTasks, std.sys.Stdio.Capture, bl.Log.Stderr } {
+    provide { tls.Disabled, std.sys.TlsRoots.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Poll.Live, std.tasks.PoolTasks, std.sys.Stdio.Capture, bl.Log.Stderr } {
         let telemetry = opened([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1"), ("OTEL_METRICS_EXPORTER", "none"), ("OTEL_LOGS_EXPORTER", "none")], Options {})?
         defer close(move telemetry)
         provide { Live(telemetry) } { run(telemetry) { root("work") { _ => () } } }

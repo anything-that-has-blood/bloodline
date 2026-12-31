@@ -65,7 +65,7 @@ priv fn answer(req: bl.Req) -> bl.Resp needs { bl.Live, sql.Db, std.sys.Clock, S
     }
 }
 
-priv layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log, bl.bus.Listener } {
+priv layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto, bl.Log, bl.bus.Listener } {
     fn run(stop: bl.bus.Stop) { provide { sql.pg.Pooled(pool), bl.bus.Database } { bl.bus.receive(stop, bl.bus.Options {}) } }
 }
 
@@ -80,23 +80,25 @@ priv fn serve(port: str) needs { std.sys.Host, sql.Db, bl.bus.Receiver, bl.Log, 
 }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError, http.RouteConflict } {
-    let args = std.os.args()
-    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
-    if args[0].starts_with("postgres") {
-        let pool = sql.pg.Pool.open_url(args[0])?
-        defer sql.pg.Pool.close(move pool)
-        if args[1] == "migrate" { provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.bus.migrations()])? }; return }
-        provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), SlowestMem, Timed, FromPool(pool), sql.pg.Pooled(pool) } {
-            bl.server.graceful() { serve(args[2])? }
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let args = std.os.args()
+        let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+        if args[0].starts_with("postgres") {
+            let pool = sql.pg.Pool.open_url(args[0])?
+            defer sql.pg.Pool.close(move pool)
+            if args[1] == "migrate" { provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.bus.migrations()])? }; return }
+            provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), SlowestMem, Timed, FromPool(pool), sql.pg.Pooled(pool) } {
+                bl.server.graceful() { serve(args[2])? }
+            }
+            return
         }
-        return
-    }
-    provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } {
-        if args[1] == "migrate" { let _ = bl.db.migrate([bl.bus.migrations()])?; return }
-        provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), SlowestMem, Timed } {
-            bl.server.graceful() {
-                bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
-                    provide { FromShared(shared), bl.db.FromShared(shared) } { serve(args[2])? }
+        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } {
+            if args[1] == "migrate" { let _ = bl.db.migrate([bl.bus.migrations()])?; return }
+            provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), SlowestMem, Timed } {
+                bl.server.graceful() {
+                    bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+                        provide { FromShared(shared), bl.db.FromShared(shared) } { serve(args[2])? }
+                    }
                 }
             }
         }

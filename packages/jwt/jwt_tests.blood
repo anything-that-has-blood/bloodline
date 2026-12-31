@@ -12,7 +12,7 @@ priv fn good() -> jwt.Claims needs { std.sys.Clock } {
 
 priv fn sent(token: str) -> bl.Req { bl.Req.get("/").with_header("authorization", "Bearer $token") }
 
-priv fn status_of(req: bl.Req, key: jwt.VerifyingKey) -> u16 needs { std.sys.Clock } {
+priv fn status_of(req: bl.Req, key: jwt.VerifyingKey) -> u16 needs { std.sys.Clock, crypto.Crypto } {
     match try require(req, key, rules()) { .Ok(_) => 200, .Err(e) => e.status() }
 }
 
@@ -22,7 +22,7 @@ priv fn seed(byte: u8) -> [u8; 32] { [byte; 32] }
 struct Mine { sub: str, scope: str, iss: str, aud: str, exp: i64 }
 
 test "bl.jwt.a good token gives its claims" {
-    provide { std.sys.Clock.Live } {
+    provide { std.sys.Clock.Live, crypto.Unaudited } {
         let key = jwt.SigningKey.ed25519_from_array(seed(7))
         let public = key.verifying_key()?
         let token = jwt.sign(jwt.Header.new(.EdDSA), good(), key)?
@@ -37,7 +37,7 @@ test "bl.jwt.a good token gives its claims" {
 }
 
 test "bl.jwt.claims that are wrong or missing are refused" {
-    provide { std.sys.Clock.Live } {
+    provide { std.sys.Clock.Live, crypto.Unaudited } {
         let key = jwt.SigningKey.hs256(seed(7))?
         let public = jwt.VerifyingKey.hs256(seed(7))?
         let now = seconds()
@@ -62,7 +62,7 @@ test "bl.jwt.claims that are wrong or missing are refused" {
 }
 
 test "bl.jwt.forged tokens are refused" {
-    provide { std.sys.Clock.Live } {
+    provide { std.sys.Clock.Live, crypto.Unaudited } {
         let key = jwt.SigningKey.ed25519_from_array(seed(7))
         let public = key.verifying_key()?
         let token = jwt.sign(jwt.Header.new(.EdDSA), good(), key)?

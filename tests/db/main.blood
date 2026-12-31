@@ -14,14 +14,14 @@ priv fn nap(ms: u64) {
 }
 
 /// One query, as one request would run it.
-priv fn ask(pool: sql.pg.Pool, q: str) -> str needs { bl.db.Breaker, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+priv fn ask(pool: sql.pg.Pool, q: str) -> str needs { bl.db.Breaker, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto } {
     provide { bl.db.DeadlinePoll(bl.db.after_ms(LIMIT_MS)), bl.db.DeadlineNet, sql.pg.Pooled(pool), bl.db.Guard } {
         match (try number(q)) { .Ok(_) => "ok", .Err(e) => std.text.show(e) }
     }
 }
 
 /// Four requests at once, so that several connections are idle when the database goes away.
-priv fn watch(pool: sql.pg.Pool, seconds: u64) needs { bl.db.Breaker, std.tasks.Tasks, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+priv fn watch(pool: sql.pg.Pool, seconds: u64) needs { bl.db.Breaker, std.tasks.Tasks, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto } {
     let q = "SELECT 1::bigint AS n FROM pg_sleep(0.005)"
     let start = std.sys.Clock.now()
     let last = ""
@@ -72,25 +72,27 @@ priv fn one_in(tx_id: u64) -> i64 needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError } {
-    let args = std.os.args()
-    if args[1] == "write" {
-        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { say(count_up(std.num.parse_u64(args[2]) ?? 1)?) }
-        return
-    }
-    let pool = sql.pg.Pool.open_url(args[0])?
-    defer sql.pg.Pool.close(move pool)
-    match args[1] {
-        "migrate" => provide { sql.pg.Pooled(pool) } {
-            let list: Vec<bl.db.Migration> = []
-            for i in 1i64..21 { list.push(step(i, "CREATE TABLE trial_race_$i (id BIGINT); DO $$$$ BEGIN PERFORM pg_sleep(0.01); END $$$$")) }
-            // PostgreSQL waits for every older transaction here, also for those of the other processes.
-            list[9] = bl.db.Migration { version: 10, name: "index", up: .Postgres("DROP INDEX CONCURRENTLY IF EXISTS trial_race; CREATE INDEX CONCURRENTLY trial_race ON trial_race_1 (id)"), transaction: false }
-            say("${bl.db.migrate([bl.db.Migrations { owner: "trial_race", list }])?}")
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let args = std.os.args()
+        if args[1] == "write" {
+            provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { say(count_up(std.num.parse_u64(args[2]) ?? 1)?) }
+            return
         }
-        "suite" => provide { sql.pg.Pooled(pool) } { say("suite: ${migrations()?}${undoing()?}${upgrading()?}${recording()?}${splitting()?}${undone()?}") }
-        "watch" => provide { std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions { pause_ms: 300 }) } {
-            watch(pool, std.num.parse_u64(args[2]) ?? 1)
+        let pool = sql.pg.Pool.open_url(args[0])?
+        defer sql.pg.Pool.close(move pool)
+        match args[1] {
+            "migrate" => provide { sql.pg.Pooled(pool) } {
+                let list: Vec<bl.db.Migration> = []
+                for i in 1i64..21 { list.push(step(i, "CREATE TABLE trial_race_$i (id BIGINT); DO $$$$ BEGIN PERFORM pg_sleep(0.01); END $$$$")) }
+                // PostgreSQL waits for every older transaction here, also for those of the other processes.
+                list[9] = bl.db.Migration { version: 10, name: "index", up: .Postgres("DROP INDEX CONCURRENTLY IF EXISTS trial_race; CREATE INDEX CONCURRENTLY trial_race ON trial_race_1 (id)"), transaction: false }
+                say("${bl.db.migrate([bl.db.Migrations { owner: "trial_race", list }])?}")
+            }
+            "suite" => provide { sql.pg.Pooled(pool) } { say("suite: ${migrations()?}${undoing()?}${upgrading()?}${recording()?}${splitting()?}${undone()?}") }
+            "watch" => provide { std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions { pause_ms: 300 }) } {
+                watch(pool, std.num.parse_u64(args[2]) ?? 1)
+            }
+            _ => fail std.sys.io(.Invalid, args[1])
         }
-        _ => fail std.sys.io(.Invalid, args[1])
     }
 }

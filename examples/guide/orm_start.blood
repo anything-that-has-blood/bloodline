@@ -69,7 +69,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.M
 
 // docs: orm-start-test
 test "a task is created and listed" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, App } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off, App } {
         let _ = bl.db.migrate([migrations()])?
         assert bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"Buy milk\"}")).status == 201
         assert bl.Web.respond(bl.Req.get("/tasks")).body == "[{\"id\":1,\"title\":\"Buy milk\",\"done\":false}]"

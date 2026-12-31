@@ -143,7 +143,7 @@ fn total_stars() -> i64 needs { sql.Db } fails { sql.Error } {
 // docs: end
 
 test "the queries of the documentation" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = bl.db.migrate([migrations()])?
         let _ = bl.orm.insert_all([User { id: 1, name: "ann" }, User { id: 2, name: "bob" }])?
         let details = bl.orm.Json { value: Details { color: .Some("red"), pages: 12 } }

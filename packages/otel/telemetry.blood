@@ -31,6 +31,8 @@ pub struct Telemetry {
 /// the metrics are kept, for `bl.metrics.show`. `OTEL_SERVICE_NAME` replaces `service`.
 pub fn open(service: str, options: Options = Options {}) -> Telemetry needs { std.sys.Env, std.sys.Clock, std.sys.Random } fails { otel.Error, metrics.Error, std.os.Errno } {
     let resource = otel.resource_from_env()
+    // What Blood sets if the variables have no name.
+    resource.attributes = resource.attributes.filter { a => a.key != "service.name" || a.value != .Str("unknown_service") }
     if !names(resource, "service.name") { resource.attributes.push(otel.Attribute.str("service.name", service)) }
     // The metrics of two processes with the same name would overwrite each other without it.
     if !names(resource, "service.instance.id") { resource.attributes.push(otel.Attribute.str("service.instance.id", unrecorded().span.trace_id.to_hex())) }

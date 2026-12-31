@@ -32,7 +32,7 @@ priv fn providers(settings: Settings) -> Vec<bl.auth.Provider> {
 /// Provides the services of one request, with a connection of its own thread.
 pub layer OnPostgres(pools: bl.db.PerThread<sql.pg.Pool>, config: bl.auth.Config): bl.server.Worker needs {
     bl.auth.Providers, bl.db.Breaker,
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto, std.sys.Stdio
 } {
     fn respond(req: bl.Req) -> bl.Resp {
         // The callback waits for the provider first, for up to 8 seconds, and needs the database afterwards.
@@ -62,28 +62,30 @@ pub layer OnSqlite(shared: bl.db.Shared, config: bl.auth.Config): bl.server.Work
 
 // docs: login-serve
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError, config.Error } {
-    let settings = bl.settings.load<Settings>()?
-    let config = bl.auth.config(settings.url, providers(settings))?
-    let workers = bl.server.Workers { threads: 8 }
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let settings = bl.settings.load<Settings>()?
+        let config = bl.auth.config(settings.url, providers(settings))?
+        let workers = bl.server.Workers { threads: 8 }
 
-    provide { bl.Log.Stderr, std.tasks.PoolTasks, bl.auth.Providers.Live(4) } {
-        if settings.database.starts_with("postgres") {
-            let pools = bl.db.PerThread.new<sql.pg.Pool>()
-            defer bl.db.PerThread.close(move pools, |move pool: sql.pg.Pool| { sql.pg.Pool.close(move pool) })
-            for _ in 0..workers.threads { bl.db.PerThread.add(mut pools, sql.pg.Pool.open_url(settings.database)?) }
-            provide { sql.pg.Pooled(pools.values[0]) } {
-                let _ = bl.db.migrate([bl.auth.migrations()]) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
-            }
-            provide { bl.db.Breaker.Live(bl.db.BreakerOptions {}), OnPostgres(pools, config) } {
-                bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
-            }
-        } else {
-            provide { sql.sqlite.Open(settings.database, sql.sqlite.OpenOptions { readers: 4 }) } {
-                let _ = bl.db.migrate([bl.auth.migrations()])?
-                bl.server.graceful() {
-                    bl.db.share(bl.db.ShareOptions {}) { shared =>
-                        provide { OnSqlite(shared, config) } {
-                            bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+        provide { bl.Log.Stderr, std.tasks.PoolTasks, bl.auth.Providers.Live(4) } {
+            if settings.database.starts_with("postgres") {
+                let pools = bl.db.PerThread.new<sql.pg.Pool>()
+                defer bl.db.PerThread.close(move pools, |move pool: sql.pg.Pool| { sql.pg.Pool.close(move pool) })
+                for _ in 0..workers.threads { bl.db.PerThread.add(mut pools, sql.pg.Pool.open_url(settings.database)?) }
+                provide { sql.pg.Pooled(pools.values[0]) } {
+                    let _ = bl.db.migrate([bl.auth.migrations()]) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+                }
+                provide { bl.db.Breaker.Live(bl.db.BreakerOptions {}), OnPostgres(pools, config) } {
+                    bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+                }
+            } else {
+                provide { sql.sqlite.Open(settings.database, sql.sqlite.OpenOptions { readers: 4 }) } {
+                    let _ = bl.db.migrate([bl.auth.migrations()])?
+                    bl.server.graceful() {
+                        bl.db.share(bl.db.ShareOptions {}) { shared =>
+                            provide { OnSqlite(shared, config) } {
+                                bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+                            }
                         }
                     }
                 }

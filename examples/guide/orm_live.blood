@@ -67,7 +67,7 @@ priv fn migrations() -> bl.db.Migrations {
 
 // docs: orm-live-test
 test "a new price is sent" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem, App } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem, App } {
         let _ = bl.db.migrate([bl.bus.migrations(), migrations()])?
         provide { bl.bus.Database } {
             let _ = bl.bus.deliver()? // starts to listen

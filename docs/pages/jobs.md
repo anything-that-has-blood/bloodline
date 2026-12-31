@@ -24,7 +24,7 @@ Dep {
 A program without `bl.server`, such as a separate worker, also needs a grant for the cron schedules:
 
 ```text package.blood
-Grant { via: ["bl.jobs", "schedule"], caps: [.Clock] }
+Grant { source: .Blood, via: ["bl.jobs", "schedule"], caps: [.Clock] }
 ```
 
 Add its tables to your [migrations](migrations):

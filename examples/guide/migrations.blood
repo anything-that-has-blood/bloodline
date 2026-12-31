@@ -85,7 +85,7 @@ priv layer App: bl.Web needs { sql.Db } {
 }
 
 test "the migrations of the folder and of the packages apply together" {
-    provide { std.sys.Clock.Live, std.sys.MemFs, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Random.Live, sql.sqlite.Memory } {
         std.sys.Fs.make_dir_all("migrations")?
         std.sys.Fs.write("migrations/V1__create_notes.sql", std.slice.to_vec(b"CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL)"))?
         let sets = with_packages()?

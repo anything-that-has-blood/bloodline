@@ -1,7 +1,7 @@
 namespace authtrial
 
 test "every login scenario on SQLite" {
-    provide { sql.sqlite.Memory, std.sys.Clock.Live, std.sys.Random.Live } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = bl.db.migrate([bl.auth.migrations()])?
         every()?
     }
@@ -215,7 +215,7 @@ test "a session of bl.sessions never counts as a login, whatever is in it" {
 
 test "calls to providers over the limit are refused at once" {
     provide { std.sys.Host } {
-        provide { bl.auth.Providers.Live(0) } {
+        provide { tls.Disabled, bl.auth.Providers.Live(0) } {
             assert (try bl.auth.Providers.send(http.ClientRequest.get("https://localhost"))) is .Err(.ServiceUnavailable)
         }
     }

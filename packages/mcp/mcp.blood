@@ -21,7 +21,7 @@ pub struct Server {
     /// server on that person's own computer.
     pub origins: Vec<str> = []
     /// The largest message, in bytes. A larger one is refused with an error that says so.
-    pub max_message: u64 = mcp.DEFAULT_MAX_MESSAGE_BYTES
+    pub max_message: u64 = 4_194_304
 }
 
 /// The answer to an event.
@@ -65,7 +65,7 @@ pub fn respond(req: bl.Req, server: Server, move catalog: mcp.Catalog, handle: m
         .Prompt(result) => session.reply_prompt(id, move result)
         .Prompts(page) => session.reply_prompts(id, move page)
         .Resources(page) => session.reply_resources(id, move page)
-        .Contents(contents) => session.reply_resource_contents(id, move contents)
+        .Contents(contents) => session.reply_resource_contents(id, move contents) catch { _ => fail .Internal }
         .Failed(error) => session.reply_error(id, move error)
         .Unknown => session.reply_error(id, jsonrpc.RpcError.invalid_params("there is no such thing"))
         .Later(promise) => return bl.Resp.later(promise, "application/json").with_header("cache-control", "no-store")

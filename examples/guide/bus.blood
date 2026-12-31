@@ -45,7 +45,7 @@ pub layer Chat: bl.Web needs { bl.Live } {
 
 // docs: bus-serve
 layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs {
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log, bl.bus.Listener
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto, bl.Log, bl.bus.Listener
 } {
     fn run(stop: bl.bus.Stop) {
         provide { sql.pg.Pooled(pool), bl.bus.Database } { bl.bus.receive(stop, bl.bus.Options {}) }
@@ -53,18 +53,20 @@ layer FromPool(pool: sql.pg.Pool): bl.bus.Receiver needs {
 }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError, http.RouteConflict } {
-    if bl.server.processes([127, 0, 0, 1], 8080, 4)? { return }
+    provide { tls.Unaudited, crypto.Unaudited } {
+        if bl.server.processes([127, 0, 0, 1], 8080, 4)? { return }
 
-    let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
-    let pool = sql.pg.Pool.open_url(url)?
-    defer sql.pg.Pool.close(move pool)
-    provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.bus.migrations()])? }
+        let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
+        let pool = sql.pg.Pool.open_url(url)?
+        defer sql.pg.Pool.close(move pool)
+        provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.bus.migrations()])? }
 
-    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
-    provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), bl.bus.ToLive, FromPool(pool) } {
-        provide { sql.pg.Pooled(pool), bl.bus.Database, bl.bus.Live, Chat } {
-            bl.server.graceful() {
-                bl.bus.with_receiver() { bl.server.serve_live_on([127, 0, 0, 1], 8080, bl.server.Limits {})? }
+        let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+        provide { bl.Log.Stderr, std.tasks.PoolTasks, http.SseHub.Memory(topics), bl.bus.ToLive, FromPool(pool) } {
+            provide { sql.pg.Pooled(pool), bl.bus.Database, bl.bus.Live, Chat } {
+                bl.server.graceful() {
+                    bl.bus.with_receiver() { bl.server.serve_live_on([127, 0, 0, 1], 8080, bl.server.Limits {})? }
+                }
             }
         }
     }
@@ -94,7 +96,7 @@ priv layer Count: Prices, Forgotten {
 priv layer OnlyPrices: bl.bus.Listener needs { Prices } { fn heard(m: bl.bus.Message) { if m.topic == "prices" { Prices.forget() } } }
 
 test "a message is sent with the change, and passed on by its topic" {
-    provide { std.sys.Clock.Test, sql.sqlite.Memory, NoPrices, http.SseHub.None } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, NoPrices, http.SseHub.None } {
         let _ = bl.db.migrate([bl.bus.migrations()])?
         sql.exec_script("CREATE TABLE prices (name TEXT PRIMARY KEY, cents BIGINT NOT NULL); INSERT INTO prices VALUES ('tea', 100)")?
         change_price("tea", 120)?

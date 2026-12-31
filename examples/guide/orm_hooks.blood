@@ -32,7 +32,7 @@ impl bl.orm.Hooks for Note {
 
 // docs: orm-hooks-test
 test "the history has every change" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = bl.db.migrate([migrations()])?
         let n = Note.c()
         let _ = bl.orm.insert(Note { id: 1, body: "milk" })?

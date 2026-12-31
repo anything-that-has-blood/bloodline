@@ -14,7 +14,7 @@ priv layer HeardMem: Heard, bl.bus.Listener {
 priv fn message(data: str) -> bl.bus.Message { bl.bus.Message { topic: "a", data: data.clone() } }
 
 test "bl.bus.a listener gets what is sent after it started, in order and once" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory, bl.Log.Off } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
         let _ = bl.db.migrate([bl.bus.migrations()])?
         provide { bl.bus.Database } { bl.bus.send(message("before"))? }
         bl.db.share(bl.db.ShareOptions { readers: 0 }) { shared =>
@@ -48,7 +48,7 @@ test "bl.bus.a listener gets what is sent after it started, in order and once" {
 }
 
 test "bl.bus.live events are stored, and without a table the sender goes on" {
-    provide { std.sys.Clock.Test, sql.sqlite.Memory, bl.Log.Off, http.SseHub.None } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off, http.SseHub.None } {
         provide { bl.bus.Database, bl.bus.Live } { assert bl.Live.send("room", "message", "lost") == 0 }
         let _ = bl.db.migrate([bl.bus.migrations()])?
         provide { bl.bus.Database, bl.bus.Live } {
@@ -65,7 +65,7 @@ test "bl.bus.a receiver says that its table is missing" {
         scope {
             let receiver = fork {
                 let _: Option<()> = try {
-                    provide { sql.sqlite.Memory, bl.Log.Stderr, bl.bus.Database, HeardMem } { bl.bus.receive(stop, bl.bus.Options {}) }
+                    provide { std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Stderr, bl.bus.Database, HeardMem } { bl.bus.receive(stop, bl.bus.Options {}) }
                 }
             }
             nap(200)
@@ -92,7 +92,7 @@ priv fn contract() -> str needs { bl.bus.Transport, bl.bus.Listener, Heard } fai
 
 test "bl.bus.every transport keeps the same promises" {
     provide { HeardMem, bl.bus.Queue.Memory, bl.bus.InMemory } { assert contract()? == "" }
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off, HeardMem } {
         let _ = bl.db.migrate([bl.bus.migrations()])?
         provide { bl.bus.Database } { assert contract()? == "" }
     }
@@ -149,7 +149,7 @@ test "bl.bus.a queue carries messages between the threads of a process" {
 }
 
 test "bl.bus.a statement sends its message, and refuses one without a topic" {
-    provide { std.sys.Clock.Test, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = bl.db.migrate([bl.bus.migrations()])?
         let _ = bl.bus.sending(message("x"), 5).exec()?
         assert (try bl.bus.sending(bl.bus.Message { topic: "" }, 5).exec()) == .Err(.Usage)

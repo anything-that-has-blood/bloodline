@@ -54,15 +54,16 @@ Package {
         Dep { name: "mcp", source: .Blood }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "crypto", source: .Blood }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
     ]
     grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-        Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Random] }
-        Grant { via: ["bl.otel", "otel.http"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Grant { via: ["bl.otel", "otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
+        Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Random] }
+        Grant { source: .Blood, via: ["bl.otel", "otel.http"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Grant { source: .Blood, via: ["bl.otel", "otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
     ]
 }
 END
@@ -97,7 +98,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     provide { bl.cache.Off } { assert bl.cache.get_or<i64>("a", 1_000) { 1 } == 1 }
     provide { bl.otel.Off } { assert bl.otel.header_of(bl.Req.get("/").span()) == "" }
     let key = jwt.VerifyingKey.ed25519_from_array([7u8; 32])
-    assert (try bl.jwt.require(bl.Req.get("/"), key, bl.jwt.Rules { issuer: "a", audience: "b" })) is .Err(_)
+    provide { crypto.Unaudited } { assert (try bl.jwt.require(bl.Req.get("/"), key, bl.jwt.Rules { issuer: "a", audience: "b" })) is .Err(_) }
     provide { bl.metrics.Off } { assert bl.recover(try bl.metrics.show(bl.Req.get("/metrics"), "")).status == 404 }
     let tools = mcp.Catalog.new() catch { _ => return }
     let _ = try bl.mcp.respond(bl.Req.get("/"), bl.mcp.Server { name: "app", version: "1" }, move tools) { _ => .Unknown }

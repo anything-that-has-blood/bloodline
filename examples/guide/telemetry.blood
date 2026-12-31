@@ -50,7 +50,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, sql.
     let telemetry = bl.otel.open("notes", bl.otel.Options { trust_parent: true })?
     defer bl.otel.close(move telemetry)
     provide {
-        bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), std.tasks.PoolTasks
+        tls.Unaudited, bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), std.tasks.PoolTasks
         sql.sqlite.Memory, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true })
         App(std.sys.Env.var("OTHER") ?? "http://127.0.0.1:8081")
     } {
@@ -60,8 +60,8 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, sql.
     }
 }
 
-/// A function of its own, because Blood 0.0.26 refuses `bl.otel.run` directly in the block of `graceful`.
-priv fn serve(telemetry: bl.otel.Telemetry) needs { std.sys.Host, std.tasks.Tasks, bl.Web, bl.Log } fails { std.sys.IoError, http.RouteConflict } {
+/// A function of its own, because Blood 0.0.28 refuses `bl.otel.run` directly in the block of `graceful`.
+priv fn serve(telemetry: bl.otel.Telemetry) needs { std.sys.Host, std.tasks.Tasks, bl.Web, bl.Log, tls.Tls } fails { std.sys.IoError, http.RouteConflict } {
     bl.otel.run(telemetry) { bl.server.serve(port())? }
 }
 // docs: end

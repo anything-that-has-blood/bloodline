@@ -6,5 +6,6 @@ Package {
     deps: [
         Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "jwt", source: .Blood }
+        Dep { name: "crypto", source: .Blood }
     ]
 }

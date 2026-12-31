@@ -89,7 +89,7 @@ priv fn work_beside(stop: bl.jobs.Stop) needs { sql.Db, bl.Log, std.sys.Clock, s
     bl.jobs.work_until<Trial>(stop, bl.jobs.WorkOptions { poll_ms: 200 }, []) { job => record(job) }
 }
 
-priv layer OnPostgres(pool: sql.pg.Pool): bl.jobs.Worker needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots } {
+priv layer OnPostgres(pool: sql.pg.Pool): bl.jobs.Worker needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, tls.Tls, crypto.Crypto } {
     fn work(stop: bl.jobs.Stop) { provide { sql.pg.Pooled(pool), bl.Log.Stderr } { work_beside(stop) } }
 }
 
@@ -105,29 +105,31 @@ priv fn serve(args: [str]) needs { std.sys.Host, bl.jobs.Worker, std.tasks.Tasks
 }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError, http.RouteConflict } {
-    let args = std.os.args()
-    let serves = args[1] == "serve"
-    if args[0].starts_with("postgres") {
-        let pool = sql.pg.Pool.open_url(args[0])?
-        defer sql.pg.Pool.close(move pool)
-        if serves {
-            provide { std.tasks.PoolTasks, OnPostgres(pool) } { bl.server.graceful() { serve(args)? } }
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let args = std.os.args()
+        let serves = args[1] == "serve"
+        if args[0].starts_with("postgres") {
+            let pool = sql.pg.Pool.open_url(args[0])?
+            defer sql.pg.Pool.close(move pool)
+            if serves {
+                provide { std.tasks.PoolTasks, OnPostgres(pool) } { bl.server.graceful() { serve(args)? } }
+                return
+            }
+            provide { sql.pg.Pooled(pool) } { run(args)? }
             return
         }
-        provide { sql.pg.Pooled(pool) } { run(args)? }
-        return
-    }
-    provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } {
-        if serves {
-            provide { std.tasks.PoolTasks } {
-                bl.server.graceful() {
-                    bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
-                        provide { OnShared(shared) } { serve(args)? }
+        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } {
+            if serves {
+                provide { std.tasks.PoolTasks } {
+                    bl.server.graceful() {
+                        bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+                            provide { OnShared(shared) } { serve(args)? }
+                        }
                     }
                 }
+                return
             }
-            return
+            run(args)?
         }
-        run(args)?
     }
 }

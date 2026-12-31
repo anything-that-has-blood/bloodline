@@ -23,7 +23,7 @@ priv fn count(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
 
 // docs: workers-layer
 pub layer Pooled(pool: sql.pg.Pool): bl.server.Worker needs {
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto, bl.Log
 } {
     fn respond(req: bl.Req) -> bl.Resp {
         // Runs once per request, on a worker thread.
@@ -36,17 +36,19 @@ pub layer Pooled(pool: sql.pg.Pool): bl.server.Worker needs {
 
 // docs: workers-serve
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
-    let threads: u64 = 8
-    let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
-    let pool = sql.pg.Pool.open_url(url)?
-    defer sql.pg.Pool.close(move pool)
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let threads: u64 = 8
+        let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
+        let pool = sql.pg.Pool.open_url(url)?
+        defer sql.pg.Pool.close(move pool)
 
-    provide { bl.Log.Stderr, std.tasks.PoolTasks, Pooled(pool) } {
-        bl.server.serve_workers_on(
-            [127, 0, 0, 1], 8080,
-            bl.server.Workers { threads, inline: ["/healthz"] },
-            bl.server.Limits {},
-        )?
+        provide { bl.Log.Stderr, std.tasks.PoolTasks, Pooled(pool) } {
+            bl.server.serve_workers_on(
+                [127, 0, 0, 1], 8080,
+                bl.server.Workers { threads, inline: ["/healthz"] },
+                bl.server.Limits {},
+            )?
+        }
     }
 }
 // docs: end

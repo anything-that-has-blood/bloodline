@@ -99,7 +99,7 @@ fn on_visit(event_id: str, contact: i64) needs { sql.Db } fails { sql.Error } {
 // docs: end
 
 test "the writes of the documentation" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = bl.db.migrate([migrations()])?
         let ann = add("a", "ann")?
         let bob = add("b", "bob")?

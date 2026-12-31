@@ -31,9 +31,19 @@ Dep {
 For SQLite, add the client to `deps`, and a grant for the engine that it uses to `grants`:
 
 ```text package.blood
-Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
 
-Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+Grant { source: .Blood, via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
+```
+
+For PostgreSQL, add the client and [the packages for TLS and cryptography](database#tls-and-cryptography) to `deps`. Remove the grant with `via: ["http", "tls"]`, because Blood refuses a grant for a package that is in `deps`:
+
+```text package.blood
+Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
+Dep { name: "crypto", source: .Blood }
+
+Grant { source: .Blood, via: ["sql.pg", "pg"], caps: [.Clock, .Fs, .Net, .Random] }
 ```
 
 ## Quick Start
@@ -77,6 +87,25 @@ One pool for all threads also works, but memory then grows slowly under load, by
 ### Idle Connections
 
 Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the application and the database. Firewalls and proxies drop idle connections silently, so the next query would wait for its [deadline](resilience#deadlines).
+
+## TLS and Cryptography
+
+Connections to PostgreSQL, HTTPS requests and [JSON Web Tokens](jwt) need an implementation of `tls.Tls`, `crypto.Crypto` or both. Provide them once in `main`, around everything else:
+
+| Layers | Implementation |
+|---|---|
+| `tls.Unaudited`, `crypto.Unaudited` | Blood's own, which has not been audited |
+| `tls.awslc.Sys`, `tls.awslc.Live`, `crypto.awslc.Sys`, `crypto.awslc.Live` | [AWS-LC](https://github.com/aws/aws-lc), a C library that Blood links into the program |
+| `tls.Disabled` | none. Every encrypted connection fails, for tests and for connections on the same machine |
+
+For AWS-LC, add its packages too. Nothing else in the application changes:
+
+```text package.blood
+Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true }
+Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+```
+
+A layer that provides `sql.pg.Pooled` lists `tls.Tls` and `crypto.Crypto` in its `needs`.
 
 ## SQLite
 

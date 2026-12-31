@@ -58,12 +58,14 @@ priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.
 }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError } {
-    let args = std.os.args()
-    if args[0].starts_with("postgres") {
-        let pool = sql.pg.Pool.open_url(args[0])?
-        defer sql.pg.Pool.close(move pool)
-        provide { sql.pg.Pooled(pool) } { run(args)? }
-        return
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let args = std.os.args()
+        if args[0].starts_with("postgres") {
+            let pool = sql.pg.Pool.open_url(args[0])?
+            defer sql.pg.Pool.close(move pool)
+            provide { sql.pg.Pooled(pool) } { run(args)? }
+            return
+        }
+        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { run(args)? }
     }
-    provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { run(args)? }
 }

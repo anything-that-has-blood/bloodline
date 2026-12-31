@@ -27,10 +27,12 @@ Dep {
 Add these entries to the `grants` from [Getting started](start). They let it use Blood's `otel` and `otel.http`. If your manifest has a `Dep` for one of these packages, leave out the entry whose `via` ends with it, because Blood refuses both together:
 
 ```text package.blood
-Grant { via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Random] }
-Grant { via: ["bl.otel", "otel.http"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-Grant { via: ["bl.otel", "otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
+Grant { source: .Blood, via: ["bl.otel", "otel"], caps: [.Clock, .Env, .Random] }
+Grant { source: .Blood, via: ["bl.otel", "otel.http"], caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+Grant { source: .Blood, via: ["bl.otel", "otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
 ```
+
+`bl.otel.run` needs an [implementation of TLS](database#tls-and-cryptography), also if the address of the collector starts with `http://`. Use `tls.Disabled` in this case.
 
 ## Quick Start
 

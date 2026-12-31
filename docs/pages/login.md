@@ -3,7 +3,7 @@ lead: Log users in with Google, GitHub or any other OpenID Connect provider, and
 
 `bl.auth` implements the OAuth 2.0 authorization code flow with PKCE, creates an account at the first login and manages sessions. It works with every client that implements `sql.Db`. Your application provides the client credentials, and calls `bl.auth.require_user(req)?` where a handler needs a user.
 
-> Blood's cryptography, including the TLS connection to the provider, has not been audited. Do not rely on it to protect production data.
+> Blood's cryptography, including `tls.Unaudited` for the connection to the provider, has not been audited. For the connection, you can [use AWS-LC](database#tls-and-cryptography) instead.
 
 ## Installation
 
@@ -21,7 +21,7 @@ Dep {
 }
 ```
 
-The HTTP client it uses requires the same `grants` as `bl.server`, see [Getting started](start).
+The HTTP client it uses requires the same `grants` as `bl.server`, see [Getting started](start), and an [implementation of TLS](database#tls-and-cryptography).
 
 ## Quick Start
 

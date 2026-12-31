@@ -16,13 +16,13 @@ pub struct Rules {
 /// The checked claims of the request's token, such as `sub`, the user. Fails with 401 without a good token.
 ///
 /// The key decides the algorithm, never the token.
-pub fn require(req: bl.Req, key: jwt.VerifyingKey, rules: Rules) -> jwt.Claims needs { std.sys.Clock } fails { bl.Fail } {
+pub fn require(req: bl.Req, key: jwt.VerifyingKey, rules: Rules) -> jwt.Claims needs { std.sys.Clock, crypto.Crypto } fails { bl.Fail } {
     let checked = jwt.verify_claims(bearer(req)?, key, validation(key, rules)?) catch { _ => fail .Unauthorized }
     checked.claims
 }
 
 /// The same with a type of your own for the claims, such as one with a field `scope`.
-pub fn require_as<T: std.Json>(req: bl.Req, key: jwt.VerifyingKey, rules: Rules) -> T needs { std.sys.Clock } fails { bl.Fail } {
+pub fn require_as<T: std.Json>(req: bl.Req, key: jwt.VerifyingKey, rules: Rules) -> T needs { std.sys.Clock, crypto.Crypto } fails { bl.Fail } {
     let checked = jwt.verify_typed<T>(bearer(req)?, key, validation(key, rules)?) catch { _ => fail .Unauthorized }
     checked.payload
 }

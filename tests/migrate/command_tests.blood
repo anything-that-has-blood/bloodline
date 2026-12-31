@@ -25,7 +25,7 @@ priv fn told(args: [str], sets: [bl.db.Migrations]) -> str needs { sql.Db } {
 }
 
 test "migrate applies, and info lists" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         assert told(["migrate", "info"], notes("")) == "ran|pending  app 1  create notes\n|"
         assert told(["migrate"], notes("")) == "ran|applied  app 1  create notes\n1 migration applied\n|"
         assert told(["migrate"], notes("")) == "ran|nothing to do\n|"
@@ -38,7 +38,7 @@ test "migrate applies, and info lists" {
 }
 
 test "a failure is explained, and other arguments are left to the application" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         assert told([], notes("")) == "not asked||"
         assert told(["serve", "migrate"], notes("")) == "not asked||"
         assert told(["migrate", "undo"], notes("")).starts_with("failed||usage: migrate ")
@@ -49,7 +49,7 @@ test "a failure is explained, and other arguments are left to the application" {
 }
 
 test "undo undoes the migrations of one owner, and says what stays done when it fails" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let sets = notes("CREATE TABLE more (id BIGINT)")
         sets[0].list[1].down = .Some(.Both("DROP TABLE more"))
         assert told(["migrate"], sets).starts_with("ran|")
@@ -68,7 +68,7 @@ test "undo undoes the migrations of one owner, and says what stays done when it 
 }
 
 test "baseline, repair and validate say what they did" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let sets = notes("CREATE TABLE more (id BIGINT)")
         sets[0].repeatable = [bl.db.Repeatable { name: "the view", up: .Both("DROP VIEW IF EXISTS all_notes; CREATE VIEW all_notes AS SELECT id FROM notes") }]
         assert told(["migrate", "validate"], sets) == "failed||migration 1 of app (create notes) is not applied yet\n"

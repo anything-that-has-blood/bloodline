@@ -21,12 +21,14 @@ priv fn run(args: [str]) needs { sql.Db, std.sys.Fs, std.sys.Stdio } fails { bl.
 }
 
 pub fn main() needs { std.sys.Host } fails { sql.Error, bl.migrate.CommandError, bl.migrate.FolderError, bl.db.MigrationError } {
-    let args = std.os.args()
-    if args[0].starts_with("postgres") {
-        let pool = sql.pg.Pool.open_url(args[0])?
-        defer sql.pg.Pool.close(move pool)
-        provide { sql.pg.Pooled(pool) } { run(args)? }
-    } else {
-        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions {}) } { run(args)? }
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let args = std.os.args()
+        if args[0].starts_with("postgres") {
+            let pool = sql.pg.Pool.open_url(args[0])?
+            defer sql.pg.Pool.close(move pool)
+            provide { sql.pg.Pooled(pool) } { run(args)? }
+        } else {
+            provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions {}) } { run(args)? }
+        }
     }
 }

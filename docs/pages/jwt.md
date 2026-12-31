@@ -3,13 +3,13 @@ lead: Accept tokens that an identity provider or another service signed, without
 
 `bl.jwt` reads the token from the `Authorization: Bearer` header and checks it with Blood's `jwt` package. It needs no database. To create tokens for your own users, use [API tokens](tokens), which can be revoked.
 
-> Blood's cryptography has not been audited. Do not rely on it to protect production data.
+> Blood's cryptography has not been audited. You can [use AWS-LC](database#tls-and-cryptography) instead.
 
 Available from version 0.6.0.
 
 ## Installation
 
-`bl.jwt` is a separate package, and `jwt` is part of Blood:
+`bl.jwt` is a separate package. `jwt` and `crypto` are part of Blood:
 
 ```text package.blood
 Dep {
@@ -22,6 +22,7 @@ Dep {
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
 }
 Dep { name: "jwt", source: .Blood }
+Dep { name: "crypto", source: .Blood }
 ```
 
 ## Quick Start
@@ -33,7 +34,7 @@ Declare the claims that you need as a struct, and call `bl.jwt.require_as` in th
 
 `bl.jwt.require(req, key, rules)?` returns the standard claims instead, such as `sub` and `exp`.
 
-Create the key in `main`:
+Provide [`crypto.Unaudited` or AWS-LC](database#tls-and-cryptography) in `main`, and create the key there:
 
 - `jwt.VerifyingKey.ed25519_public(bytes)?` for `EdDSA`, with the 32 bytes of the public key.
 - `jwt.VerifyingKey.hs256(secret)?`, `hs384` or `hs512` for a secret that both services know. Every service with this secret can also create tokens.

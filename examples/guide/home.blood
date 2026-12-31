@@ -102,7 +102,7 @@ test "the server greets" {
 }
 
 test "open tasks are read, and finished ones are not" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = sql.exec("CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done BOOLEAN NOT NULL)", [])?
         let _ = bl.orm.insert(Task { id: 0, title: "Buy milk", done: false })?
         let _ = bl.orm.insert(Task { id: 0, title: "Sleep", done: true })?

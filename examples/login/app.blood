@@ -48,7 +48,7 @@ priv fn account(config: bl.auth.Config, req: bl.Req, user: bl.auth.User) -> bl.R
 test "the account page belongs to who is logged in" {
     let ada = bl.auth.User { id: "1", name: "Ada <3", email: "ada@example.com", picture: "", role: "" }
     let config = bl.auth.config("https://app.example.com", [bl.auth.github("id", std.Redacted.new("secret"))])?
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, bl.auth.Fake, App(config) } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off, bl.auth.Fake, App(config) } {
         let _ = bl.db.migrate([bl.auth.migrations()])?
         assert bl.Web.respond(bl.Req.get("/me")).status == 401
         let page = bl.Web.respond(bl.auth.as_user(bl.Req.get("/"), ada))
@@ -61,7 +61,7 @@ test "the account page belongs to who is logged in" {
 
 test "without a login, a page leads to the login page and an API says 401" {
     let config = bl.auth.config("https://app.example.com", [bl.auth.github("id", std.Redacted.new("secret"))])?
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, bl.auth.Fake, App(config) } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off, bl.auth.Fake, App(config) } {
         let page = bl.Web.respond(bl.Req.get("/"))
         assert page.status == 303 && (page.header("location") ?? "") == "https://app.example.com/auth/login?return_to=%2F"
         assert bl.Web.respond(bl.Req.get("/nowhere")).status == 404

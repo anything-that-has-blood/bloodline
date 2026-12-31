@@ -40,7 +40,7 @@ priv fn migrations() -> Vec<bl.db.Migrations> {
 // docs: database-layer
 pub layer PerRequest(pools: bl.db.PerThread<sql.pg.Pool>): bl.server.Worker needs {
     bl.db.Breaker,
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, bl.Log
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, crypto.Crypto, bl.Log
 } {
     fn respond(req: bl.Req) -> bl.Resp {
         let mine = bl.db.PerThread.mine(pools)
@@ -61,28 +61,30 @@ pub layer PerRequest(pools: bl.db.PerThread<sql.pg.Pool>): bl.server.Worker need
 
 // docs: database-serve
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, bl.db.MigrationError } {
-    let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
-    let workers = bl.server.Workers { threads: 8 }
+    provide { tls.Unaudited, crypto.Unaudited } {
+        let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
+        let workers = bl.server.Workers { threads: 8 }
 
-    let pools = bl.db.PerThread.new<sql.pg.Pool>()
-    defer bl.db.PerThread.close(move pools, |move pool: sql.pg.Pool| { sql.pg.Pool.close(move pool) })
-    for _ in 0..workers.threads { bl.db.PerThread.add(mut pools, sql.pg.Pool.open_url(url)?) }
-    provide { sql.pg.Pooled(pools.values[0]) } {
-        let _ = bl.db.migrate(migrations()) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
-    }
+        let pools = bl.db.PerThread.new<sql.pg.Pool>()
+        defer bl.db.PerThread.close(move pools, |move pool: sql.pg.Pool| { sql.pg.Pool.close(move pool) })
+        for _ in 0..workers.threads { bl.db.PerThread.add(mut pools, sql.pg.Pool.open_url(url)?) }
+        provide { sql.pg.Pooled(pools.values[0]) } {
+            let _ = bl.db.migrate(migrations()) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+        }
 
-    provide {
-        bl.Log.Stderr
-        std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions {}), PerRequest(pools)
-    } {
-        bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+        provide {
+            bl.Log.Stderr
+            std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions {}), PerRequest(pools)
+        } {
+            bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+        }
     }
 }
 // docs: end
 
 // docs: database-test
 test "notes are listed from a migrated database" {
-    provide { std.sys.Clock.Live, sql.sqlite.Memory, Notes } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Notes } {
         let _ = bl.db.migrate(migrations())?
         let _ = sql.exec("INSERT INTO notes (id, body) VALUES (1, 'milk')", [])?
         let resp = bl.Web.respond(bl.Req.get("/notes"))
@@ -114,7 +116,7 @@ pub fn serve_sqlite(path: str) needs { std.sys.Host, std.tasks.Tasks } fails { s
 // docs: end
 
 test "notes are listed by a worker that shares the database" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = bl.db.migrate(migrations())?
         let _ = sql.exec("INSERT INTO notes (id, body) VALUES (1, 'milk')", [])?
         let resp = bl.db.share(bl.db.ShareOptions {}) { shared =>

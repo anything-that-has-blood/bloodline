@@ -31,7 +31,7 @@ priv layer Work.Live(shared: bl.db.Shared): Work {
 priv fn notes() needs { sql.Db } { let _ = sql.exec("CREATE TABLE notes (n INTEGER PRIMARY KEY)", []) ?? 0 }
 
 test "bl.db.a shared database serves several threads" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         let got = bl.db.share(bl.db.ShareOptions { readers: 2 }) { shared =>
             provide { Work.Live(shared) } {
@@ -51,7 +51,7 @@ test "bl.db.a shared database serves several threads" {
 }
 
 test "bl.db.a shared database without readers reads on the writer" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         let got = bl.db.share(bl.db.ShareOptions { readers: 0 }) { shared =>
             provide { Work.Live(shared) } { if Work.add(1) && Work.add_pair(2) { Work.count() } else { -1 } }
@@ -61,7 +61,7 @@ test "bl.db.a shared database without readers reads on the writer" {
 }
 
 test "bl.db.a write from another thread waits for an open transaction and is not part of it" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         let got = bl.db.share(bl.db.ShareOptions {}) { shared =>
             provide { Work.Live(shared) } {
@@ -85,7 +85,7 @@ test "bl.db.a write from another thread waits for an open transaction and is not
 }
 
 test "bl.db.a transaction that goes silent is rolled back, and the next writer runs" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         let (left, late) = bl.db.share(bl.db.ShareOptions { tx_idle_ms: 50 }) { shared =>
             provide { Work.Live(shared) } {
@@ -105,7 +105,7 @@ test "bl.db.a transaction that goes silent is rolled back, and the next writer r
 }
 
 test "bl.db.a shared database passes on the error of a statement" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         let (twice, broken) = bl.db.share(bl.db.ShareOptions {}) { shared =>
             provide { bl.db.FromShared(shared) } {
@@ -123,7 +123,7 @@ test "bl.db.a shared database passes on the error of a statement" {
 }
 
 test "bl.db.a failure in the body ends the sharing and is passed on" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         let done: Result<i64, sql.Error> = try {
             bl.db.share(bl.db.ShareOptions {}) { shared =>
@@ -154,7 +154,7 @@ priv fn everything_else() -> i64 needs { sql.Db } fails { sql.Error } {
 }
 
 test "bl.db.a shared database takes scripts, batches and savepoints" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         let (count, sqlite, broken) = bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
             provide { bl.db.FromShared(shared) } {
                 let count = everything_else() ?? -1
@@ -172,7 +172,7 @@ test "bl.db.a shared database takes scripts, batches and savepoints" {
 }
 
 test "bl.db.a silent transaction is rolled back in time, also while others wait to write" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         let took = bl.db.share(bl.db.ShareOptions { readers: 0, tx_idle_ms: 1_000 }) { shared =>
             provide { Work.Live(shared) } {
@@ -190,7 +190,7 @@ test "bl.db.a silent transaction is rolled back in time, also while others wait 
 }
 
 test "bl.db.a transaction can be open without a limit" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Live, sql.sqlite.Memory } {
         notes()
         bl.db.share(bl.db.ShareOptions { readers: 0, tx_idle_ms: std.u64.MAX }) { shared => provide { Work.Live(shared) } { let _ = Work.add(1) } }
     }
