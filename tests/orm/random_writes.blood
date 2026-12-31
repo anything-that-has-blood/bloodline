@@ -1,0 +1,198 @@
+/// Random writes, compared with the same writes in memory.
+namespace ormtrial
+
+@derive(Eq, Show)
+struct Entry { id: i64, team: i64, name: Option<str>, n: i64, x: Option<i64> }
+
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "orm_entries")
+struct Plain { @bl.orm.Model(key: true) id: i64, team: i64, name: Option<str>, n: i8, x: Option<i64> }
+
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "orm_entries", hooks: true)
+struct Hooked { @bl.orm.Model(key: true) id: i64, team: i64, name: Option<str>, n: i8, x: Option<i64> }
+
+/// What the test needs from both models.
+trait Kept {
+    fn of(e: Entry) -> Self
+    fn entry(row: Self) -> Entry
+    fn places() -> Places<Self>
+}
+struct Places<M> { id: bl.orm.Col<M, i64>, team: bl.orm.Col<M, i64>, name: bl.orm.Col<M, Option<str>>, n: bl.orm.Col<M, i8>, x: bl.orm.Col<M, Option<i64>> }
+
+impl Kept for Plain {
+    fn of(e: Entry) -> Plain { Plain { id: e.id, team: e.team, name: e.name.clone(), n: e.n.to_i8(), x: e.x } }
+    fn entry(row: Plain) -> Entry { Entry { id: row.id, team: row.team, name: row.name.clone(), n: row.n.to_i64(), x: row.x } }
+    fn places() -> Places<Plain> { let c = Plain.c(); Places { id: c.id.clone(), team: c.team.clone(), name: c.name.clone(), n: c.n.clone(), x: c.x.clone() } }
+}
+impl Kept for Hooked {
+    fn of(e: Entry) -> Hooked { Hooked { id: e.id, team: e.team, name: e.name.clone(), n: e.n.to_i8(), x: e.x } }
+    fn entry(row: Hooked) -> Entry { Entry { id: row.id, team: row.team, name: row.name.clone(), n: row.n.to_i64(), x: row.x } }
+    fn places() -> Places<Hooked> { let c = Hooked.c(); Places { id: c.id.clone(), team: c.team.clone(), name: c.name.clone(), n: c.n.clone(), x: c.x.clone() } }
+}
+
+impl bl.orm.Hooks for Hooked {
+    fn changed(change: bl.orm.Change<Hooked>, at_ms: i64) -> Vec<sql.Query> fails { sql.Error } {
+        let (word, row) = match change { .Added { row } => ("added", Kept.entry(row)), .Changed { row } => ("changed", Kept.entry(row)), .Removed { row } => ("removed", Kept.entry(row)) }
+        if row.n == 13 { fail .Constraint }
+        // The second statement fails for 17, after the first one worked.
+        let last: Option<str> = if row.n == 17 { .None } else { .Some("done") }
+        [bl.orm.adding(Log { id: 0, line: "$word $row" }), sql"INSERT INTO orm_log (line) VALUES ($last)"]
+    }
+}
+
+/// The table and the log of the hooks, and the last write.
+struct Memory { rows: Vec<Entry>, log: Vec<str>, hooked: bool, step: u64, last: str }
+
+/// Puts a row at a place, or adds it. Returns whether the database accepts it.
+fn put(mut s: Memory, mut want: Vec<Entry>, at: Option<u64>, row: Entry) -> bool {
+    if row.n > 127 || clashes(s, at, row) { return false }
+    if at is .Some(i) { s.rows[i] = row.clone() } else { s.rows.push(row.clone()) }
+    want.push(row.clone())
+    note(mut s, if at is .None { "added" } else { "changed" }, row)
+}
+
+fn note(mut s: Memory, word: str, row: Entry) -> bool {
+    if s.hooked { s.log.push("$word $row"); s.log.push("done") }
+    !s.hooked || (row.n != 13 && row.n != 17)
+}
+
+fn alike(a: Entry, b: Entry) -> bool { a.name is .Some(_) && a.team == b.team && a.name == b.name }
+
+fn clashes(s: Memory, at: Option<u64>, row: Entry) -> bool {
+    for i in 0..s.rows.len() { if at != .Some(i) && (s.rows[i].id == row.id || alike(s.rows[i], row)) { return true } }
+    false
+}
+
+const WRITES: [str; 15] = ["insert", "insert_all", "insert_if_new", "insert_all_if_new", "upsert", "upsert_all", "upsert_by", "upsert_all_by", "upsert_by a column that is not unique", "save", "set", "add", "add, counted", "delete", "delete, counted"]
+
+/// The same as `write`, in memory. Returns whether it works.
+fn expect(mut s: Memory, mut want: Vec<Entry>, kind: u64, rows: Vec<Entry>, m: i64) -> bool {
+    if kind == 8 { return false }
+    let by_name = kind == 6 || kind == 7
+    if kind == 5 || kind == 7 {
+        for i in 0..rows.len() { for j in 0..i { if if by_name { alike(rows[i], rows[j]) } else { rows[i].id == rows[j].id } { return false } } }
+    }
+    if kind >= 11 {
+        for old in s.rows.clone() {
+            if old.n != m && old.x != .Some(m) { continue }
+            let at = s.rows.find_index { o => o.id == old.id }
+            let works = if kind < 13 { put(mut s, mut want, at, Entry { n: old.n + 40, x: old.x.map { move v => v + 1 }, ..old.clone() }) } else {
+                s.rows = s.rows.filter { o => o.id != old.id }
+                want.push(old.clone())
+                note(mut s, "removed", old)
+            }
+            if !works { return false }
+        }
+        return true
+    }
+    for row in rows {
+        let at = if kind < 4 { Option<u64>.None } else { s.rows.find_index { o => if by_name { alike(o, row) } else { o.id == row.id } } }
+        if (kind >= 9 && at is .None) || ((kind == 2 || kind == 3) && clashes(s, .None, row)) { continue }
+        let new = match at {
+            .None => row.clone()
+            .Some(i) => if kind == 10 { Entry { team: row.team, name: row.name.clone(), ..s.rows[i].clone() } } else { Entry { id: s.rows[i].id, ..row.clone() } }
+        }
+        if !put(mut s, mut want, at, new) { return false }
+    }
+    true
+}
+
+/// Returns the rows that came back, or only how many.
+fn write<M: Kept + bl.orm.Model + sql.Row + std.Clone>(kind: u64, rows: Vec<Entry>, m: i64) -> (Vec<M>, u64) needs { sql.Db } fails { sql.Error } {
+    let c = Kept.places<M>()
+    let all: Vec<M> = rows.map { e => Kept.of<M>(e) }
+    let by = [c.team.unique(), c.name.unique()]
+    let some = bl.orm.any_of([c.n.is(m.to_i8()), c.x.is(.Some(m))])
+    let add = bl.orm.update<M>().add(c.n, 40).add(c.x.filled(), 1).filter(some)
+    let back: Vec<M> = match kind {
+        0 => [bl.orm.insert(all[0])?], 1 => bl.orm.insert_all(all)?
+        2 => one_or_none(bl.orm.insert_if_new(all[0])?), 3 => bl.orm.insert_all_if_new(all)?
+        4 => [bl.orm.upsert(all[0])?], 5 => bl.orm.upsert_all(all)?
+        6 => [bl.orm.upsert_by(all[0], by)?], 7 => bl.orm.upsert_all_by(all, by)?
+        8 => [bl.orm.upsert_by(all[0], [c.team.unique()])?]
+        9 => one_or_none(bl.orm.save(all[0])?)
+        10 => bl.orm.update<M>().set(c.team, rows[0].team).set(c.name, rows[0].name).filter(c.id.is(rows[0].id)).rows()?
+        11 => add.rows()?, 12 => return ([], add.run()?)
+        13 => bl.orm.delete<M>().filter(some).rows()?, _ => return ([], bl.orm.delete<M>().filter(some).run()?)
+    }
+    let count = back.len()
+    (move back, count)
+}
+fn one_or_none<M: std.Clone>(row: Option<M>) -> Vec<M> { match row { .Some(x) => [x.clone()], .None => [] } }
+
+fn random_entry(mut g: std.rand.Rng) -> Entry {
+    let names: Vec<str> = ["a", "b", "ä'"]
+    Entry {
+        id: 1 + g.below(9).to_i64(), team: g.below(2).to_i64(), name: if g.below(4) == 0 { .None } else { .Some(names[g.below(3)].clone()) }
+        n: if g.below(8) == 0 { [13i64, 17, 87, 88, 127][g.below(5)] } else { g.below(9).to_i64() }, x: if g.below(3) == 0 { .None } else { .Some(g.below(9).to_i64()) }
+    }
+}
+
+fn in_order(rows: Vec<Entry>) -> str { let all = rows.clone(); all.sort_by { a, b => std.Ord.cmp(a.id, b.id) }; list(all) }
+
+/// One write. Returns whether it worked.
+fn turn<M: Kept + bl.orm.Model + sql.Row + std.Clone>(mut g: std.rand.Rng, mut s: Memory, mut bad: Vec<str>) -> bool needs { sql.Db } {
+    let kind = g.below(WRITES.len)
+    let rows: Vec<Entry> = [random_entry(mut g)]
+    if kind == 1 || kind == 3 || kind == 5 || kind == 7 { for _ in 0..g.below(4) { rows.push(random_entry(mut g)) } }
+    let m = g.below(9).to_i64()
+    // Often the largest number, so that sums reach the limit of the field.
+    if g.below(2) == 0 { for row in s.rows { m = std.num.max<i64>(m, row.n) } }
+    let next = s.clone()
+    let want: Vec<Entry> = []
+    let works = expect(mut next, mut want, kind, rows, m)
+    let what = "step ${s.step}: ${WRITES[kind]} ${list(rows)} where $m, before it ${in_order(s.rows)}"
+    s.last = what.clone()
+    match (try write<M>(kind, rows, m)) {
+        .Err(e) => { if works { bad.push("$what: fails with $e") }; false }
+        .Ok(got) => {
+            let (back, count) = got
+            let entries = back.map { r => Kept.entry(r) }
+            if !works { bad.push("$what: works"); return true }
+            if count != want.len() { bad.push("$what: $count rows, and not ${want.len()}") }
+            // Only the rows of an update or a delete have no order.
+            let same = if kind < 11 { entries == want } else { in_order(entries) == in_order(want) }
+            if kind != 12 && kind != 14 && !same { bad.push("$what: returns ${list(entries)}, and not ${list(want)}") }
+            s.rows = next.rows.clone(); s.log = next.log.clone()
+            true
+        }
+    }
+}
+
+/// Writes, each followed by a look at both tables. Returns whether the transaction around them can go on.
+fn turns<M: Kept + bl.orm.Model + sql.Row + std.Clone>(mut g: std.rand.Rng, mut s: Memory, mut bad: Vec<str>, steps: u64, within: bool) -> bool needs { sql.Db } fails { sql.Error } {
+    for _ in 0..steps {
+        s.step += 1
+        // On PostgreSQL, a plain write that fails ends the transaction.
+        if !turn<M>(mut g, mut s, mut bad) && within && !s.hooked { return false }
+        // A row that was saved but cannot be read is a difference too.
+        let there = match (try bl.orm.from<M>().order(Kept.places<M>().id.asc()).all()) { .Ok(rows) => list(rows.map { r => Kept.entry(r) }), .Err(e) => "$e" }
+        if there != in_order(s.rows) { bad.push("${s.last}, after it $there, and not ${in_order(s.rows)}") }
+        let lines = bl.orm.from<Log>().all()?.map { l => l.line.clone() }
+        let log = s.log.clone()
+        lines.sort(); log.sort()
+        if lines != log { bad.push("${s.last}, the log ${list(lines)}, and not ${list(log)}") }
+        if !bad.is_empty() { return false }
+    }
+    true
+}
+
+/// Returns the writes that differ. Every third round is a transaction. It empties the log.
+fn random_writes<M: Kept + bl.orm.Model + sql.Row + std.Clone>(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE orm_entries (id BIGINT PRIMARY KEY, team BIGINT NOT NULL, name TEXT, n BIGINT NOT NULL, x BIGINT, UNIQUE (team, name))")?
+    let _ = bl.orm.delete<Log>().everything().run()?
+    let g = std.rand.seeded(seed)
+    let bad: Vec<str> = []
+    let s = Memory { rows: [], log: [], hooked: bl.orm.Model.hooked<M>(), step: 0, last: "" }
+    for _ in 0..rounds {
+        if !bad.is_empty() { break }
+        if g.below(3) > 0 { let _ = turns<M>(mut g, mut s, mut bad, 1, false)?; continue }
+        let (rows, log) = (s.rows.clone(), s.log.clone())
+        let tx = sql.Db.begin(.Immediate)?
+        let works = provide { sql.InTx(tx) } { turns<M>(mut g, mut s, mut bad, 1 + g.below(5), true)? }
+        if works && g.below(3) > 0 { sql.Db.commit(tx)? } else { sql.Db.rollback(tx)?; s.rows = move rows; s.log = move log }
+    }
+    sql.exec_script("DROP TABLE orm_entries")?
+    bad
+}

@@ -35,7 +35,7 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - `bl.orm`: `add` fails if the field cannot hold the sum. Before, it was saved, and the row could no longer be read. A `Json` value that could not be read again, such as `NaN` in an `f64`, fails with `Usage` and is not saved.
 - `bl.orm`: joins work with column names of 62 and 63 bytes on PostgreSQL.
 - `bl.orm`: `is(.None)` works for optional JSON columns, `first` returns nothing after `limit(0)`, `any_of` takes more than 80 conditions on SQLite, and `insert_if_new` works for a model with only generated columns.
-- `bl.orm`: `int` in JSON finds whole numbers of up to 18 digits on both databases, also if they are written as `3.0` or `1e3`. A number in JSON that is too large for an `f64` no longer makes queries with `real` fail on PostgreSQL.
+- `bl.orm`: `int` in JSON finds whole numbers of up to 18 digits on both databases, also if they are written as `3.0` or `1e3`. A number in JSON that is too large for an `f64` no longer makes queries with `real` fail on PostgreSQL. On SQLite, `real` compares whole numbers as an `f64`, as on PostgreSQL.
 - `bl.orm`: `children` fails with `Usage` for rows whose id is not in the list. Before, it left them out.
 - `bl.orm`: joins with a sort and a limit are fast on SQLite, also with `skip`, with conditions on the second table, and if a row has no match.
 - `bl.orm`: on PostgreSQL, writes with hooks and large batches use the isolation level that is set for the database or the user. Before, it was always `READ COMMITTED`.

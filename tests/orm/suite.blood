@@ -134,6 +134,10 @@ pub fn suite() -> Vec<str> needs { sql.Db } fails { sql.Error } {
     hooks(mut c)?
     for seed in 1..=4u64 { for line in random(seed, 150)? { c.failed.push("seed $seed: $line") } }
     for seed in 1..=9u64 { for line in random_batches(seed)? { c.failed.push("seed $seed: $line") } }
+    for seed in 1..=10u64 {
+        for line in random_writes<Plain>(seed, 60)? { c.failed.push("seed $seed: $line") }
+        for line in random_writes<Hooked>(seed, 60)? { c.failed.push("seed $seed, hooks: $line") }
+    }
     c.failed
 }
 
@@ -267,10 +271,11 @@ fn json(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (5, '{\"id\": 999999999999999999}', NULL), (6, '{\"id\": 1000000000000000000}', NULL)", [])?
     same(mut c, "whole numbers in json have up to 18 digits", found(i.details.int("id").above(0))?, "5")
     let _ = bl.orm.delete<Item>().filter(i.id.above(4)).run()?
-    let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (5, '{\"x\": 1e400}', NULL), (6, '{\"x\": 1e-400}', NULL), (7, '{\"x\": 1e17}', NULL), (8, '{\"x\": 2.5}', NULL), (9, '{\"x\": 3.0}', NULL), (10, '{\"x\": 0}', NULL)", [])?
-    same(mut c, "numbers of any size in json", found(bl.orm.all_of([i.details.real("x").above(1.0), i.details.real("x").below(1e300)]))?, "7 8 9")
-    same(mut c, "a number that is too large is missing", found(i.details.real("x").above(1.0))?, "7 8 9")
-    same(mut c, "whole numbers in json, however they are written", found(bl.orm.all_of([i.details.int("x").at_least(0), i.id.is_not(6)]))?, "7 9 10")
+    let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (5, '{\"x\": 1e400}', NULL), (6, '{\"x\": 1e-400}', NULL), (7, '{\"x\": 1e17}', NULL), (8, '{\"x\": 2.5}', NULL), (9, '{\"x\": 3.0}', NULL), (10, '{\"x\": 0}', NULL), (11, '{\"x\": 9007199254740993}', NULL)", [])?
+    same(mut c, "numbers of any size in json", found(bl.orm.all_of([i.details.real("x").above(1.0), i.details.real("x").below(1e300)]))?, "7 8 9 11")
+    same(mut c, "a whole number in json, compared as real", found(i.details.real("x").is(9007199254740992.0))?, "11")
+    same(mut c, "a number that is too large is missing", found(i.details.real("x").above(1.0))?, "7 8 9 11")
+    same(mut c, "whole numbers in json, however they are written", found(bl.orm.all_of([i.details.int("x").at_least(0), i.id.is_not(6)]))?, "7 9 10 11")
     let _ = bl.orm.delete<Item>().filter(i.id.above(4)).run()?
     same(mut c, "json that could not be read again", result(try bl.orm.insert(Measured { id: 1, at: bl.orm.Json { value: Measure { x: 0.0 / 0.0 } } })), "Error.Usage")
     same(mut c, "it is not saved", "${bl.orm.from<Measured>().count()?}", "0")

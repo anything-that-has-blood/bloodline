@@ -122,7 +122,12 @@ priv fn push_place(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, at: Plac
                 push_json(mut b, "json_extract", alias, at); b.lit(" AS INTEGER) END)")
                 return
             }
-            if at.kind == .Real { b.lit(" AND "); push_json(mut b, "json_extract", alias, at); b.lit(" BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308") }
+            if at.kind == .Real {
+                // A whole number would be compared as one, and not as an `f64`.
+                b.lit(" AND "); push_json(mut b, "json_extract", alias, at); b.lit(" BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 THEN CAST(")
+                push_json(mut b, "json_extract", alias, at); b.lit(" AS REAL) END)")
+                return
+            }
             b.lit(" THEN "); push_json(mut b, "json_extract", alias, at); b.lit(" END)")
         }
         _ => b.record_error(.Usage)

@@ -13,7 +13,7 @@ The `Model` trait that the derive fills in, columns (`Col`), rows as changes (`C
 - Refuses names that are not plain identifiers of up to 63 bytes, a column twice, refined types, generic structs, an `Option` as key, and a model without a key. So names need no escaping later.
 - `Option` marks a column as optional, which decides how conditions and sorting treat `NULL`.
 
-## packages/orm/condition.blood e119f6d3a1
+## packages/orm/condition.blood 123b0cdedf
 Conditions and sorting as a tree of `Node`, which becomes SQL only when the dialect is known.
 - Values are always bound. Only names, JSON paths and limits become part of the text; paths with quotes, backslashes, line breaks or NUL are `Usage`.
 - Missing values follow Blood: `is_not` and `not` include them. `push_nodes` always writes brackets, so AND and OR cannot mix.
