@@ -3,9 +3,7 @@
 [![Checks](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
 [![Tests](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodline/tests.json)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/anything-that-has-blood/bloodline/badges/coverage.json)](https://github.com/gothammm/bloodwork)
-[![Docs](https://github.com/anything-that-has-blood/bloodline/actions/workflows/docs.yml/badge.svg?branch=main)](https://anything-that-has-blood.github.io/bloodline/)
 [![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b81937)](https://github.com/anomalyco/blood)
-[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 A web framework for [Blood](https://github.com/anomalyco/blood) with typed errors, middleware and background jobs. It generates TypeScript clients, and works with PostgreSQL and SQLite.
 
@@ -40,85 +38,52 @@ test "greets by name" {
 }
 ```
 
-This is [examples/guide/hello.blood](examples/guide/hello.blood), which the test run compiles and tests. To write your own app, follow [Getting started](https://anything-that-has-blood.github.io/bloodline/start).
+**[Get started](https://anything-that-has-blood.github.io/bloodline/start)** · [Documentation](https://anything-that-has-blood.github.io/bloodline/) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
-Read the documentation at **https://anything-that-has-blood.github.io/bloodline/**. [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
+## Packages
+
+| Package | Contents |
+|---|---|
+| [`core`](https://anything-that-has-blood.github.io/bloodline/overview) | requests, responses, routing, layers, sessions and files |
+| [`server`](https://anything-that-has-blood.github.io/bloodline/processes) | HTTP, with multiple processes and worker threads |
+| [`settings`](https://anything-that-has-blood.github.io/bloodline/settings) | settings from the environment and `.env` files |
+| [`db`](https://anything-that-has-blood.github.io/bloodline/database) | deadlines, a circuit breaker and warnings for any `sql.Db` |
+| [`orm`](https://anything-that-has-blood.github.io/bloodline/orm) | typed queries, joins, writes and hooks |
+| [`migrate`](https://anything-that-has-blood.github.io/bloodline/migrations) | migrations from SQL files |
+| [`jobs`](https://anything-that-has-blood.github.io/bloodline/jobs) | background jobs in the database of the app |
+| [`auth`](https://anything-that-has-blood.github.io/bloodline/login) | login with Google, GitHub and other OpenID Connect providers |
+| [`jwt`](https://anything-that-has-blood.github.io/bloodline/jwt) | JSON Web Tokens of another service |
+| [`ratelimit`](https://anything-that-has-blood.github.io/bloodline/ratelimit) | limits on how often a visitor can call a route |
+| [`idempotency`](https://anything-that-has-blood.github.io/bloodline/idempotency) | runs a repeated request only once |
+| [`bus`](https://anything-that-has-blood.github.io/bloodline/bus) | messages between processes, and live updates |
+| [`cache`](https://anything-that-has-blood.github.io/bloodline/cache) | results of slow queries in memory |
+| [`metrics`](https://anything-that-has-blood.github.io/bloodline/metrics) | counts and times for Prometheus |
+| [`otel`](https://anything-that-has-blood.github.io/bloodline/tracing) | traces, metrics and logs for OpenTelemetry |
+| [`profile`](https://anything-that-has-blood.github.io/bloodline/profiling) | flame graphs of single requests |
+| [`mcp`](https://anything-that-has-blood.github.io/bloodline/mcp) | tools for AI agents, with the Model Context Protocol |
 
 ## Examples
 
-| Example | What it shows | Explained in |
-|---|---|---|
-| [Hello](examples/guide/hello.blood) | the smallest app, with its test | [Getting started](https://anything-that-has-blood.github.io/bloodline/start) |
-| [JSON API](examples/api/api.blood) | annotated endpoints, typed errors, a TypeScript client | [JSON APIs](https://anything-that-has-blood.github.io/bloodline/api) |
-| [Tasks](examples/tasks) | SQLite, sessions, CSRF protection and tests for the whole app | [Example: Tasks](https://anything-that-has-blood.github.io/bloodline/tasks) |
-| [Login](examples/login) | Google and GitHub login, several logins per account, devices | [Authentication](https://anything-that-has-blood.github.io/bloodline/login) |
-| [Docs server](docs/serve.blood) | static files and a custom 404 page | [Static files](https://anything-that-has-blood.github.io/bloodline/files) |
-
-Smaller samples for [routing](examples/guide/routing.blood), [handlers](examples/guide/handlers.blood), [layers and guards](examples/guide/layers.blood), [sessions](examples/guide/sessions.blood) and [logging, health checks and supervision](examples/guide/operations.blood) are in [examples/guide](examples/guide).
-
-Run one from the top of the repository, after the [setup below](#work-on-bloodline):
-
-```sh
-blood run hello.main    # or api.main, or tasks.main
-```
+- [JSON API](examples/api): annotated endpoints, typed errors and a TypeScript client
+- [Tasks](examples/tasks): SQLite, sessions, CSRF protection and tests for the whole app
+- [Login](examples/login): accounts with Google and GitHub login
+- [Samples of the documentation](examples/guide)
 
 ## Status
 
-Blood is pre-alpha, and so is Bloodline. Both change without a compatibility promise, and Blood's cryptography has not been audited. It is tested on Blood 0.0.26 only, on Linux x86-64 and on macOS with Apple silicon. [Limitations](docs/pages/limits.md) lists what is missing.
+Blood is pre-alpha, and so is Bloodline: both change without a compatibility promise. Bloodline is tested on Blood 0.0.26, on Linux x86-64 and macOS with Apple silicon. See [Limitations](https://anything-that-has-blood.github.io/bloodline/limits).
 
-## Work on Bloodline
+## Development
 
-Install Blood 0.0.26 as described in [Getting started](docs/pages/start.md), including the `SDKROOT` step if you use macOS 27. Then, from the top of the repository:
+[Install Blood 0.0.26](https://anything-that-has-blood.github.io/bloodline/start), then run in this folder:
 
 ```sh
-blood pkg fetch        # once, to download the locked packages
+blood pkg fetch        # download the locked packages
 blood test             # run the tests
-sh scripts/check.sh    # run the checks CI runs (`tests` or `builds` runs one half)
+sh scripts/check.sh    # run the checks of CI
 ```
 
-CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
-
-```sh
-bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/idempotency packages/bus packages/migrate packages/cache packages/orm packages/mcp packages/jobs packages/profile packages/metrics packages/otel packages/jwt \
-    --exclude packages/core/bench.blood --exclude packages/server/bench.blood --exclude packages/orm/derive.blood
-```
-
-Build the documentation and serve it at `http://127.0.0.1:8090`:
-
-```sh
-blood build docsite.main -o bin/docsite && bin/docsite
-blood build docs.main -o bin/docs && bin/docs
-```
-
-## Layout
-
-| Folder | Contents |
-|---|---|
-| `packages/core/` | the framework: requests, responses, routing, layers, guards, sessions, files, supervision |
-| `packages/server/` | serves an app over HTTP, with multiple processes and worker threads |
-| `packages/settings/` | settings from the environment and `.env` files |
-| `packages/db/` | deadlines, a circuit breaker, warnings and migrations for any `sql.Db`, and SQLite on worker threads |
-| `packages/orm/` | typed queries, joins, writes and hooks for the tables of an app |
-| `packages/migrate/` | migrations from SQL files, also compiled into the program, and the command `migrate` |
-| `packages/jobs/` | background jobs in the app's own database, with retries |
-| `packages/auth/` | login with Google, GitHub and other OpenID Connect providers |
-| `packages/ratelimit/` | limits on how often a visitor can call a route |
-| `packages/bus/` | messages that reach every process, over the database or a transport of your own |
-| `packages/cache/` | keeps results of slow queries in memory |
-| `packages/idempotency/` | runs a request once, however often a client repeats it |
-| `packages/metrics/` | counts and times requests and queries, for Prometheus |
-| `packages/otel/` | sends traces, metrics and logs to OpenTelemetry |
-| `packages/jwt/` | accepts JSON Web Tokens of an identity provider or another service |
-| `packages/profile/` | records where the time of one request goes, and shows it as a flame graph |
-| `packages/mcp/` | tools for AI agents, with the Model Context Protocol |
-| `examples/guide/` | the Blood samples in the documentation, with tests |
-| `examples/api/` | a JSON API built with annotations |
-| `examples/tasks/` | a task list with SQLite and sessions |
-| `examples/login/` | an account page with login, on PostgreSQL or SQLite |
-| `docs/` | the documentation: pages, theme and server |
-| `tools/` | programs for development: the documentation builder and the speed comparison |
-| `scripts/` | the checks: everything CI runs, end-to-end tests and installation |
-| `docs/code/` | notes about each source file, for the index that `scripts/index.sh` writes to `.index/` |
+[Notes about the code](docs/code/README.md) describe each source file, and how to build the documentation and measure coverage.
 
 ## License
 

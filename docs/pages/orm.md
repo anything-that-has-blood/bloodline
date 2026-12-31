@@ -103,14 +103,16 @@ The functions fail with `sql.Error`, as SQL does. `Usage` means that the call or
 - The table or one of its columns does not exist.
 - An update or delete has no filter, or changes a column twice.
 - The columns of an upsert have no unique constraint, or two of its rows have the same values in them.
-- A JSON column is compared as a whole, or its path contains quotes.
+- A JSON column is compared as a whole, or its path contains quotes, backslashes or line breaks.
+- [`children`](orm-queries) gets a row whose id is not in the list.
+- A `Json` value could not be read again, such as one with `NaN` in an `f64`.
 - A list or a condition is too large for the database.
 
 `Busy` means that PostgreSQL cancelled the statement because of a deadlock or a conflict with another transaction. Repeat the whole transaction, for example with `sql.tx_retry`.
 
 ## Performance
 
-Statements are prepared once per connection and reused. Compared with the same statement written by hand, on an M4 Pro with a local database:
+Statements are prepared once per connection and reused, except batches and statements with more than 32 values. Compared with the same statement written by hand, on an M4 Pro with a local database:
 
 | | PostgreSQL | SQLite |
 |---|---|---|

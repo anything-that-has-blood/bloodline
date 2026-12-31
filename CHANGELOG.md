@@ -18,6 +18,7 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - `bl.orm`: `add` only compiles for columns with numbers. For an optional column, write `add(c.visits.filled(), 1)`. Before, SQLite replaced texts and JSON with `0`.
 - `bl.orm`: an update or delete whose conditions are true whatever a row contains, such as `not(c.id.one_of([]))`, fails with `Usage` without `everything()`. An update that changes a column twice also fails with `Usage`.
 - `bl.orm`: an `Option` cannot be a primary key, and a generic struct cannot be a model. Both did not work, and no longer compile.
+- `bl.orm`: `children` fails with `Usage` for rows whose id is not in the list. Before, it left them out.
 - A database call that `bl.db.Guard` repeats counts once for the circuit breaker, and no longer once for each attempt.
 
 ### Fixed
@@ -36,7 +37,6 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - `bl.orm`: joins work with column names of 62 and 63 bytes on PostgreSQL.
 - `bl.orm`: `is(.None)` works for optional JSON columns, `first` returns nothing after `limit(0)`, `any_of` takes more than 80 conditions on SQLite, and `insert_if_new` works for a model with only generated columns.
 - `bl.orm`: `int` in JSON finds whole numbers of up to 18 digits on both databases, also if they are written as `3.0` or `1e3`. A number in JSON that is too large for an `f64` no longer makes queries with `real` fail on PostgreSQL. On SQLite, `real` compares whole numbers as an `f64`, as on PostgreSQL.
-- `bl.orm`: `children` fails with `Usage` for rows whose id is not in the list. Before, it left them out.
 - `bl.orm`: joins with a sort and a limit are fast on SQLite, also with `skip`, with conditions on the second table, and if a row has no match.
 - `bl.orm`: on PostgreSQL, writes with hooks and large batches use the isolation level that is set for the database or the user. Before, it was always `READ COMMITTED`.
 - `bl.orm`: on PostgreSQL, `not` and conditions with booleans can use an index. Queries with a varying number of conditions no longer fill the memory of the connections.

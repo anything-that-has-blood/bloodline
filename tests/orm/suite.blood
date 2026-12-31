@@ -338,7 +338,7 @@ fn sums(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let s = Small.c()
     let u = bl.orm.update<Small>().filter(s.id.is(1))
     let refused = [try u.clone().add(s.a, 1).run(), try u.clone().add(s.b, 1).run(), try u.clone().add(s.c, -1).run(), try u.clone().add(s.g, std.i64.MAX).run(), try u.clone().add(s.f, 3.4e38f32).add(s.g, 0).run()]
-    for r in refused { same(mut c, "a sum that the field cannot hold", if r is .Err(_) { "fails" } else { "works" }, "fails") }
+    for r in refused { same(mut c, "a sum that the field cannot hold", result(r), "Error.Decode") }
     same(mut c, "the row stays", "${bl.orm.from<Small>().first()? == .Some(row)}", "true")
     let sum = u.add(s.a, 0).add(s.b, -7).add(s.c, 28).add(s.d.filled(), 1).add(s.e, 3).set(s.f, 2.5).add(s.g, -9).rows()?[0].clone()
     same(mut c, "sums", std.text.show(sum), "Small { id: 1, a: 255, b: 2147483640, c: -100, d: Option.None, e: 3, f: 2.5, g: -2 }")
