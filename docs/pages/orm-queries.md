@@ -49,12 +49,13 @@ A column that can be `NULL` is an `Option`. Conditions treat it as in Blood, not
 - `is(.None)` finds rows without a value.
 - `is_not(.Some("a"))` and `not` include rows without a value.
 - `asc` sorts them last, and `desc` first, on both databases.
+- `above`, `at_least`, `below` and `at_most` never match a missing value. To go through pages sorted by an optional column, query the rows without a value separately.
 
 `filled()` turns an optional column into one that always has a value, for example to compare it without `.Some`, or to join by it.
 
 ## Sorting and Pages
 
-`order` sorts by a column, and further calls by the next one where rows are equal. `limit` sets the maximum number of rows.
+`order` sorts by a column, and further calls by the next one where rows are equal. `limit` sets the maximum number of rows. End with a unique column, such as the key. Otherwise the order of equal rows is not defined, and a row can appear on two pages.
 
 For pages, filter by the last row of the previous page. This stays fast for any number of pages:
 
@@ -75,11 +76,11 @@ For pages, filter by the last row of the previous page. This stays fast for any 
 ```blood orm-left-join
 ```
 
-Conditions before the join are about the first table, and conditions after it about the second. `limit` counts pairs. Use `first()` instead of `all()` for a single pair.
+Conditions before the join are about the first table, and conditions after it about the second. After a `left_join`, they decide which rows of the second table count, and all rows of the first one stay. `limit` counts pairs. Use `first()` instead of `all()` for a single pair.
 
 ## Related Rows
 
-To load the rows that belong to several others, use `children`. It runs one query for every 500 ids, and returns the rows in the order of the ids:
+To load the rows that belong to several others, use `children`. It runs one query for every 500 ids, or every 100 on SQLite, and returns the rows in the order of the ids:
 
 ```blood orm-children
 ```
@@ -92,7 +93,8 @@ Filter and sort by the fields of a `bl.orm.Json` column with `text`, `int`, `rea
 ```
 
 - The compiler does not check these paths. A field that is absent, or that has another type, counts as a missing value.
-- Conditions cannot search inside arrays, or compare the whole value.
+- `int` finds whole numbers of up to 18 digits. Larger ones count as missing.
+- Conditions cannot search inside arrays, or compare the whole value. `is(.None)` on an optional JSON column finds the rows without one.
 - If you often filter by a field, store it in a column of its own with an index. A condition on JSON reads every row that the other conditions leave.
 
 ## Large Tables

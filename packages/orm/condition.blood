@@ -96,7 +96,7 @@ priv fn push_place(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, at: Plac
     if at.kind == .Column { push_name(mut b, alias, at.name); return }
     for part in at.path {
         // They end up between quotes in the text of the statement.
-        if part == "" || part.contains("'") || part.contains("\"") || part.contains("\\") || part.contains("\0") { b.record_error(.Usage); return }
+        if part == "" || part.contains("\n") || part.contains("'") || part.contains("\"") || part.contains("\\") || part.contains("\0") { b.record_error(.Usage); return }
     }
     match d {
         .Postgres => {
@@ -109,10 +109,18 @@ priv fn push_place(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, at: Plac
         .Sqlite => {
             b.lit("(CASE WHEN "); push_json(mut b, "json_type", alias, at)
             b.lit(match at.kind { .Text => " = 'text'", .Bool => " IN ('true', 'false')", .Int => " = 'integer'", _ => " IN ('integer', 'real')" })
+            // The same 18 digits as on PostgreSQL.
+            if at.kind == .Int { b.lit(" AND "); push_json(mut b, "json_extract", alias, at); b.lit(" BETWEEN -999999999999999999 AND 999999999999999999") }
             b.lit(" THEN "); push_json(mut b, "json_extract", alias, at); b.lit(" END)")
         }
         _ => b.record_error(.Usage)
     }
+}
+
+/// Whether there is a value. A whole column of JSON cannot be compared, but it can be missing.
+priv fn push_missing(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, at: Place, missing: bool) {
+    if at.kind == .Json { push_name(mut b, alias, at.name) } else { push_place(mut b, d, alias, at) }
+    b.lit(if missing { " IS NULL" } else { " IS NOT NULL" })
 }
 
 priv fn push_field(mut b: sql.QueryBuilder, alias: str, at: Place) {
@@ -130,13 +138,14 @@ priv fn push_json(mut b: sql.QueryBuilder, function: str, alias: str, at: Place)
 priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Node) {
     match node {
         .Compare { at, op, val } => {
-            let or_none = op == "<>" && at.optional && !val.is_null()
-            if or_none { b.lit("("); push_place(mut b, d, alias, at); b.lit(" IS NULL OR ") }
-            push_place(mut b, d, alias, at)
             if val.is_null() {
-                if op == "=" { b.lit(" IS NULL") } else if op == "<>" { b.lit(" IS NOT NULL") } else { b.record_error(.Usage) }
+                if op != "=" && op != "<>" { b.record_error(.Usage) }
+                push_missing(mut b, d, alias, at, op == "=")
                 return
             }
+            let or_none = op == "<>" && at.optional
+            if or_none { b.lit("("); push_missing(mut b, d, alias, at, true); b.lit(" OR ") }
+            push_place(mut b, d, alias, at)
             b.lit(" "); b.lit(op); b.lit(" ")
             b.push_val(val.clone())
             if or_none { b.lit(")") }
@@ -148,14 +157,15 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
             let or_none = there.len() < vals.len()
             if there.is_empty() && !or_none { b.lit("1 = 0"); return }
             b.lit("(")
-            if or_none { push_place(mut b, d, alias, at); b.lit(" IS NULL") }
+            if or_none { push_missing(mut b, d, alias, at, true) }
             if or_none && !there.is_empty() { b.lit(" OR ") }
             if there.len() == 1 {
                 push_place(mut b, d, alias, at); b.lit(" = "); b.push_val(there[0].clone())
             } else if !there.is_empty() {
                 push_place(mut b, d, alias, at)
-                // Blood's SQLite compares each row with every value of a list, but looks it up in a subquery.
-                if d is .Sqlite { b.lit(" IN ("); push_values(mut b, there); b.lit(")") } else { b.lit(" IN "); b.push_query(sql.list(there)) }
+                // Blood's SQLite uses an index for a list, but without one it compares each row with every value. A subquery
+                // always reads the whole table, and looks each row up.
+                if d is .Sqlite && there.len() > LISTED { b.lit(" IN ("); push_values(mut b, there); b.lit(")") } else { b.lit(" IN "); b.push_query(sql.list(there)) }
             }
             b.lit(")")
         }
@@ -179,12 +189,24 @@ priv fn push_node(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, node: Nod
 priv fn push_nodes(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec<Node>, word: str, empty: str) {
     b.lit("(")
     if all.is_empty() { b.lit(empty) }
-    for i in 0..all.len() {
-        if i > 0 { b.lit(word) }
-        push_node(mut b, d, alias, all[i])
+    if all.len() > WIDEST {
+        let half = all.len() / 2
+        push_nodes(mut b, d, alias, all[0..half].to_vec(), word, empty); b.lit(word); push_nodes(mut b, d, alias, all[half..].to_vec(), word, empty)
+    } else {
+        for i in 0..all.len() {
+            if i > 0 { b.lit(word) }
+            push_node(mut b, d, alias, all[i])
+        }
     }
     b.lit(")")
 }
+
+/// How many conditions stand next to each other. More are split in halves, because each one makes the expression deeper, and
+/// SQLite refuses one that is too deep.
+priv const WIDEST: u64 = 16
+
+/// The longest list that SQLite gets as `IN (?, ..)`.
+priv const LISTED: u64 = 100
 
 priv fn push_values(mut b: sql.QueryBuilder, vals: Vec<sql.Val>) {
     b.lit("VALUES ")
@@ -192,22 +214,9 @@ priv fn push_values(mut b: sql.QueryBuilder, vals: Vec<sql.Val>) {
 }
 
 /// Writes the table with its filters: ` FROM .. WHERE ..`.
-///
-/// Blood's SQLite reads the whole table for `IN`, even if the column has an index, but uses the index to join a list of
-/// values. So the first `one_of` becomes such a join, unless another filter already leads to few rows.
-priv fn push_from(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, table: str, names: Vec<str>, filter: Vec<Node>) {
-    let listed: Option<u64> = if d is .Sqlite && !has(names, "column1") { listed_in(filter) } else { .None }
-    b.lit(" FROM ")
-    if listed is .Some(i) {
-        if filter[i] is .OneOf { at, vals } {
-            b.lit("("); push_values(mut b, distinct(vals)); b.lit(") AS bl_listed JOIN ")
-            push_table(mut b, alias, table)
-            b.lit(" ON "); push_place(mut b, d, alias, at); b.lit(" = bl_listed.column1")
-        }
-    } else { push_table(mut b, alias, table) }
-    let rest: Vec<Node> = []
-    for i in 0..filter.len() { if listed != .Some(i) { rest.push(filter[i].clone()) } }
-    push_where(mut b, d, alias, rest)
+priv fn push_from(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, table: str, filter: Vec<Node>) {
+    b.lit(" FROM "); push_table(mut b, alias, table)
+    push_where(mut b, d, alias, filter)
 }
 
 priv fn push_table(mut b: sql.QueryBuilder, alias: str, table: str) {
@@ -215,38 +224,29 @@ priv fn push_table(mut b: sql.QueryBuilder, alias: str, table: str) {
     if alias != "" { b.lit(" AS "); b.lit(alias) }
 }
 
-/// Which filter is a list of several values, if none of them asks for a single value.
-priv fn listed_in(filter: Vec<Node>) -> Option<u64> {
-    let found: Option<u64> = .None
-    for i in 0..filter.len() {
-        match filter[i] {
-            .Compare { op, .. } => if op == "=" { return .None }
-            .OneOf { vals, .. } => {
-                let empty = false
-                for v in vals { if v.is_null() { empty = true } }
-                if found is .None && !empty && vals.len() > 1 { found = .Some(i) }
-            }
-            _ => ()
-        }
+/// Whether these let every row through, whatever is in it, as `all_of([])` from a search without a term.
+priv fn lets_all(filter: Vec<Node>) -> bool { all_are(filter, true) == .Some(true) }
+
+/// What a condition is for every row, or `None` if that depends on the row.
+priv fn always(node: Node) -> Option<bool> {
+    match node {
+        .All { of } => all_are(of, true)
+        .Any { of } => all_are(of, false)
+        .Not { of } => all_are(of, true).map { move x => !x }
+        .OneOf { vals, .. } => if vals.is_empty() { .Some(false) } else { .None }
+        // Every text contains the empty one, but a missing value does not.
+        .Within { at, text, .. } => if text == "" && !at.optional { .Some(true) } else { .None }
+        _ => .None
     }
-    found
 }
 
-/// A value that is there twice would return its rows twice. SQL takes `-0.0` and `0.0` as the same number.
-priv fn distinct(vals: Vec<sql.Val>) -> Vec<sql.Val> {
-    let seen: std.Set<str> = std.Set.new()
-    let out: Vec<sql.Val> = []
-    for v in vals {
-        let one = if v is .Real(x) && x == 0.0 { sql.Val.Real(0.0) } else { v.clone() }
-        if seen.insert(std.text.show(one)) { out.push(one) }
+/// `same` if all of these are always `same`, and its opposite if one of them is.
+priv fn all_are(of: Vec<Node>, same: bool) -> Option<bool> {
+    let open = false
+    for node in of {
+        match always(node) { .Some(x) => if x != same { return .Some(!same) }, .None => { open = true } }
     }
-    out
-}
-
-/// Whether these let every row through: none, or only `all_of([])`, as from a search without a term.
-priv fn lets_all(filter: Vec<Node>) -> bool {
-    for node in filter { if !(node is .All { of } && lets_all(of)) { return false } }
-    true
+    if open { .None } else { .Some(same) }
 }
 
 priv fn push_where(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec<Node>) {

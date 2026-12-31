@@ -1,0 +1,276 @@
+/// Random queries, compared with a plain filter over the same rows in memory.
+namespace ormtrial
+
+@derive(Eq, Show, std.Json)
+struct Doc { t: Option<str>, n: Option<i64>, f: Option<f64>, o: Option<bool> }
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_samples")
+struct Sample {
+    @bl.orm.Model(key: true) id: i64
+    k: i64
+    x: Option<i64>
+    s: Option<str>
+    r: Option<f64>
+    b: Option<bool>
+    j: Option<bl.orm.Json<Doc>>
+    t: str
+}
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_others")
+struct Other { @bl.orm.Model(key: true) id: i64, x: Option<i64>, v: Option<str> }
+
+/// A row as places in the sorted values of each column.
+struct Mem { id: i64, at: Vec<Option<u64>> }
+
+enum Tree {
+    Leaf { col: u64, op: u64, vals: Vec<Option<u64>>, part: str }
+    All { of: Vec<Tree> }
+    Any { of: Vec<Tree> }
+    Not { of: Vec<Tree> }
+}
+
+fn int_at(i: u64) -> i64 { [-9_007_199_254_740_993i64, -1, 0, 7, 100][i] }
+fn text_at(i: u64) -> str { let all: Vec<str> = ["", "A", "a", "a%_b'\"\\", "äa😀a"]; all[i].clone() }
+fn real_at(i: u64) -> f64 { [-1.5f64, 0.0, 0.1, 3.0, 1e300][i] }
+fn bool_at(i: u64) -> bool { i == 1 }
+fn size_of(col: u64) -> u64 { if col == 4 || col == 8 { 2 } else { 5 } }
+fn is_text(col: u64) -> bool { col == 2 || col == 5 || col == 9 }
+fn needed(col: u64) -> bool { col == 0 || col == 9 }
+
+fn row_of(m: Mem) -> Sample {
+    let a = m.at.clone()
+    let doc = Doc { t: a[5].map { move i => text_at(i) }, n: a[6].map { move i => int_at(i) }, f: a[7].map { move i => real_at(i) }, o: a[8].map { move i => bool_at(i) } }
+    let bare = a[5].is_none() && a[6].is_none() && a[7].is_none() && a[8].is_none()
+    Sample {
+        id: m.id, k: int_at(a[0] ?? 0), x: a[1].map { move i => int_at(i) }, s: a[2].map { move i => text_at(i) }, r: a[3].map { move i => real_at(i) }
+        b: a[4].map { move i => bool_at(i) }, j: if bare && m.id % 2 == 0 { .None } else { .Some(bl.orm.Json { value: doc }) }, t: text_at(a[9] ?? 0)
+    }
+}
+
+fn leaf<T: sql.ToVal>(c: bl.orm.Col<Sample, T>, op: u64, vals: Vec<T>) -> bl.orm.Cond<Sample> {
+    match op {
+        0 => c.is(vals[0]), 1 => c.is_not(vals[0]), 2 => c.above(vals[0]), 3 => c.at_least(vals[0])
+        4 => c.below(vals[0]), 5 => c.at_most(vals[0]), _ => c.one_of(vals)
+    }
+}
+fn opt<T: sql.ToVal + std.Clone>(c: bl.orm.Col<Sample, Option<T>>, op: u64, vals: Vec<Option<T>>) -> bl.orm.Cond<Sample> {
+    let full: Vec<T> = []
+    for v in vals { if v is .Some(x) { full.push(x.clone()) } }
+    // Half of them through `filled`.
+    if full.len() == vals.len() && vals.len() % 2 == 1 { leaf(c.filled(), op, full) } else { leaf(c, op, vals) }
+}
+
+fn some(vals: Vec<Option<u64>>) -> Vec<u64> { let out: Vec<u64> = []; for v in vals { if v is .Some(i) { out.push(i) } }; out }
+
+fn cond(t: Tree) -> bl.orm.Cond<Sample> {
+    let c = Sample.c()
+    match t {
+        .All { of } => bl.orm.all_of(of.map { x => cond(x) })
+        .Any { of } => bl.orm.any_of(of.map { x => cond(x) })
+        .Not { of } => bl.orm.not(cond(of[0]))
+        .Leaf { col, op, vals, part } => {
+            if op >= 7 {
+                let place = match col { 2 => c.s.filled(), 5 => c.j.filled().text("t"), _ => c.t.clone() }
+                return if op == 7 { place.contains(part) } else { place.starts_with(part) }
+            }
+            match col {
+                0 => leaf(c.k, op, some(vals).map { i => int_at(i) })
+                1 => opt(c.x, op, vals.map { v => v.map { move i => int_at(i) } })
+                2 => opt(c.s, op, vals.map { v => v.map { move i => text_at(i) } })
+                3 => opt(c.r, op, vals.map { v => v.map { move i => real_at(i) } })
+                4 => opt(c.b, op, vals.map { v => v.map { move i => bool_at(i) } })
+                5 => leaf(c.j.filled().text("t"), op, some(vals).map { i => text_at(i) })
+                6 => leaf(c.j.filled().int("n"), op, some(vals).map { i => int_at(i) })
+                7 => leaf(c.j.filled().real("f"), op, some(vals).map { i => real_at(i) })
+                8 => leaf(c.j.filled().bool("o"), op, some(vals).map { i => bool_at(i) })
+                _ => leaf(c.t, op, some(vals).map { i => text_at(i) })
+            }
+        }
+    }
+}
+
+fn holds(t: Tree, m: Mem) -> bool {
+    match t {
+        .All { of } => { for x in of { if !holds(x, m) { return false } }; true }
+        .Any { of } => { for x in of { if holds(x, m) { return true } }; false }
+        .Not { of } => !holds(of[0], m)
+        .Leaf { col, op, vals, part } => {
+            let have = m.at[col]
+            if op == 6 { for v in vals { if v == have { return true } }; return false }
+            if op == 1 { return have != vals[0] }
+            if op == 0 { return have == vals[0] }
+            let i = have ?? { return false }
+            if op == 7 { return text_at(i).contains(part) }
+            if op == 8 { return text_at(i).starts_with(part) }
+            let v = vals[0] ?? 0
+            match op { 2 => i > v, 3 => i >= v, 4 => i < v, _ => i <= v }
+        }
+    }
+}
+
+fn tree(mut g: std.rand.Rng, deep: u64) -> Tree {
+    let kind = g.below(if deep == 0 { 5 } else { 8 })
+    if kind < 5 {
+        let col = g.below(10)
+        let op = if is_text(col) { g.below(9) } else { g.below(7) }
+        let vals: Vec<Option<u64>> = []
+        let n = if op == 6 { g.below(6) } else { 1 }
+        let json = col >= 5 && col <= 8
+        for _ in 0..n { vals.push(if !needed(col) && !json && (op < 2 || op == 6) && g.below(4) == 0 { .None } else { .Some(g.below(size_of(col))) }) }
+        let parts: Vec<str> = ["", "a", "%", "_", "ä", "😀a", "\\", "'\"", "A", "a%", "äa"]
+        return .Leaf { col, op, vals, part: parts[g.below(parts.len())].clone() }
+    }
+    if kind == 7 { return .Not { of: [tree(mut g, deep - 1)] } }
+    let of: Vec<Tree> = []
+    for _ in 0..g.below(4) { of.push(tree(mut g, deep - 1)) }
+    if kind == 5 { .All { of } } else { .Any { of } }
+}
+
+fn order_of(col: u64, down: bool) -> bl.orm.Order<Sample> {
+    let c = Sample.c()
+    match col {
+        0 => way(c.k, down), 1 => way(c.x, down), 2 => way(c.s, down), 3 => way(c.r, down), 4 => way(c.b, down)
+        5 => way(c.j.filled().text("t"), down), 6 => way(c.j.filled().int("n"), down), 7 => way(c.j.filled().real("f"), down)
+        8 => way(c.j.filled().bool("o"), down), 9 => way(c.t, down), _ => way(c.id, down)
+    }
+}
+fn way<T>(c: bl.orm.Col<Sample, T>, down: bool) -> bl.orm.Order<Sample> { if down { c.desc() } else { c.asc() } }
+
+/// A missing value is the largest.
+fn before(a: Mem, b: Mem, by: Vec<(u64, bool)>) -> std.Ordering {
+    for one in by {
+        let (col, down) = one
+        let (x, y) = if col == 10 { (a.id.to_u64(), b.id.to_u64()) } else { (a.at[col] ?? 99, b.at[col] ?? 99) }
+        if x != y { return if down { std.Ord.cmp(y, x) } else { std.Ord.cmp(x, y) } }
+    }
+    .Equal
+}
+
+fn page<T: std.Clone>(xs: Vec<T>, most: Option<i64>, skip: i64) -> Vec<T> {
+    let out: Vec<T> = []
+    let i: i64 = 0
+    for x in xs {
+        if i >= skip && (most is .None || i < skip + (most ?? 0)) { out.push(x.clone()) }
+        i += 1
+    }
+    out
+}
+fn ids(xs: Vec<i64>) -> str { list(xs) }
+
+/// Returns the queries whose rows differ.
+fn random(seed: u64, rounds: u64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let json = if sql.Db.dialect() is .Postgres { "JSONB" } else { "TEXT" }
+    sql.exec_script("CREATE TABLE orm_samples (id BIGINT PRIMARY KEY, k BIGINT NOT NULL, x BIGINT, s TEXT, r DOUBLE PRECISION, b BOOLEAN, j $json, t TEXT NOT NULL)")?
+    sql.exec_script("CREATE TABLE orm_others (id BIGINT PRIMARY KEY, x BIGINT, v TEXT)")?
+    let g = std.rand.seeded(seed)
+    let mems: Vec<Mem> = []
+    for id in 1..=30i64 {
+        let at: Vec<Option<u64>> = []
+        for col in 0..10u64 { at.push(if !needed(col) && g.below(3) == 0 { .None } else { .Some(g.below(size_of(col))) }) }
+        mems.push(Mem { id, at })
+    }
+    let back = bl.orm.insert_all(mems.map { m => row_of(m) })?
+    let bad: Vec<str> = []
+    let same_rows = back == mems.map { m => row_of(m) }
+    if !same_rows { bad.push("rows come back changed") }
+    let others: Vec<(i64, Option<u64>, Option<u64>)> = []
+    let rows: Vec<Other> = []
+    for id in 1..=8i64 {
+        let x: Option<u64> = if g.below(4) == 0 { .None } else { .Some(g.below(5)) }
+        let v: Option<u64> = if g.below(3) == 0 { .None } else { .Some(g.below(5)) }
+        others.push((id, x, v))
+        rows.push(Other { id, x: x.map { move i => int_at(i) }, v: v.map { move i => text_at(i) } })
+    }
+    let _ = bl.orm.insert_all(rows)?
+    for round in 0..rounds {
+        let filters: Vec<Tree> = []
+        for _ in 0..g.below(4) { filters.push(tree(mut g, 3)) }
+        let by: Vec<(u64, bool)> = []
+        for _ in 0..g.below(3) { by.push((g.below(10), g.below(2) == 0)) }
+        by.push((10, g.below(2) == 0))
+        let most: Option<i64> = if g.below(2) == 0 { .None } else { .Some(g.below(12).to_i64()) }
+        let skip = if g.below(2) == 0 { 0i64 } else { g.below(8).to_i64() }
+        let want: Vec<Mem> = []
+        for m in mems { let ok = true; for f in filters { if !holds(f, m) { ok = false } }; if ok { want.push(m.clone()) } }
+        let plain = bl.orm.from<Sample>()
+        for f in filters { plain = plain.filter(cond(f)) }
+        let count = plain.count()?
+        if count != want.len().to_i64() { bad.push("$round count $count not ${want.len()}") }
+        let seen: Vec<i64> = []
+        plain.each(1 + g.below(12).to_i64()) { r => seen.push(r.id) }?
+        if ids(seen) != ids(want.map { m => m.id }) { bad.push("$round each ${ids(seen)} not ${ids(want.map { m => m.id })}") }
+        want.sort_by { a, b => before(a, b, by) }
+        let q = plain.clone()
+        for one in by { let (col, down) = one; q = q.order(order_of(col, down)) }
+        q = q.skip(skip)
+        if most is .Some(n) { q = q.limit(n) }
+        let got = ids(q.all()?.map { r => r.id })
+        let right = ids(page(want, most, skip).map { m => m.id })
+        if got != right { bad.push("$round all $got not $right") }
+        let first = ids(match q.first()? { .Some(r) => [r.id], .None => [] })
+        let right_first = ids(page(want, .Some(if most == .Some(0) { 0 } else { 1 }), skip).map { m => m.id })
+        if first != right_first { bad.push("$round first $first not $right_first (limit ${most ?? -1})") }
+        // Joins; pairs of one row of the first table have no order among them.
+        let part = g.below(5)
+        let mode = g.below(4)
+        let left: Vec<str> = []
+        let inner: Vec<str> = []
+        for m in want {
+            let any = false
+            for o in others {
+                let (id, x, v) = o
+                let fits = match mode { 0 => true, 1 => v == .Some(part), 2 => v != .Some(part), _ => v is .None }
+                if x is .Some(_) && x == m.at[1] && fits { any = true; left.push("${m.id}/$id"); inner.push("${m.id}/$id") }
+            }
+            if !any { left.push("${m.id}/-") }
+        }
+        let c = Sample.c(); let s = Other.c()
+        let j = q.clone().join(c.x, s.x)
+        let l = q.clone().left_join(c.x, s.x)
+        let extra: Option<bl.orm.Cond<Other>> = match mode { 0 => .None, 1 => .Some(s.v.is(.Some(text_at(part)))), 2 => .Some(s.v.is_not(.Some(text_at(part)))), _ => .Some(s.v.is(.None)) }
+        if extra is .Some(e) { j = j.filter(e); l = l.filter(e) }
+        let got_j = j.all()?.map { p => "${p.first.id}/${p.second.id}" }
+        let got_l = l.all()?.map { p => match p.second { .Some(x) => "${p.first.id}/${x.id}", .None => "${p.first.id}/-" } }
+        pairs(mut bad, "$round join", got_j, inner, most, skip)
+        pairs(mut bad, "$round left join", got_l, left, most, skip)
+        if bad.len() > 12 { return bad }
+    }
+    sql.exec_script("DROP TABLE orm_samples")?
+    sql.exec_script("DROP TABLE orm_others")?
+    bad
+}
+
+fn head(s: str) -> str { s.split("/")[0].clone() }
+
+fn pairs(mut bad: Vec<str>, what: str, got: Vec<str>, all: Vec<str>, most: Option<i64>, skip: i64) {
+    let right = page(all, most, skip)
+    let a = list(got.map { x => head(x) }); let b = list(right.map { x => head(x) })
+    if a != b { bad.push("$what $a not $b") }
+    let seen: Vec<str> = []
+    for x in got {
+        if !all.any({ y => y == x }) { bad.push("$what has $x") }
+        if seen.any({ y => y == x }) { bad.push("$what twice $x") }
+        seen.push(x.clone())
+    }
+}
+
+/// Batches of any size over a key of two columns. It replaces the rows of the table.
+fn random_batches(seed: u64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let _ = bl.orm.delete<Page>().everything().run()?
+    let g = std.rand.seeded(seed)
+    let rows: Vec<Page> = []
+    for site in ["a", "b", "c", "d"] {
+        for number in 0..g.below(9) { rows.push(Page { site: site.clone(), number: number.to_i64(), body: if g.below(3) == 0 { "x" } else { "y" } }) }
+    }
+    let _ = bl.orm.insert_all(rows)?
+    let want = list(rows.filter { r => r.body == "y" }.map { r => "${r.site}${r.number}" })
+    let bad: Vec<str> = []
+    for batch in 1..=10i64 {
+        let got: Vec<str> = []
+        bl.orm.from<Page>().filter(Page.c().body.is("y")).each(batch) { r => got.push("${r.site}${r.number}") }?
+        if list(got) != want { bad.push("batches of $batch: ${list(got)}, and not $want") }
+    }
+    bad
+}

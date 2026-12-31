@@ -15,6 +15,9 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - `bl.Sessions.save` with `Sessions.File` fails with `Unauthorized` if the session no longer exists. [Session stores](https://anything-that-has-blood.github.io/bloodline/sessions#session-stores) of your own should do the same.
 - `bl.auth` stores email addresses in lower case. The migration of `bl_auth` converts those that are stored.
 - `bl.server.typescript` takes the type of a path parameter from the service, and fails for operations with a required query parameter or a wildcard, whose hooks did not work.
+- `bl.orm`: `add` only compiles for columns with numbers. For an optional column, write `add(c.visits.filled(), 1)`. Before, SQLite replaced texts and JSON with `0`.
+- `bl.orm`: an update or delete whose conditions are true for every row, such as `not(c.id.one_of([]))`, fails with `Usage` without `everything()`. An update that changes a column twice also fails with `Usage`.
+- `bl.orm`: an `Option` cannot be a primary key, and a generic struct cannot be a model. Both did not work, and no longer compile.
 - A database call that `bl.db.Guard` repeats counts once for the circuit breaker, and no longer once for each attempt.
 
 ### Fixed
@@ -25,7 +28,15 @@ Bloodline is at version 0.x, so a minor version can change the API. Changes that
 - A session that was destroyed while another request was using it could be created again by `Sessions.save`.
 - `bl.server.processes` gives up after three crashes at startup, also if each of them took longer than a second.
 - `bl.ratelimit` reads IPv6 addresses in brackets, with or without a port. Before, all of them shared one limit.
-- `bl.orm`: a join with a sort, a limit and a negative or very large `skip` returned too few rows on SQLite. `one_of` with `0.0` and `-0.0` returned rows twice.
+- `bl.orm`: a join with a sort, a limit and a negative or very large `skip` returned too few rows on SQLite.
+- `bl.orm`: `upsert_by` for a model with hooks changed several rows if the columns had no unique constraint. It fails now, as without hooks.
+- `bl.orm`: `one_of` on SQLite no longer returns a row twice for `0.0` and `-0.0` or for a column with `COLLATE NOCASE`, works with a column named `COLUMN1`, and is much faster next to other conditions.
+- `bl.orm`: `each` is as fast for the last rows as for the first ones, also with a primary key of several columns.
+- `bl.orm`: on SQLite, `add` fails if the sum is larger than an `i64`. Before, the row could no longer be read. A `Json` value with `NaN` or infinity fails with `Usage`, and is not saved.
+- `bl.orm`: joins work with column names of 62 and 63 bytes on PostgreSQL.
+- `bl.orm`: `is(.None)` works for optional JSON columns, `first` returns nothing after `limit(0)`, `any_of` takes more than 80 conditions on SQLite, and `insert_if_new` works for a model with only generated columns.
+- `bl.orm`: `int` in JSON is limited to 18 digits on SQLite too.
+- `bl.orm`: writes with hooks send the statements of the hooks together, and batches of different sizes no longer fill the memory of the database.
 - `bl.jobs`: after a database error, the jobs of the batch that have not started are returned to the queue at once. A recurring job that is due is added when its expression has changed. A reason with a zero byte is stored on PostgreSQL.
 - `bl.db.share`: `tx_idle_ms` applies while other requests wait to write. Before, each of them extended it.
 - `bl.db.migrate`: a `CREATE RULE` with several statements in brackets works on PostgreSQL, and `-- no transaction` works after a byte order mark.

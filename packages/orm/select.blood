@@ -21,7 +21,7 @@ priv fn push_columns(mut b: sql.QueryBuilder, alias: str, names: Vec<str>) {
         if i > 0 { b.lit(", ") }
         push_name(mut b, alias, names[i])
         // Two tables can have a column of the same name.
-        if alias != "" { b.lit(" AS "); b.push_query(sql.internal.table_ident("${alias}_${names[i]}")) }
+        if alias != "" { b.lit(" AS "); b.push_query(sql.internal.table_ident("${alias}_$i")) }
     }
 }
 
@@ -42,7 +42,7 @@ priv fn select<M: Model>(s: Select<M>, d: sql.Dialect) -> sql.Query {
     let b = sql.begin(16, 64)
     b.lit("SELECT ")
     push_columns(mut b, "", Model.names<M>())
-    push_from(mut b, d, "", Model.table<M>(), Model.names<M>(), s.filter)
+    push_from(mut b, d, "", Model.table<M>(), s.filter)
     push_rest(mut b, d, "", s)
     b.finish()
 }
@@ -55,7 +55,7 @@ pub fn Select.all<M: Model + sql.Row>(s: Select<M>) -> Vec<M> needs { sql.Db } f
 /// The first row that matches, if there is one.
 pub fn Select.first<M: Model + sql.Row>(s: Select<M>) -> Option<M> needs { sql.Db } fails { sql.Error } {
     let one = s.clone()
-    one.most = .Some(1)
+    one.most = .Some(std.num.min<i64>(s.most ?? 1, 1))
     select(one, sql.Db.dialect()).query_opt<M>()?
 }
 
@@ -63,7 +63,7 @@ pub fn Select.first<M: Model + sql.Row>(s: Select<M>) -> Option<M> needs { sql.D
 pub fn Select.count<M: Model>(s: Select<M>) -> i64 needs { sql.Db } fails { sql.Error } {
     let b = sql.begin(8, 32)
     b.lit("SELECT count(*)")
-    push_from(mut b, sql.Db.dialect(), "", Model.table<M>(), Model.names<M>(), s.filter)
+    push_from(mut b, sql.Db.dialect(), "", Model.table<M>(), s.filter)
     b.finish().scalar<i64>()?
 }
 
@@ -78,12 +78,21 @@ pub fn Select.each<M: Model + sql.Row>(s: Select<M>, batch: i64, f: M -> () from
     let page = s.clone()
     page.most = .Some(batch)
     for k in keys { page.order.push(Order { at: plain(k), down: false }) }
+    // The last row of a full batch, and how many parts of its key the next rows share with it.
+    let last: Vec<sql.Val> = []
+    let same: u64 = 0
     loop {
         let rows = select(page, sql.Db.dialect()).query_as<M>()?
         for row in rows { f(row)? }
-        if rows.len().to_i64() < batch { return }
+        if rows.len().to_i64() == batch { last = key_values(rows[rows.len() - 1])?; same = keys.len() }
+        if same == 0 { return }
+        same -= 1
         page.filter = s.filter.clone()
-        page.filter.push(after(keys, key_values(rows[rows.len() - 1])?))
+        page.order = []
+        for i in 0..keys.len() {
+            if i <= same { page.filter.push(.Compare { at: plain(keys[i]), op: if i == same { ">" } else { "=" }, val: last[i].clone() }) }
+            if i >= same { page.order.push(Order { at: plain(keys[i]), down: false }) }
+        }
     }
 }
 
@@ -94,17 +103,4 @@ priv fn key_values<M: Model>(row: M) -> Vec<sql.Val> fails { sql.Error } {
     let out: Vec<sql.Val> = []
     for k in Model.keys<M>() { for i in 0..names.len() { if names[i] == k { out.push(values[i].clone()) } } }
     out
-}
-
-/// Behind this key: the first part is larger, or it is equal and the second is larger, and so on.
-priv fn after(keys: Vec<str>, values: Vec<sql.Val>) -> Node {
-    let any: Vec<Node> = []
-    for i in 0..keys.len() {
-        let all: Vec<Node> = []
-        for j in 0..=i {
-            all.push(.Compare { at: plain(keys[j]), op: if j == i { ">" } else { "=" }, val: values[j].clone() })
-        }
-        any.push(.All { of: all })
-    }
-    .Any { of: any }
 }

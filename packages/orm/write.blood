@@ -20,12 +20,16 @@ pub fn insert_all<M: Model + sql.Row + std.Clone>(rows: [M]) -> Vec<M> needs { s
 priv fn inserts<M: Model>(rows: [M], conflict: str, d: sql.Dialect) -> Vec<sql.Query> {
     let width = std.num.max<u64>((Model.names<M>()).len(), 1)
     // SQLite only takes one row without any value at a time.
-    let most = if width == (Model.generated<M>()).len() { 1 } else { std.num.max<u64>(std.num.min<u64>(d.caps().max_bind_params, 30_000) / width, 1) }
+    let bare = width == (Model.generated<M>()).len()
+    let most = if bare { 1 } else { std.num.max<u64>(std.num.min<u64>(d.caps().max_bind_params, 30_000) / width, 1) }
     let queries: Vec<sql.Query> = []
     let start: u64 = 0
     while start < rows.len {
         let end = std.num.min<u64>(rows.len, start + most)
-        queries.push(insert_of(rows[start..end], conflict))
+        // SQLite takes no conflict clause after `DEFAULT VALUES`.
+        let query = insert_of(rows[start..end], if bare && d is .Sqlite { "" } else { conflict })
+        // Each number of rows is a statement of its own, and a connection would keep all of them.
+        queries.push(if end - start > 1 { query.with_prepare(.Never) } else { query })
         start = end
     }
     queries
@@ -33,7 +37,7 @@ priv fn inserts<M: Model>(rows: [M], conflict: str, d: sql.Dialect) -> Vec<sql.Q
 
 /// Adds a row unless it breaks a unique constraint, such as that of the primary key. Returns `None` if it does.
 pub fn insert_if_new<M: Model + sql.Row + std.Clone>(row: M) -> Option<M> needs { sql.Db } fails { sql.Error } {
-    let made = perform<M>([insert_of([row.clone()], " ON CONFLICT DO NOTHING")], .Add)?
+    let made = insert_all_if_new([row.clone()])?
     if made.is_empty() { .None } else { .Some(made[0].clone()) }
 }
 
@@ -152,12 +156,13 @@ priv fn replace_one<M: Model + sql.Row + std.Clone>(row: M, on: Vec<str>) -> M n
     for i in 0..columns.len() { u.sets.push(Set { name: columns[i].clone(), add: false, val: values[i].clone() }) }
     let quoted: Vec<str> = []
     for c in on { quoted.push("\"$c\"") }
+    // The insert comes first, because it fails if the columns are not unique. An update would then change several rows.
     // Another request can add or remove the row between the two.
     for _ in 0..3 {
-        let changed = u.rows()?
-        if !changed.is_empty() { return changed[0].clone() }
-        let made = perform<M>([insert_of([row.clone()], " ON CONFLICT (${std.text.join(quoted, ", ")}) DO NOTHING")], .Add)?
+        let made = with_hooks<M>([insert_of([row.clone()], " ON CONFLICT (${std.text.join(quoted, ", ")}) DO NOTHING")], .Add)?
         if !made.is_empty() { return made[0].clone() }
+        let changed = with_hooks<M>([returning<M>(updated(u, sql.Db.dialect()))], .Change)?
+        if !changed.is_empty() { return changed[0].clone() }
     }
     fail .Busy
 }
@@ -184,7 +189,7 @@ pub struct Update<M> { priv sets: Vec<Set>, priv filter: Vec<Node>, priv broken:
 pub fn update<M: Model>() -> Update<M> { Update { sets: [], filter: [], broken: .None, everything: false } }
 
 priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: bool) -> Update<M> {
-    if !c.at.path.is_empty() { u.broken = .Some(.Usage); return u }
+    if !c.at.path.is_empty() || u.sets.any({ s => s.name == c.at.name }) { u.broken = .Some(.Usage); return u }
     match (try sql.ToVal.to_val(x)) {
         .Ok(val) => u.sets.push(Set { name: c.at.name.clone(), add, val })
         .Err(e) => { u.broken = .Some(e) }
@@ -192,9 +197,25 @@ priv fn put<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T, add: bool) -
     u
 }
 
+/// A column can only be changed once in an update. A second time fails with `Usage`.
 pub fn Update.set<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, false) }
-/// Adds to a number, in the database, so that requests at the same time cannot overwrite each other.
-pub fn Update.add<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, true) }
+
+/// The types that [[Update.add]] can add.
+pub trait Number {}
+impl Number for i64 {}
+impl Number for i32 {}
+impl Number for i16 {}
+impl Number for i8 {}
+impl Number for u64 {}
+impl Number for u32 {}
+impl Number for u16 {}
+impl Number for u8 {}
+impl Number for f64 {}
+impl Number for f32 {}
+
+/// Adds to a number, in the database, so that requests at the same time cannot overwrite each other. A missing value stays
+/// missing: `add(c.visits.filled(), 1)`.
+pub fn Update.add<M, T: sql.ToVal + Number>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, true) }
 pub fn Update.filter<M>(move u: Update<M>, c: Cond<M>) -> Update<M> { u.filter.push(c.node.clone()); u }
 /// Without this or a filter, an update fails with `Usage`. An empty `all_of` is no filter.
 pub fn Update.everything<M>(move u: Update<M>) -> Update<M> { u.everything = true; u }
@@ -207,12 +228,16 @@ priv fn updated<M: Model>(u: Update<M>, d: sql.Dialect) -> sql.Query {
     for i in 0..u.sets.len() {
         if i > 0 { b.lit(", ") }
         push_name(mut b, "", u.sets[i].name); b.lit(" = ")
-        if u.sets[i].add { push_name(mut b, "", u.sets[i].name); b.lit(" + ") }
-        b.push_val(u.sets[i].val.clone())
+        if !u.sets[i].add { b.push_val(u.sets[i].val.clone()) } else if d is .Sqlite && u.sets[i].val is .Int(_) {
+            // SQLite would keep a sum that is too large as a rounded number. `abs` of the smallest one fails, as PostgreSQL does.
+            b.lit("CASE typeof("); push_sum(mut b, u.sets[i]); b.lit(") WHEN 'real' THEN abs(-9223372036854775807 - 1) ELSE "); push_sum(mut b, u.sets[i]); b.lit(" END")
+        } else { push_sum(mut b, u.sets[i]) }
     }
     push_where(mut b, d, "", u.filter)
     b.finish()
 }
+
+priv fn push_sum(mut b: sql.QueryBuilder, s: Set) { push_name(mut b, "", s.name); b.lit(" + "); b.push_val(s.val.clone()) }
 
 /// Returns how many rows matched.
 pub fn Update.run<M: Model + sql.Row + std.Clone>(u: Update<M>) -> u64 needs { sql.Db } fails { sql.Error } {
@@ -310,14 +335,21 @@ priv fn with_hooks<M: Model + sql.Row + std.Clone>(queries: Vec<sql.Query>, how:
     let all: Vec<M> = []
     let at_ms: Option<i64> = .None
     for q in queries {
+        // They go to the database together, instead of one after the other.
+        let more: Vec<sql.Query> = []
         for row in q.returning_all<M>()? {
             if Model.hooked<M>() {
                 let now = match at_ms { .Some(ms) => ms, .None => now_ms()? }
                 at_ms = .Some(now)
                 let change: Change<M> = match how { .Add => .Added { row: row.clone() }, .Change => .Changed { row: row.clone() }, .Remove => .Removed { row: row.clone() } }
-                for more in Model.changed(change, now)? { let _ = more.exec()? }
+                for one in Model.changed(change, now)? { more.push(one.clone()) }
             }
             all.push(row.clone())
+        }
+        if !more.is_empty() {
+            let batch = sql.batch()
+            for one in more { let _ = batch.exec(one) }
+            let _ = batch.run()?
         }
     }
     all

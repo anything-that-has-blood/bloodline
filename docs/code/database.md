@@ -2,46 +2,50 @@
 
 `scripts/database.sh` runs the built trial programs of `tests/{db,orm,auth,migrate}` against a PostgreSQL of its own and SQLite files.
 
-## packages/orm/model.blood f663a3f278
+## packages/orm/model.blood 9ed000b200
 The `Model` trait that the derive fills in, columns (`Col`), rows as changes (`Change`), `Hooks` and `Json<T>`.
 - A `Col` holds a `Place`: a column, or a path within a JSON column. A whole JSON column cannot be compared, only its fields.
-- `Json` is sent as text: `JSONB` on PostgreSQL, `TEXT` on SQLite.
+- `Json` is sent as text: `JSONB` on PostgreSQL, `TEXT` on SQLite. `to_val` decodes it once more, as `NaN` would be saved as `null` and make the row unreadable.
 - Covered by `tests/orm/suite.blood`, which runs on both databases.
 
-## packages/orm/derive.blood 572741139f
+## packages/orm/derive.blood ee30d89a0c
 `@derive(bl.orm.Model)`, which runs in the compiler and emits `{T}.Cols`, `{T}.c`, `Model` and `sql.Row`.
-- Refuses names that are not plain identifiers of up to 63 bytes, a column twice, refined types, and a model without a key. So names need no escaping later.
+- Refuses names that are not plain identifiers of up to 63 bytes, a column twice, refined types, generic structs, an `Option` as key, and a model without a key. So names need no escaping later.
 - `Option` marks a column as optional, which decides how conditions and sorting treat `NULL`.
 
-## packages/orm/condition.blood 6da3654b5c
+## packages/orm/condition.blood 370420afb9
 Conditions and sorting as a tree of `Node`, which becomes SQL only when the dialect is known.
-- Values are always bound. Only names, JSON paths and limits become part of the text; paths with quotes, backslashes or NUL are `Usage`.
+- Values are always bound. Only names, JSON paths and limits become part of the text; paths with quotes, backslashes, line breaks or NUL are `Usage`.
 - Missing values follow Blood: `is_not` and `not` include them. `push_nodes` always writes brackets, so AND and OR cannot mix.
-- On SQLite, the first top-level `one_of` of several values becomes a join with `bl_listed`, unless a filter with `=` is there. Its values must be distinct, or rows repeat.
+- On SQLite, `one_of` is a list of up to 100 values (`LISTED`), which can use an index in a `SELECT`, and a subquery with `VALUES` above that, which reads the table once. It must stay a condition: as a join, it repeated rows and hid indexes of other filters.
+- SQLite refuses expressions that are more than 100 deep, so `push_nodes` splits long lists in halves.
+- `lets_all` finds filters that are true for every row, also nested ones, for updates and deletes.
 - An error in a value is kept in the node (`Broken`) and appears when the query runs.
 - Covered by `reading` and `json` in `tests/orm/suite.blood`.
 
-## packages/orm/select.blood 44d3501000
+## packages/orm/select.blood 29f125ee68
 `from`, filters, sorting, `all`, `first`, `count` and `each`.
 - `LIMIT` is a number in the text, so that PostgreSQL can plan with it; `OFFSET` is bound. A limit below 0 becomes 0.
 - SQLite gets `NULLS FIRST/LAST` for optional columns, to sort as PostgreSQL does.
-- `each` runs one query per batch and continues after the last primary key. It keeps no transaction open.
+- `each` continues after the last primary key, and keeps no transaction open. With a key of several columns, it first reads the rest with the same first columns, and then what is behind it. One condition with `OR` for both could not start in the index.
 - Covered by `reading` and `batches` in `tests/orm/suite.blood`.
 
-## packages/orm/join.blood 399f89bc93
+## packages/orm/join.blood fb19910ed5
 `join`, `left_join` and `children`.
-- The tables have the aliases `a` and `b`, and the columns `a_name` and `b_name`. A row of `B` with only empty values counts as none.
+- The tables have the aliases `a` and `b`, and the columns `a_0`, `a_1`, .. and `b_0`, .., because PostgreSQL cuts names after 63 bytes. A row of `B` with only empty values counts as none.
 - On SQLite, a sort with a limit picks the rows of `A` in a subquery first (`ahead`). An inner join tries that as a left join, and runs the plain join if a row had no match.
-- `children` queries 500 ids at a time and keeps the order of the ids, also when an id is there twice.
+- `children` queries 500 ids at a time, or 100 on SQLite, and keeps the order of the ids, also when an id is there twice.
 - Covered by `joining` in `tests/orm/suite.blood`.
 
-## packages/orm/write.blood 87108931b0
+## packages/orm/write.blood 337da037a5
 Inserts, upserts, `save`, `update`, `delete`, and the hooks around them.
 - One statement without hooks runs alone. Several statements, or any hook, run in one transaction, which is a savepoint within `sql.InTx`.
 - Inserts are divided by the number of bound values (`max_bind_params`, at most 30,000).
-- Upserts of a model with hooks run row by row: update first, then insert, up to 3 times, then `Busy`.
-- An update or delete without a filter, or with only an empty `all_of`, needs `everything()`, or is `Usage`.
-- `perform` calls the hooks after each statement, once for each returned row. Used by `bl.auth`. Covered by `writing`, `conflicts` and `hooks` in `tests/orm/suite.blood`.
+- A statement with several rows is not kept prepared, because each number of rows would be another one in every connection.
+- Upserts of a model with hooks run row by row: insert first, then update, up to 3 times, then `Busy`. The insert names the columns, so the database refuses those without a unique constraint before an update could change several rows.
+- An update or delete whose filters are true for every row needs `everything()`, or is `Usage`.
+- `add` takes only types with `Number`. On SQLite it checks for a sum that is too large, which would be saved as a rounded number.
+- `perform` calls the hooks after each statement, once for each returned row, and sends their statements as one batch. Used by `bl.auth`. Covered by `writing`, `conflicts` and `hooks` in `tests/orm/suite.blood`.
 
 ## packages/orm/package.blood c7b40d156c
 The package `bl.orm`, which depends only on `sql`.

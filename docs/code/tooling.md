@@ -151,8 +151,9 @@ See the note about `tests/jobs`.
 ## tests/bus 96beb1936d
 See the note about `tests/jobs`.
 
-## tests/orm 7123d7c2ae
+## tests/orm 4b7f72c35b
 Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if all holds. `blood test` runs it on SQLite.
+- `random.blood` compares random queries, joins and batches with a filter in memory. A failure names the seed.
 
 ## tests/profile/main.blood f23f8e2ff6
 Program `profiletrial <empty directory>`: records real requests and checks where time went. Needs `--symbols`.

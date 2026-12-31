@@ -33,7 +33,7 @@ priv fn joined<A: Model, B: Model>(j: Join<A, B>, d: sql.Dialect, word: str, ahe
     push_columns(mut b, "b", Model.names<B>())
     if ahead {
         b.lit(" FROM (SELECT a.*")
-        push_from(mut b, d, "a", Model.table<A>(), Model.names<A>(), j.left.filter)
+        push_from(mut b, d, "a", Model.table<A>(), j.left.filter)
         let first = j.left.clone()
         first.most = first.most.map { move n => std.i64.saturating_add(n, std.num.max<i64>(first.skip, 0)) }
         first.skip = 0
@@ -82,7 +82,7 @@ pub fn LeftJoin.all<A: Model + sql.Row, B: Model + sql.Row>(j: LeftJoin<A, B>) -
 /// The first pair, if there is one.
 pub fn Join.first<A: Model + sql.Row, B: Model + sql.Row>(j: Join<A, B>) -> Option<Pair<A, B>> needs { sql.Db } fails { sql.Error } {
     let one = j.clone()
-    one.left.most = .Some(1)
+    one.left.most = .Some(std.num.min<i64>(j.left.most ?? 1, 1))
     for pair in move one.all()? { return .Some(move pair) }
     .None
 }
@@ -90,7 +90,7 @@ pub fn Join.first<A: Model + sql.Row, B: Model + sql.Row>(j: Join<A, B>) -> Opti
 /// The first pair, if there is one.
 pub fn LeftJoin.first<A: Model + sql.Row, B: Model + sql.Row>(j: LeftJoin<A, B>) -> Option<Pair<A, Option<B>>> needs { sql.Db } fails { sql.Error } {
     let one = j.clone()
-    one.join.left.most = .Some(1)
+    one.join.left.most = .Some(std.num.min<i64>(j.join.left.most ?? 1, 1))
     for pair in move one.all()? { return .Some(move pair) }
     .None
 }
@@ -100,8 +100,8 @@ priv struct Both<A, B> { first: A, second: Option<B> }
 impl<A: Model + sql.Row, B: Model + sql.Row> sql.Row for Both<A, B> {
     fn columns() -> Vec<str> {
         let all: Vec<str> = []
-        for n in sql.Row.columns<A>() { all.push("a_$n") }
-        for n in sql.Row.columns<B>() { all.push("b_$n") }
+        for i in 0..Model.width<A>() { all.push("a_$i") }
+        for i in 0..Model.width<B>() { all.push("b_$i") }
         all
     }
     fn from_indexed(r: sql.Record, map: [u32]) -> Both<A, B> fails { sql.Error } {
@@ -116,19 +116,20 @@ impl<A: Model + sql.Row, B: Model + sql.Row> sql.Row for Both<A, B> {
     }
 }
 
-/// How many ids go into one query.
+/// How many ids go into one query, if the database uses an index for that many.
 priv const IDS: u64 = 500
 
 /// The rows that belong to each of these ids, in the order of `ids`: `children(ids, c.note_id) { x => x.note_id }`. It takes
-/// one query for 500 ids, instead of one for each.
+/// one query for 500 ids, or for 100 on SQLite, instead of one for each.
 pub fn children<M: Model + sql.Row + std.Clone, K: sql.ToVal + std.Ord + std.Clone>(ids: [K], col: Col<M, K>, id_of: M -> K from { id_of }) -> Vec<Vec<M>> needs { sql.Db } fails { sql.Error } {
     let out: Vec<Vec<M>> = []
     let order: Vec<u64> = []
     for i in 0..ids.len { out.push([]); order.push(i) }
     order.sort_by { x, y => std.Ord.cmp(ids[x], ids[y]) }
+    let most = if sql.Db.dialect() is .Sqlite { LISTED } else { IDS }
     let start: u64 = 0
     while start < ids.len {
-        let end = std.num.min<u64>(ids.len, start + IDS)
+        let end = std.num.min<u64>(ids.len, start + most)
         let query = from<M>().filter(col.one_of(ids[start..end]))
         for k in Model.keys<M>() { query.order.push(Order { at: plain(k), down: false }) }
         for row in query.all()? {

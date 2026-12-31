@@ -80,7 +80,12 @@ pub fn bl.orm.internal.val<T: sql.ToVal>(x: T) -> sql.Val from {} fails { sql.Er
 pub struct Json<T> { pub value: T }
 
 impl<T: std.Json> sql.ToVal for Json<T> {
-    fn to_val(x: Json<T>) -> sql.Val fails { sql.Error } { sql.text(std.json.encode(x.value)) }
+    fn to_val(x: Json<T>) -> sql.Val fails { sql.Error } {
+        let text = std.json.encode(x.value)
+        // JSON has no `NaN` and no infinity. What could not be read again is not written.
+        let _ = std.json.decode<T>(text) catch { _ => fail sql.Error.Usage }
+        sql.text(text)
+    }
 }
 
 impl<T: std.Json> sql.FromVal for Json<T> {

@@ -50,10 +50,37 @@ impl bl.orm.Hooks for Watched {
     }
 }
 
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_tickets", hooks: true)
+struct Ticket { @bl.orm.Model(key: true) id: i64, name: str, city: str }
+
+impl bl.orm.Hooks for Ticket { fn changed(change: bl.orm.Change<Ticket>, at_ms: i64) -> Vec<sql.Query> fails { sql.Error } { [] } }
+
 /// A generated key, and a unique constraint on other columns.
 @derive(bl.orm.Model, Eq, Show)
 @bl.orm.Model(table: "orm_contacts")
 struct Contact { @bl.orm.Model(key: true, generated: true) id: i64, team: str, email: Option<str>, name: str, version: i64 }
+
+/// Names at the limit of PostgreSQL, which differ only at their end, and the name that SQLite gives to a list of values.
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_names")
+struct Names {
+    @bl.orm.Model(key: true, column: "COLUMN1") id: i64
+    @bl.orm.Model(column: "a23456789012345678901234567890123456789012345678901234567890123") a: str
+    @bl.orm.Model(column: "a23456789012345678901234567890123456789012345678901234567890124") b: f64
+}
+
+/// Nothing but a value that the database makes.
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_numbers")
+struct Number { @bl.orm.Model(key: true, generated: true) id: i64 }
+
+@derive(Eq, Show, std.Json)
+struct Measure { x: f64 }
+
+@derive(bl.orm.Model, Eq, Show)
+@bl.orm.Model(table: "orm_measures")
+struct Measured { @bl.orm.Model(key: true) id: i64, at: bl.orm.Json<Measure> }
 
 struct Checks { failed: Vec<str> }
 
@@ -78,7 +105,11 @@ fn tables() needs { sql.Db } fails { sql.Error } {
         "CREATE TABLE orm_items (id BIGINT PRIMARY KEY, details $json NOT NULL, more $json)"
         "CREATE TABLE orm_pages (site TEXT NOT NULL, number BIGINT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (site, number))"
         "CREATE TABLE orm_watched (id BIGINT PRIMARY KEY, name TEXT NOT NULL UNIQUE)"
+        "CREATE TABLE orm_tickets (id BIGINT PRIMARY KEY, name TEXT NOT NULL, city TEXT NOT NULL)"
         "CREATE TABLE orm_contacts (id $id, team TEXT NOT NULL, email TEXT, name TEXT NOT NULL, version BIGINT NOT NULL, UNIQUE (team, email))"
+        "CREATE TABLE orm_names (\"COLUMN1\" BIGINT PRIMARY KEY, a23456789012345678901234567890123456789012345678901234567890123 TEXT NOT NULL, a23456789012345678901234567890123456789012345678901234567890124 DOUBLE PRECISION NOT NULL)"
+        "CREATE TABLE orm_numbers (id $id)"
+        "CREATE TABLE orm_measures (id BIGINT PRIMARY KEY, at $json NOT NULL)"
         "CREATE TABLE orm_log (id $id, line TEXT NOT NULL)"
     ] { sql.exec_script(t)? }
 }
@@ -89,11 +120,14 @@ pub fn suite() -> Vec<str> needs { sql.Db } fails { sql.Error } {
     let c = Checks { failed: [] }
     reading(mut c)?
     joining(mut c)?
+    naming(mut c)?
     json(mut c)?
     writing(mut c)?
     conflicts(mut c)?
     batches(mut c)?
     hooks(mut c)?
+    for seed in 1..=4u64 { for line in random(seed, 150)? { c.failed.push("seed $seed: $line") } }
+    for seed in 1..=9u64 { for line in random_batches(seed)? { c.failed.push("seed $seed: $line") } }
     c.failed
 }
 
@@ -183,6 +217,21 @@ fn joining(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "children", list(kids.map { k => "[${bodies(k)}]" }), "[bread] [Milk milk 100%] [] [Milk milk 100%]")
 }
 
+fn naming(mut c: Checks) needs { sql.Db } fails { sql.Error } {
+    let _ = bl.orm.insert_all([Names { id: 1, a: "x", b: 0.0 }, Names { id: 2, a: "y", b: 2.0 }])?
+    let n = Names.c()
+    same(mut c, "long names in a join", list(bl.orm.from<Names>().order(n.id.asc()).join(n.id, n.id).all()?.map { p => "${p.first.a}${p.first.b}${p.second.a}${p.second.b}" }), "x0.0x0.0 y2.0y2.0")
+    same(mut c, "one of, with a column named COLUMN1", "${bl.orm.from<Names>().filter(n.id.one_of([1, 2, 3])).count()?}", "2")
+    same(mut c, "one of finds each row once", "${bl.orm.from<Names>().filter(n.b.one_of([0.0, -0.0])).count()?}", "1")
+    let ids: Vec<i64> = []
+    for i in 0i64..5_000i64 { ids.push(i) }
+    same(mut c, "a long list", "${bl.orm.from<Names>().filter(n.id.one_of(ids)).count()?}", "2")
+    let any: Vec<bl.orm.Cond<Names>> = []
+    for i in 0i64..1_000i64 { any.push(n.id.is(i)) }
+    same(mut c, "many conditions", "${bl.orm.from<Names>().filter(bl.orm.any_of(any)).count()?}", "2")
+    same(mut c, "the first of no rows", "${(bl.orm.from<Names>().limit(0).first()?).is_none()} ${(bl.orm.from<Names>().limit(0).join(n.id, n.id).first()?).is_none()} ${(bl.orm.from<Names>().limit(0).left_join(n.id, n.id).first()?).is_none()}", "true true true")
+}
+
 fn json(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let red = Item { id: 1, details: bl.orm.Json { value: Details { color: .Some("red"), size: .Some(Size { w: 10 }), price: .Some(1.5), sold: .Some(true) } }, more: .None }
     let blue = Item { id: 2, details: bl.orm.Json { value: Details { color: .Some("it's blue"), size: .Some(Size { w: 30 }), price: .Some(2.0), sold: .Some(false) } }, more: .Some(bl.orm.Json { value: Size { w: 7 } }) }
@@ -202,6 +251,12 @@ fn json(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "sorted by json", list(bl.orm.from<Item>().order(i.details.int("size.w").desc()).all()?.map { x => x.id }), "3 2 1")
     same(mut c, "a bad path", result(try found(i.details.text("a'b").is("x"))), "Error.Usage")
     same(mut c, "whole json is not compared", result(try found(i.details.is(red.details))), "Error.Usage")
+    same(mut c, "json without a value", "${found(i.more.is(.None))?}, ${found(i.more.is_not(.None))?}, ${found(i.more.one_of([.None]))?}", "1 3, 2, 1 3")
+    let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (5, '{\"id\": 999999999999999999}', NULL), (6, '{\"id\": 1000000000000000000}', NULL)", [])?
+    same(mut c, "whole numbers in json have up to 18 digits", found(i.details.int("id").above(0))?, "5")
+    let _ = bl.orm.delete<Item>().filter(i.id.above(4)).run()?
+    same(mut c, "json that could not be read again", result(try bl.orm.insert(Measured { id: 1, at: bl.orm.Json { value: Measure { x: 0.0 / 0.0 } } })), "Error.Usage")
+    same(mut c, "it is not saved", "${bl.orm.from<Measured>().count()?}", "0")
     let _ = sql.exec("INSERT INTO orm_items (id, details, more) VALUES (4, '{\"color\": 5}', NULL)", [])?
     same(mut c, "json that does not fit", result(try bl.orm.from<Item>().filter(i.id.is(4)).all()), "Error.Decode")
     let _ = bl.orm.delete<Item>().filter(i.id.is(4)).run()?
@@ -232,6 +287,17 @@ fn writing(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     same(mut c, "a delete without a filter", result(try bl.orm.delete<Note>().run()), "Error.Usage")
     same(mut c, "a delete with a filter without conditions", result(try bl.orm.delete<Note>().filter(bl.orm.all_of([])).run()), "Error.Usage")
     same(mut c, "an update with a filter without conditions", result(try bl.orm.update<Note>().set(n.tag, .None).filter(bl.orm.all_of([bl.orm.all_of([])])).run()), "Error.Usage")
+    let none: Vec<i64> = []
+    let always: Vec<bl.orm.Cond<Note>> = [bl.orm.any_of([bl.orm.all_of([])]), bl.orm.not(bl.orm.any_of([])), bl.orm.not(n.id.one_of(none)), n.body.contains(""), bl.orm.all_of([bl.orm.not(n.id.one_of(none)), n.body.starts_with("")])]
+    for all in always {
+        same(mut c, "a delete with a filter that is always true", result(try bl.orm.delete<Note>().filter(all).run()), "Error.Usage")
+    }
+    same(mut c, "a delete with a filter that is never true", "${bl.orm.delete<Note>().filter(n.id.one_of(none)).run()?} ${bl.orm.delete<Note>().filter(bl.orm.any_of([])).run()?}", "0 0")
+    same(mut c, "a column twice", result(try bl.orm.update<Note>().set(n.place, 1).add(n.place, 1).filter(n.id.is(1)).run()), "Error.Usage")
+    let _ = bl.orm.update<Note>().set(n.place, std.i64.MAX).filter(n.id.is(1)).run()?
+    same(mut c, "a sum that is too large", if (try bl.orm.update<Note>().add(n.place, 1).filter(n.id.is(1)).run()) is .Err(_) { "fails" } else { "works" }, "fails")
+    same(mut c, "the number before it stays", "${(bl.orm.from<Note>().filter(n.id.is(1)).first()?).map { move x => x.place } ?? 0}", "${std.i64.MAX}")
+    same(mut c, "new rows without values", "${(bl.orm.insert_if_new(Number { id: 0 })?).is_some()} ${(bl.orm.insert_all_if_new([Number { id: 0 }, Number { id: 0 }])?).len()}", "true 2")
     same(mut c, "delete returns rows", bodies(bl.orm.delete<Note>().filter(n.id.is(3)).rows()?), "bread")
     same(mut c, "delete counts", "${bl.orm.delete<Note>().everything().run()?}", "3")
     same(mut c, "nothing to insert", "${(bl.orm.insert_all<Note>([])?).len()}", "0")
@@ -312,6 +378,7 @@ fn hooks(mut c: Checks) needs { sql.Db } fails { sql.Error } {
     let there = bl.orm.upsert_by(Watched { id: 50, name: "f" }, [w.name.unique()])?
     same(mut c, "upsert by a name keeps the key", "${there.id}", "1")
     let _ = bl.orm.upsert_all([Watched { id: 4, name: "g" }, Watched { id: 5, name: "h" }])?
+    same(mut c, "an upsert with hooks by a column that is not unique", if (try bl.orm.upsert_by(Ticket { id: 9, name: "z", city: "x" }, [Ticket.c().city.unique()])) is .Err(_) { "fails" } else { "works" }, "fails")
     same(mut c, "hooks of an upsert", "${log()?.ends_with("removed b, changed f, changed g, added h")}", "true")
     same(mut c, "one of an upsert is refused", result(try bl.orm.upsert_all([Watched { id: 5, name: "i" }, Watched { id: 6, name: "forbidden" }])), "Error.Constraint")
     same(mut c, "and none is saved", bl.orm.from<Watched>().filter(w.id.is(5)).first()?.map { move x => x.name.clone() } ?? "", "h")

@@ -51,6 +51,7 @@ priv fn body(name: str, expr: std.meta.Expr) -> std.meta.ImplFn { std.meta.ImplF
 
 priv fn model_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = s.defs[s.target.id].clone()
+    if !info.type_args.is_empty() { fail refuse("", "a generic struct cannot be a table") }
     let fields = match info.shape {
         .Struct { fields, .. } => fields.clone()
         _ => fail refuse("", "bl.orm.Model needs a struct")
@@ -58,7 +59,8 @@ priv fn model_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let head = s.def_attrs[s.target.id].clone()
     only(head, ["table", "hooks"], "")?
     let table = std.meta.attr_str(head, "table", "")?
-    if !is_name(table) { fail refuse("", "add @bl.orm.Model(table: \"..\") to the struct, with the name of its table") }
+    if table != "" && !is_name(table) { fail refuse("", "`$table` cannot be the name of a table") }
+    if table == "" { fail refuse("", "add @bl.orm.Model(table: \"..\") to the struct, with the name of its table") }
     let hooked = std.meta.attr_bool(head, "hooks")?
 
     let make = std.meta.declared_use(s, "bl.orm.internal.col")?
@@ -83,11 +85,14 @@ priv fn model_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
         let name = std.meta.attr_str(f.attrs, "column", f.name)?
         if !is_name(name) { fail refuse(f.name, "`$name` cannot be the name of a column") }
         for other in names { if other == name { fail refuse(f.name, "two fields have the column `$name`") } }
-        if std.meta.attr_bool(f.attrs, "key")? { keys.push(name.clone()) }
+        let (optional, json) = shape(s, f.ty)
+        if std.meta.attr_bool(f.attrs, "key")? {
+            if optional { fail refuse(f.name, "a primary key always has a value, so it cannot be an `Option`") }
+            keys.push(name.clone())
+        }
         if std.meta.attr_bool(f.attrs, "generated")? { generated.push(name.clone()) }
         let ty = std.meta.push_ty(mut b, .Named { def: column, args: [me, f.ty] })
         cols.push(std.meta.StructField { name: f.name.clone(), ty })
-        let (optional, json) = shape(s, f.ty)
         col_inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $make::<$(me), $(f.ty)>($name, $optional, $json) } })
         let slot = std.meta.u64_lit(mut b, names.len())
         let read: std.meta.Expr = quote { $decode::<$(f.ty)>($first, $map, $slot) }
