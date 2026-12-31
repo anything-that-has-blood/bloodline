@@ -146,7 +146,7 @@ With [multiple processes](processes), each process sends its own metrics, and ha
 
 Telemetry never fails or delays a request. If the collector is not available, the data is dropped, and `bl.Log` gets a line about it at most once a minute. Up to 8,192 spans and 8,192 log lines wait to be sent. If more arrive at once, they are dropped, and also reported.
 
-On shutdown, the rest is sent within 3 seconds.
+On shutdown, the rest is sent within 3 seconds. A request to the collector that is already running is finished first, including its retries. If your service manager kills the process early, set `OTEL_EXPORTER_OTLP_TIMEOUT` to a lower value.
 
 ## Testing
 

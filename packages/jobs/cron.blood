@@ -36,19 +36,20 @@ priv fn add_if_due<J: Job + std.Json>(c: Cron<J>) -> bool needs { sql.Db, std.sy
         let _ = sql.exec("INSERT INTO bl_jobs_cron (queue, name, expression, next_ms) VALUES (?, ?, ?, ?) ON CONFLICT (queue, name) DO NOTHING", [sql.text(queue), sql.text(c.name), sql.text(c.expression), sql.int(next)])?
         return false
     }
-    if p.expression != c.expression {
+    // A run that is due is added first, and then the next one follows the new expression.
+    if p.expression != c.expression && p.next_ms > now {
         let _ = sql.exec("UPDATE bl_jobs_cron SET expression = ?, next_ms = ? WHERE queue = ? AND name = ?", [sql.text(c.expression), sql.int(next), sql.text(queue), sql.text(c.name)])?
         return false
     }
     if p.next_ms > now { return false }
-    start_run(queue, c.name, std.json.encode(c.job), p.next_ms, next)?
+    start_run(queue, c.name, c.expression, std.json.encode(c.job), p.next_ms, next)?
 }
 
 /// Only one process moves the time on, and the job is added in the same transaction.
-priv fn start_run(queue: str, name: str, payload: str, planned: i64, next: i64) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+priv fn start_run(queue: str, name: str, expression: str, payload: str, planned: i64, next: i64) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
-            let mine = sql.exec("UPDATE bl_jobs_cron SET next_ms = ? WHERE queue = ? AND name = ? AND next_ms = ?", [sql.int(next), sql.text(queue), sql.text(name), sql.int(planned)])? == 1
+            let mine = sql.exec("UPDATE bl_jobs_cron SET expression = ?, next_ms = ? WHERE queue = ? AND name = ? AND next_ms = ?", [sql.text(expression), sql.int(next), sql.text(queue), sql.text(name), sql.int(planned)])? == 1
             if mine { let _ = insert(queue, payload, PushOptions {})? }
             mine
         }

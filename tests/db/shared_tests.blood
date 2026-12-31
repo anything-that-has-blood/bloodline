@@ -170,3 +170,28 @@ test "bl.db.a shared database takes scripts, batches and savepoints" {
         assert broken
     }
 }
+
+test "bl.db.a silent transaction is rolled back in time, also while others wait to write" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        let took = bl.db.share(bl.db.ShareOptions { readers: 0, tx_idle_ms: 1_000 }) { shared =>
+            provide { Work.Live(shared) } {
+                let _ = provide { bl.db.FromShared(shared) } { sql.Db.begin(.Immediate) ?? 0 }
+                let start = std.perf.now_ns()
+                std.sys.Clock.sleep(std.time.millis(900))
+                let added = Work.add(1)
+                assert added
+                (std.perf.now_ns() - start) / 1_000_000
+            }
+        }
+        // With a limit that starts again for each job that waits, it takes 1,900 ms.
+        assert took >= 900 && took < 1_700
+    }
+}
+
+test "bl.db.a transaction can be open without a limit" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        bl.db.share(bl.db.ShareOptions { readers: 0, tx_idle_ms: std.u64.MAX }) { shared => provide { Work.Live(shared) } { let _ = Work.add(1) } }
+    }
+}

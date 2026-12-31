@@ -97,7 +97,7 @@ priv fn keep(mut s: State, key: str, value: str, now: i64, keep_ms: i64, max_byt
     remove(mut s, key)
     if s.bytes + size > max_bytes { make_room(mut s, size, now, max_bytes) }
     s.bytes += size
-    s.entries.insert(key.clone(), Entry { value: value.clone(), until_ms: now + keep_ms, used: s.last })
+    s.entries.insert(key.clone(), Entry { value: value.clone(), until_ms: std.i64.saturating_add(now, keep_ms), used: s.last })
 }
 
 /// Removes what has expired, and then what was not used for the longest time. It frees a tenth more than needed, so that

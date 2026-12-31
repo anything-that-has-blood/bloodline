@@ -95,6 +95,7 @@ This describes `bl.bus.Database`:
 - Messages are for processes that are running. One that starts later does not receive earlier messages. For work that must not be lost, use a [background job](jobs).
 - If the database is unreachable, the receiver tries again every second and then continues where it stopped. Messages are kept for 5 minutes. After a longer interruption, messages can be missing, and the receiver logs a warning.
 - Messages arrive in the order in which they were sent. With PostgreSQL, a message from a transaction that commits late can arrive after newer ones. If it commits more than 10 seconds after a newer message was read, it is not delivered. Send messages at the end of long transactions.
+- With PostgreSQL, a message whose transaction was open when a receiver started can be missing for this receiver.
 - When a message cannot be sent, `bl.bus.send` fails with `bl.bus.TransportError`. `bl.Live.send` logs the error and returns `0`.
 
 ## Options

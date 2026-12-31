@@ -196,6 +196,7 @@ pub fn splitting() -> str needs { sql.Db } fails { sql.Error, bl.db.MigrationErr
         good.push("CREATE FUNCTION trial_f() RETURNS trigger LANGUAGE plpgsql AS $$$$ BEGIN NEW.body := 'f;' || NEW.body; RETURN NEW; END $$$$; CREATE TRIGGER trial_t BEFORE INSERT ON trial_split FOR EACH ROW EXECUTE FUNCTION trial_f(); INSERT INTO trial_split VALUES ('t')")
         good.push("CREATE FUNCTION trial_a(n INT) RETURNS INT LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN n > 0 THEN 1 END; SELECT CASE n WHEN 1 THEN 2 ELSE 3 END; END; INSERT INTO trial_split VALUES (E'it\\'s;')")
         good.push("DO $$a$$ BEGIN PERFORM $$b$$ ; $$b$$; END $$a$$; /* a /* b ; */ c ; */ SELECT 1")
+        good.push("CREATE RULE trial_r AS ON DELETE TO trial_split DO ALSO (INSERT INTO trial_split VALUES ('r;'); INSERT INTO trial_split VALUES ('s')); DROP RULE trial_r ON trial_split")
     } else {
         good.push("CREATE TRIGGER trial_t AFTER INSERT ON trial_split WHEN CASE WHEN NEW.body = 't' THEN 1 ELSE 0 END BEGIN UPDATE trial_split SET body = CASE WHEN body = 't' THEN 'f;t' ELSE body END; DELETE FROM trial_split WHERE body = 'none'; END; INSERT INTO trial_split VALUES ('t')")
         good.push("CREATE TABLE [a;b] (`c;d` TEXT); INSERT INTO trial_split VALUES ('it''s;')")

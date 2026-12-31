@@ -366,3 +366,43 @@ test "bl.jobs.a worker logs once that the database fails, and once that it works
         assert said[1] == "bl.jobs uses the database for the queue mail again"
     }
 }
+
+test "bl.jobs.a reason is stored without the byte that PostgreSQL refuses" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 1 }, bl.jobs.PushOptions { max_attempts: 1 })?
+        let _ = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions {}) { _job => .Err("bad\0 answer") }?
+        assert bl.jobs.failed<Mail>(10)?[0].last_error == "bad answer"
+    }
+}
+
+/// A database that refuses to delete.
+priv layer NoDelete: sql.Db needs { sql.Db } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        if s.starts_with("DELETE") { fail .Busy }
+        sql.Db.run(tx, kind, s, params, stmt_id)?
+    }
+    ..
+}
+
+test "bl.jobs.after an error of the database, the jobs that have not started are put back" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        for id in [1i64, 2, 3] { let _ = bl.jobs.push(Mail.Reminder { id })? }
+        provide { NoDelete } { assert (try reminders(bl.jobs.WorkOptions {})) is .Err(.Busy) }
+        assert sql.scalar<i64>("SELECT count(*) FROM bl_jobs WHERE lease_until_ms > 0", [])? == 1
+    }
+}
+
+test "bl.jobs.a run that is due is added, also when the expression has changed" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let before = [bl.jobs.cron("tidy", "0 * * * *", Mail.Reminder { id: 1 })?]
+        let after = [bl.jobs.cron("tidy", "0,30 * * * *", Mail.Reminder { id: 1 })?]
+        assert bl.jobs.add_due<Mail>(before)? == 0
+        std.sys.Clock.Test.advance(std.time.seconds(3_600))
+        assert bl.jobs.add_due<Mail>(after)? == 1
+        std.sys.Clock.Test.advance(std.time.seconds(1_800))
+        assert bl.jobs.add_due<Mail>(after)? == 1
+    }
+}

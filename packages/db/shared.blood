@@ -71,11 +71,13 @@ priv fn read_lane(jobs: std.sync.Channel<Job>) needs { sql.Db } {
 priv fn write_lane(jobs: std.sync.Channel<Job>, idle_ns: u64) needs { sql.Db } {
     let waiting: Vec<Job> = Vec.new_linear<Job>()
     let open: Option<u64> = .None
+    // When the open transaction last had an answer. Jobs that wait do not give it more time.
+    let since: u64 = 0
     loop {
         let job: Job = if open is .None && waiting.len() > 0 {
             match (try waiting.remove(0)) { .Ok(j) => j, .Err(_) => continue }
         } else {
-            let next: Result<Job, std.sync.RecvTimeoutError> = if open is .Some(_) { std.sync.Channel.recv_timeout(jobs, idle_ns) } else {
+            let next: Result<Job, std.sync.RecvTimeoutError> = if open is .Some(_) { std.sync.Channel.recv_timeout(jobs, idle_ns.saturating_sub(std.perf.now_ns().saturating_sub(since))) } else {
                 match (try std.sync.Channel.recv(jobs)) { .Ok(j) => .Ok(j), .Err(_) => .Err(std.sync.RecvTimeoutError.Closed) }
             }
             match next {
@@ -88,8 +90,8 @@ priv fn write_lane(jobs: std.sync.Channel<Job>, idle_ns: u64) needs { sql.Db } {
             }
         }
         let step = step_of(job.ask)
-        if open is .Some(mine) {
-            let ours = match step { .Inside(id) => id == mine, .Ends(id) => id == mine, _ => false }
+        let ours = match step { .Inside(id) => open == .Some(id), .Ends(id) => open == .Some(id), _ => false }
+        if open is .Some(_) {
             let stale = match step { .Inside(_) => true, .Ends(_) => true, _ => false }
             if !ours && !stale { waiting.push(move job); continue }
         }
@@ -102,6 +104,7 @@ priv fn write_lane(jobs: std.sync.Channel<Job>, idle_ns: u64) needs { sql.Db } {
             }
             _ => {}
         }
+        if ours || step is .Begins { since = std.perf.now_ns() }
         reply(move job, move with)
     }
     for job in move waiting { refuse(move job) }
@@ -112,7 +115,7 @@ priv fn run_lanes(reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, o
     scope {
         let lanes: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..options.readers { lanes.push(fork { read_lane(reads) }) }
-        write_lane(writes, options.tx_idle_ms * 1_000_000)
+        write_lane(writes, std.u64.saturating_mul(options.tx_idle_ms, 1_000_000))
         for lane in move lanes { std.tasks.Task.join_ok(move lane) }
     }
 }
@@ -158,8 +161,8 @@ priv fn all_read(ops: [sql.BatchOp]) -> bool {
 
 priv fn release(move shared: Shared) {
     let Shared { reads, writes, dialect: _, readers: _ } = move shared
-    std.sync.Channel.close_drain(move reads, |move job: Job| { drop_job(move job) })
-    std.sync.Channel.close_drain(move writes, |move job: Job| { drop_job(move job) })
+    std.sync.Channel.close_drain(move reads) { move job => drop_job(move job) }
+    std.sync.Channel.close_drain(move writes) { move job => drop_job(move job) }
 }
 
 /// Runs `body` with the current `sql.Db` shared between threads.
@@ -170,7 +173,7 @@ priv fn release(move shared: Shared) {
 /// transaction at a time. When `body` ends, the tasks stop and later calls fail with
 /// `sql.Error.Connection`.
 @inline
-pub fn share<R>(options: ShareOptions, body: |Shared| -> R from { body } fails E) -> R needs { sql.Db, std.tasks.Tasks } fails { E } {
+pub fn share<R>(options: ShareOptions, body: Shared -> R from { body } fails E) -> R needs { sql.Db, std.tasks.Tasks } fails { E } {
     let shared = Shared {
         reads: std.sync.Channel.new<Job>(QUEUE)
         writes: std.sync.Channel.new<Job>(QUEUE)

@@ -7,13 +7,14 @@ priv fn read(sent: str, reads: u64, nonblocking: bool = false, later: bool = fal
     defer { std.sys.Net.close(move listener) ?? () }
     let port = std.sys.Net.local_port(listener)?
     let into = std.bytes.Bytes.new()
+    // Before the deadline, which begins here and not at the first read.
+    let start = now_ms()
     provide { bl.db.DeadlinePoll(bl.db.after_ms(100)), bl.db.DeadlineNet } {
         let ours = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
         defer { std.sys.Net.close(move ours) ?? () }
         let theirs = std.sys.Net.accept(listener)?
         defer { std.sys.Net.close(move theirs) ?? () }
         if sent != "" { std.sys.Net.send(theirs, std.bytes.of_str(sent))? }
-        let start = now_ms()
         if nonblocking { std.sys.Net.set_nonblocking(ours, true)? }
         for _ in 0..reads {
             let got = if later {

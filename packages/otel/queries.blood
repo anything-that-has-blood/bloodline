@@ -14,7 +14,7 @@ pub layer Queries(parent: bl.Span): sql.Db needs { sql.Db, Tracer, bl.metrics.Me
 
     fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
         let start = Tracer.now_ns()
-        let span = begin(parent, if ops.len() > 0 { ops[0].sql.clone() } else { "" })
+        let span = begin(parent, if ops.len() > 0 { ops[0].sql.clone() } else { "" }, "BATCH", ops.len())
         let result = try sql.Db.run_batch(tx, ops)
         end(move span, "BATCH", start, result.is_ok())
         result?
@@ -22,7 +22,7 @@ pub layer Queries(parent: bl.Span): sql.Db needs { sql.Db, Tracer, bl.metrics.Me
 
     fn exec_script(s: str) fails { sql.Error } {
         let start = Tracer.now_ns()
-        let span = begin(parent, s)
+        let span = begin(parent, s, "SCRIPT")
         let result = try sql.Db.exec_script(s)
         end(move span, "SCRIPT", start, result.is_ok())
         result?
@@ -30,15 +30,23 @@ pub layer Queries(parent: bl.Span): sql.Db needs { sql.Db, Tracer, bl.metrics.Me
     ..
 }
 
-priv fn begin(parent: bl.Span, statement: str) -> Option<otel.Span> needs { Tracer } {
+/// `name` is for several statements at once. A single one is named by its first word.
+priv fn begin(parent: bl.Span, statement: str, name: str = "", batch: u64 = 0) -> Option<otel.Span> needs { Tracer } {
     let context = context_of(parent)
     if context.is_none() { return .None }
     let text = statement.trim().clone()
-    let operation = std.text.upper(text[0..std.text.find_byte_in(text, 0, text.len(), ' ')])
+    let operation = if name == "" { std.text.upper(first_word(text)) } else { name.clone() }
     let span = Tracer.start(operation, .Client, context)
     span.set_str("db.operation.name", operation)
     span.set_str("db.query.text", text)
+    if batch > 0 { span.set_int("db.operation.batch.size", batch.to_i64()) }
     .Some(span)
+}
+
+/// A statement can have its first space in the next line.
+priv fn first_word(text: str) -> str {
+    for i in 0..text.len() { if std.bytes.of_str(" \n\r\t").contains(text.byte(i)) { return text[0..i].clone() } }
+    text.clone()
 }
 
 priv fn end(move span: Option<otel.Span>, statement: str, start_ns: u64, ok: bool) needs { Tracer, bl.metrics.Meter } {

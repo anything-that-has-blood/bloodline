@@ -93,3 +93,7 @@ test "a name that is almost right is not passed over" {
         assert read([(bad.clone(), "x")]).starts_with("$bad is not named like")
     }
 }
+
+test "a mark after a byte order mark counts" {
+    assert read([("1_a.sql", "\u{feff}-- no transaction\nx")]).ends_with(" alone; ")
+}

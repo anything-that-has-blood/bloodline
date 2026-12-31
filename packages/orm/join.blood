@@ -35,7 +35,7 @@ priv fn joined<A: Model, B: Model>(j: Join<A, B>, d: sql.Dialect, word: str, ahe
         b.lit(" FROM (SELECT a.*")
         push_from(mut b, d, "a", Model.table<A>(), Model.names<A>(), j.left.filter)
         let first = j.left.clone()
-        first.most = first.most.map { move n => n + first.skip }
+        first.most = first.most.map { move n => std.i64.saturating_add(n, std.num.max<i64>(first.skip, 0)) }
         first.skip = 0
         push_rest(mut b, d, "a", first)
         b.lit(") AS a")

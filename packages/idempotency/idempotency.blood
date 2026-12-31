@@ -107,7 +107,7 @@ priv fn claim(id: str, fingerprint: str, options: Options) -> Claim needs { sql.
     // One statement, so that only one of several requests at the same time gets the row.
     let mine = sql.exec(
         "INSERT INTO bl_idempotency (id, fingerprint, lease_id, until_ms, response) VALUES (?, ?, ?, ?, '') ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint, lease_id = excluded.lease_id, until_ms = excluded.until_ms, response = '' WHERE bl_idempotency.until_ms <= ?",
-        [sql.text(id), sql.text(fingerprint), sql.text(lease), sql.int(now + options.lease_ms), sql.int(now)]
+        [sql.text(id), sql.text(fingerprint), sql.text(lease), sql.int(std.i64.saturating_add(now, options.lease_ms)), sql.int(now)]
     )?
     if mine == 1 { return .Run { lease } }
     let found = sql.query_as<Row>("SELECT fingerprint, until_ms, response FROM bl_idempotency WHERE id = ?", [sql.text(id)])?
@@ -123,7 +123,7 @@ priv fn store(id: str, lease: str, resp: bl.Resp, options: Options) needs { sql.
     // A cookie can be a session, which does not belong into this table.
     for pair in resp.headers { if !std.text.eq_ignore_ascii_case(pair.0, "set-cookie") { headers.push(Header { name: pair.0.clone(), value: pair.1.clone() }) } }
     let kept = Kept { status: resp.status, headers, body: resp.body.clone(), data: std.enc.base64_str(resp.data, .Standard) }
-    let _ = sql.exec("UPDATE bl_idempotency SET response = ?, until_ms = ? WHERE id = ? AND lease_id = ?", [sql.text(std.json.encode(kept)), sql.int(now_ms() + options.keep_ms), sql.text(id), sql.text(lease)])?
+    let _ = sql.exec("UPDATE bl_idempotency SET response = ?, until_ms = ? WHERE id = ? AND lease_id = ?", [sql.text(std.json.encode(kept)), sql.int(std.i64.saturating_add(now_ms(), options.keep_ms)), sql.text(id), sql.text(lease)])?
 }
 
 priv fn read(text: str) -> bl.Resp fails { sql.Error } {

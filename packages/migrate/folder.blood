@@ -106,7 +106,11 @@ priv fn rank(file: File) -> u8 {
     if file.down { of + 3 } else { of }
 }
 
-priv fn marked(file: File) -> bool { file.text == MARK || file.text.starts_with("$MARK\n") }
+/// Only this passes over a byte order mark. In `File.text` it stays, because it is part of the checksum.
+priv fn marked(file: File) -> bool {
+    let text = std.text.strip_prefix(file.text, "\u{feff}") ?? file.text.clone()
+    text == MARK || text.starts_with("$MARK\n")
+}
 
 priv fn read(path: str, file: str) -> File needs { std.sys.Fs } fails { FolderError } {
     let stem = file[0..file.len() - 4]

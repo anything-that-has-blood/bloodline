@@ -232,12 +232,21 @@ priv fn listed_in(filter: Vec<Node>) -> Option<u64> {
     found
 }
 
-/// A value that is there twice would return its rows twice.
+/// A value that is there twice would return its rows twice. SQL takes `-0.0` and `0.0` as the same number.
 priv fn distinct(vals: Vec<sql.Val>) -> Vec<sql.Val> {
     let seen: std.Set<str> = std.Set.new()
     let out: Vec<sql.Val> = []
-    for v in vals { if seen.insert(std.text.show(v)) { out.push(v.clone()) } }
+    for v in vals {
+        let one = if v is .Real(x) && x == 0.0 { sql.Val.Real(0.0) } else { v.clone() }
+        if seen.insert(std.text.show(one)) { out.push(one) }
+    }
     out
+}
+
+/// Whether these let every row through: none, or only `all_of([])`, as from a search without a term.
+priv fn lets_all(filter: Vec<Node>) -> bool {
+    for node in filter { if !(node is .All { of } && lets_all(of)) { return false } }
+    true
 }
 
 priv fn push_where(mut b: sql.QueryBuilder, d: sql.Dialect, alias: str, all: Vec<Node>) {

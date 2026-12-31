@@ -137,7 +137,7 @@ bl.jobs.cron("weekly", "0 6 * * 1", Mail.Reminder { user: "admin", days: 7 })?
 - The name identifies the recurring job in the database, and has to be unique in its queue.
 - Any number of workers can have the same list. The time of the next run is kept in the table `bl_jobs_cron`, and each run is added by exactly one worker.
 - If runs were missed while no worker was running, one run is added, not one for each missed run.
-- If you change the expression, the next run follows the new one.
+- If you change the expression, a run that is already due is still added, and the next one follows the new expression.
 - Workers look for due jobs before each batch and at least every `poll_ms`, so a run starts up to that much later, or after the current batch.
 
 `bl.jobs.add_due` adds the due jobs without running any, for a loop of your own.

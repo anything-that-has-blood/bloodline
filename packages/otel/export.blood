@@ -58,13 +58,17 @@ priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
                 // A collector that hangs must not hold up the end of the program.
                 if last { exporter = otel.http.Exporter.new(hurried(to, until)) }
                 if last || telemetry.spans.should_flush(now) {
-                    let waiting = telemetry.spans.len()
-                    if flush(mut exporter, telemetry.spans) is .Some(why) { spans.add(waiting, why) }
-                    let all = telemetry.spans.stats().dropped
-                    if all > dropped { spans.add(all - dropped, FULL); dropped = all }
+                    let full = telemetry.spans.stats().dropped
+                    if full > dropped { spans.add(full - dropped, FULL) }
+                    let failed = flush(mut exporter, telemetry.spans)
+                    // The spans of a request that failed count as dropped too.
+                    dropped = telemetry.spans.stats().dropped
+                    if failed is .Some(why) { spans.add(dropped - full, why) }
                     spans.say(to.url(.Traces), now, last)
                 }
             }
+            // The last round sends the rest, and has less time for it.
+            if !last && stop.load(std.sync.Ordering.Acquire) { continue }
             if telemetry.logs_to is .Some(to) {
                 if last || now - logs_at >= LOGS_EVERY_MS {
                     logs_at = now
@@ -76,6 +80,7 @@ priv fn send_until(stop: std.sync.Atomic<bool>, telemetry: Telemetry)
                     }
                 }
             }
+            if !last && stop.load(std.sync.Ordering.Acquire) { continue }
             if telemetry.metrics_to is .Some(to) {
                 if last || now - metrics_at >= telemetry.metrics_every_ms {
                     metrics_at = now

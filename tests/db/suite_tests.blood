@@ -149,3 +149,14 @@ test "batches and scripts are not repeated, and count for the breaker" {
         sql.Db.commit(7)?
     }
 }
+
+test "a read that is repeated counts once for the breaker" {
+    provide { std.sys.Clock.Live, ScriptMem, Flaky, bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 2 }), bl.db.Guard } {
+        Script.plan(3, .Connection)
+        assert call(.Auto, .Query) == (false, 3)
+        assert !bl.db.Breaker.is_open()
+        Script.plan(3, .Connection)
+        assert call(.Auto, .Query) == (false, 3)
+        assert bl.db.Breaker.is_open()
+    }
+}

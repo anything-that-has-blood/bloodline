@@ -87,5 +87,5 @@ Use `sql.sqlite.Memory`:
 
 ## Limitations
 
-- The key and the changes of your handler are stored separately. If the process terminates after the handler has committed its changes, but before the response is stored, a repeated request runs the handler again after `lease_ms`. If your handler calls another service, such as a payment provider, pass the key on to it.
+- The key and the changes of your handler are stored separately. If the process terminates after the handler has committed its changes, but before the response is stored, a repeated request runs the handler again after `lease_ms`. The same applies if the database fails when the response is stored, which is logged. If your handler calls another service, such as a payment provider, pass the key on to it.
 - Responses are stored in plain text. Do not use `once` for routes whose response contains secrets, such as new access tokens.

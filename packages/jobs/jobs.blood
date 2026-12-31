@@ -61,7 +61,7 @@ priv fn insert(queue: str, payload: str, options: PushOptions) -> bool needs { s
     let key: sql.Val = match options.unique_key { .Some(k) => sql.text(k), .None => .Null }
     let added = sql.exec(
         "INSERT INTO bl_jobs (id, queue, payload, priority, run_at_ms, attempts, max_attempts, lease_until_ms, lease_id, failed, last_error, unique_key, created_ms) VALUES (?, ?, ?, ?, ?, 0, ?, 0, '', 0, '', ?, ?) ON CONFLICT (queue, unique_key) DO NOTHING",
-        [sql.text(id), sql.text(queue), sql.text(payload), sql.int(options.priority), sql.int(now + options.delay_ms), sql.int(options.max_attempts), key, sql.int(now)]
+        [sql.text(id), sql.text(queue), sql.text(payload), sql.int(options.priority), sql.int(std.i64.saturating_add(now, options.delay_ms)), sql.int(options.max_attempts), key, sql.int(now)]
     )?
     added == 1
 }
@@ -97,14 +97,14 @@ priv fn take(queue: str, lease: str, now: i64, options: WorkOptions) -> Vec<Take
     if sql.Db.dialect() is .Postgres {
         return sql.returning_all<Taken>(
             "UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ? WHERE id IN (SELECT id FROM bl_jobs $DUE ORDER BY priority DESC, run_at_ms, id LIMIT ? FOR UPDATE SKIP LOCKED) RETURNING id, payload, attempts, max_attempts, priority, run_at_ms",
-            [sql.int(now + options.lease_ms), sql.text(lease), sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)]
+            [sql.int(std.i64.saturating_add(now, options.lease_ms)), sql.text(lease), sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)]
         )?
     }
     sql.tx_write() { mut t =>
         provide { sql.InTx(t.id()) } {
             let found = sql.query_as<Taken>("SELECT id, payload, attempts, max_attempts, priority, run_at_ms FROM bl_jobs INDEXED BY bl_jobs_next $DUE LIMIT ?", [sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)])?
             for job in found {
-                let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ? WHERE id = ?", [sql.int(now + options.lease_ms), sql.text(lease), sql.text(job.id)])?
+                let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ? WHERE id = ?", [sql.int(std.i64.saturating_add(now, options.lease_ms)), sql.text(lease), sql.text(job.id)])?
             }
             found
         }
@@ -128,8 +128,10 @@ priv fn backoff(options: WorkOptions, attempts: i64) -> i64 needs { std.sys.Rand
     half + (random_u64()? % (half.to_u64() + 1)).to_i64()
 }
 
+/// PostgreSQL refuses a text with the byte 0.
 priv fn short(reason: str) -> str {
-    if reason.len() > 500 { std.text.from_utf8_lossy(std.bytes.of_str(reason)[0..500]) } else { reason.clone() }
+    let text = reason.replace("\0", "")
+    if text.len() > 500 { std.text.from_utf8_lossy(std.bytes.of_str(text)[0..500]) } else { text }
 }
 
 /// What a job is set aside with when no attempt came back.
@@ -154,33 +156,44 @@ priv fn run_batch<J: Job + std.Json>(stop: Stop, options: WorkOptions, handle: J
             give_back(taken[at..], lease)?
             return at
         }
-        // Its worker died each time, or took too long, or the job would have been set aside then.
-        if t.attempts >= std.num.max<i64>(t.max_attempts, 1) {
-            let _ = sql.exec("UPDATE bl_jobs SET failed = 1, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.text(LOST), sql.text(t.id), sql.text(lease)])?
-            continue
-        }
-        // Counted before it runs, because a job that ends the process cannot be counted afterwards. The loan starts
-        // again. If it is gone, another worker has the job.
-        let attempts = t.attempts + 1
-        let mine = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, attempts = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + options.lease_ms), sql.int(attempts), sql.text(t.id), sql.text(lease)])?
-        if mine == 0 { continue }
-        let decoded: Result<J, std.json.Bad> = try std.json.decode<J>(t.payload)
-        let (outcome, last): (Result<(), str>, bool) = match decoded {
-            .Ok(job) => (handle(job), attempts >= t.max_attempts)
-            .Err(_) => (.Err("the stored job does not match its type"), true)
-        }
-        match outcome {
-            .Ok(_) => { let _ = sql.exec("DELETE FROM bl_jobs WHERE id = ? AND lease_id = ?", [sql.text(t.id), sql.text(lease)])? }
-            .Err(reason) => {
-                let _ = if last {
-                    sql.exec("UPDATE bl_jobs SET failed = 1, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
-                } else {
-                    sql.exec("UPDATE bl_jobs SET run_at_ms = ?, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + backoff(options, attempts)?), sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
-                }
+        run_one<J>(t, lease, options, handle) catch {
+            e => {
+                // The first error is the one to report. If this fails as well, they start after the end of the loan.
+                give_back(taken[at + 1..], lease) ?? ()
+                fail e
             }
         }
     }
     taken.len()
+}
+
+/// Runs a job that was borrowed, and stores how it ended.
+priv fn run_one<J: Job + std.Json>(t: Taken, lease: str, options: WorkOptions, handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    // Its worker died each time, or took too long, or the job would have been set aside then.
+    if t.attempts >= std.num.max<i64>(t.max_attempts, 1) {
+        let _ = sql.exec("UPDATE bl_jobs SET failed = 1, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.text(LOST), sql.text(t.id), sql.text(lease)])?
+        return
+    }
+    // Counted before it runs, because a job that ends the process cannot be counted afterwards. The loan starts
+    // again. If it is gone, another worker has the job.
+    let attempts = t.attempts + 1
+    let mine = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, attempts = ? WHERE id = ? AND lease_id = ?", [sql.int(std.i64.saturating_add(now_ms(), options.lease_ms)), sql.int(attempts), sql.text(t.id), sql.text(lease)])?
+    if mine == 0 { return }
+    let decoded: Result<J, std.json.Bad> = try std.json.decode<J>(t.payload)
+    let (outcome, last): (Result<(), str>, bool) = match decoded {
+        .Ok(job) => (handle(job), attempts >= t.max_attempts)
+        .Err(_) => (.Err("the stored job does not match its type"), true)
+    }
+    match outcome {
+        .Ok(_) => { let _ = sql.exec("DELETE FROM bl_jobs WHERE id = ? AND lease_id = ?", [sql.text(t.id), sql.text(lease)])? }
+        .Err(reason) => {
+            let _ = if last {
+                sql.exec("UPDATE bl_jobs SET failed = 1, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
+            } else {
+                sql.exec("UPDATE bl_jobs SET run_at_ms = ?, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + backoff(options, attempts)?), sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
+            }
+        }
+    }
 }
 
 /// Puts back jobs that were borrowed but not started, so that they do not wait for the end of the loan.

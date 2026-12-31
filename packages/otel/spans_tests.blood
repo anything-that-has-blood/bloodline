@@ -217,3 +217,20 @@ test "bl.otel.the standard variables decide what goes where" {
         if move wrong is .Some(t) { close(move t); assert false }
     }
 }
+
+test "bl.otel.a collector that is away is named as the reason" {
+    provide { std.sys.TlsRoots.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Poll.Live, std.tasks.PoolTasks, std.sys.Stdio.Capture, bl.Log.Stderr } {
+        let telemetry = opened([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1"), ("OTEL_METRICS_EXPORTER", "none"), ("OTEL_LOGS_EXPORTER", "none")], Options {})?
+        defer close(move telemetry)
+        provide { Live(telemetry) } { run(telemetry) { root("work") { _ => () } } }
+        let log = std.sys.Stdio.Capture.stderr_text()?
+        assert log.contains("otel: 1 spans could not be sent")
+        assert !log.contains(FULL)
+    }
+}
+
+test "bl.otel.a statement on several lines is named by its first word" {
+    assert first_word("SELECT\n    1") == "SELECT"
+    assert first_word("select\t1") == "select"
+    assert first_word("COMMIT") == "COMMIT"
+}

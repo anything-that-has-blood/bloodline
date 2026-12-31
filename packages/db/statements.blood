@@ -25,7 +25,7 @@ priv fn statements(script: str, postgres: bool) -> Vec<Statement> fails { Broken
             i = if b == 45 { line_comment(script, i)? } else { block_comment(script, i, postgres)? }
             continue
         }
-        if b == 59 && !words.body {
+        if b == 59 && !words.body && !(postgres && words.depth > 0) {
             if at is .Some(start) { all.push(Statement { sql: script[start..i].clone(), line: line_of(script, start) }) }
             at = .None
             words = Words.new(postgres)
@@ -63,7 +63,8 @@ priv fn statements(script: str, postgres: bool) -> Vec<Statement> fails { Broken
 }
 
 /// What the words of a statement say about where it ends: at the first `;`, unless it has a body. That is `BEGIN ...; END`
-/// of a trigger in SQLite, and `BEGIN ATOMIC ...; END` of a function in PostgreSQL. The body ends with the first `END`
+/// of a trigger in SQLite, and `BEGIN ATOMIC ...; END` of a function in PostgreSQL, which also has rules with several
+/// statements in brackets. The body ends with the first `END`
 /// that a statement could start with, as that of a `CASE` never does.
 priv struct Words {
     postgres: bool
@@ -107,7 +108,7 @@ priv fn Words.word(mut w: Words, word: str) {
 /// Anything that is not a word, a space or a comment, by its first byte.
 priv fn Words.other(mut w: Words, b: u8) {
     if w.body { w.fresh = b == 59 }
-    else if w.trigger {
+    else if w.postgres || w.trigger {
         if b == 40 { w.depth += 1 }
         if b == 41 && w.depth > 0 { w.depth -= 1 }
         // The name of the table can be quoted.

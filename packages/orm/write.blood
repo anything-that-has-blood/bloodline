@@ -106,7 +106,9 @@ priv fn replace_all<M: Model + sql.Row + std.Clone>(rows: [M], on: Vec<str>) -> 
     for row in rows {
         let key = values_of(row, on)?
         if any_null(key) { continue }
-        let text = std.text.show(key)
+        let text = ""
+        // The length keeps two values apart that would read the same next to each other.
+        for v in key { let one = std.text.show(v); text.push("${one.len()} $one ") }
         if seen.contains(text) { fail .Usage }
         let _ = seen.insert(text)
     }
@@ -194,13 +196,13 @@ pub fn Update.set<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Upd
 /// Adds to a number, in the database, so that requests at the same time cannot overwrite each other.
 pub fn Update.add<M, T: sql.ToVal>(move u: Update<M>, c: Col<M, T>, x: T) -> Update<M> { put(move u, c, x, true) }
 pub fn Update.filter<M>(move u: Update<M>, c: Cond<M>) -> Update<M> { u.filter.push(c.node.clone()); u }
-/// Without this or a filter, an update fails with `Usage`.
+/// Without this or a filter, an update fails with `Usage`. An empty `all_of` is no filter.
 pub fn Update.everything<M>(move u: Update<M>) -> Update<M> { u.everything = true; u }
 
 priv fn updated<M: Model>(u: Update<M>, d: sql.Dialect) -> sql.Query {
     let b = sql.begin(16, 64)
     if u.broken is .Some(e) { b.record_error(e) }
-    if u.sets.is_empty() || (u.filter.is_empty() && !u.everything) { b.record_error(.Usage) }
+    if u.sets.is_empty() || (lets_all(u.filter) && !u.everything) { b.record_error(.Usage) }
     b.lit("UPDATE "); b.push_query(sql.internal.table_ident(Model.table<M>())); b.lit(" SET ")
     for i in 0..u.sets.len() {
         if i > 0 { b.lit(", ") }
@@ -226,12 +228,12 @@ pub struct Delete<M> { priv filter: Vec<Node>, priv everything: bool }
 /// Removes all rows that match: `delete<Note>().filter(n.id.is(1)).run()?`.
 pub fn delete<M: Model>() -> Delete<M> { Delete { filter: [], everything: false } }
 pub fn Delete.filter<M>(move x: Delete<M>, c: Cond<M>) -> Delete<M> { x.filter.push(c.node.clone()); x }
-/// Without this or a filter, a delete fails with `Usage`.
+/// Without this or a filter, a delete fails with `Usage`. An empty `all_of` is no filter.
 pub fn Delete.everything<M>(move x: Delete<M>) -> Delete<M> { x.everything = true; x }
 
 priv fn deleted<M: Model>(x: Delete<M>, d: sql.Dialect) -> sql.Query {
     let b = sql.begin(8, 32)
-    if x.filter.is_empty() && !x.everything { b.record_error(.Usage) }
+    if lets_all(x.filter) && !x.everything { b.record_error(.Usage) }
     b.lit("DELETE FROM "); b.push_query(sql.internal.table_ident(Model.table<M>()))
     push_where(mut b, d, "", x.filter)
     b.finish()

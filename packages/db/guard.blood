@@ -84,7 +84,8 @@ pub layer Guard: sql.Db needs { sql.Db, Breaker } {
             tries -= 1
             match (try sql.Db.run(tx, kind, s, params, stmt_id)) {
                 .Ok(out) => { Breaker.record(.None); return out }
-                .Err(e) => { Breaker.record(.Some(e)); if tries == 0 || !(e is .Connection) { fail e } }
+                // The breaker counts calls, and not the tries of one.
+                .Err(e) => if tries == 0 || !(e is .Connection) { Breaker.record(.Some(e)); fail e }
             }
         }
     }
@@ -112,7 +113,8 @@ pub layer Guard: sql.Db needs { sql.Db, Breaker } {
             tries -= 1
             match (try sql.Db.begin(mode)) {
                 .Ok(id) => { Breaker.record(.None); return id }
-                .Err(e) => { Breaker.record(.Some(e)); if tries == 0 || !(e is .Connection) { fail e } }
+                // The breaker counts calls, and not the tries of one.
+                .Err(e) => if tries == 0 || !(e is .Connection) { Breaker.record(.Some(e)); fail e }
             }
         }
     }

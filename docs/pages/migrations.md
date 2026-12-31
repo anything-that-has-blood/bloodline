@@ -318,4 +318,5 @@ A migration with a file for each database runs its SQLite version there. Test th
 - Versions are whole numbers. Flyway's `V1.1__name.sql` is refused.
 - An older version of the application starts with a database that has newer migrations. `validate` refuses it if a repeatable migration has changed since, because its own version is no longer applied.
 - On PostgreSQL, a migration locks the tables it changes until the transaction ends. Change large tables in small steps.
+- On SQLite, foreign keys stay enforced during a migration. If you rebuild a table that others reference, `DROP TABLE` deletes or refuses the rows that refer to it. Mark the migration as one [without a transaction](migrations#migrations-without-a-transaction), and switch `PRAGMA foreign_keys` off and on in it.
 - On SQLite, nothing stops two processes from running the same migration without a transaction at the same time.

@@ -119,4 +119,5 @@ The package does not compare your models with the tables. A model that does not 
 
 - MySQL is not supported, because Blood has no client for it.
 - PostgreSQL sorts text by the language settings of the database, and SQLite by the bytes. The order of text can therefore differ.
+- On SQLite, `one_of` on a column with `COLLATE NOCASE` returns a row twice if the list contains the same text in different cases.
 - A model that is `priv` can only be used in its own file, because its columns are private too.

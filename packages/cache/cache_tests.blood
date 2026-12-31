@@ -212,3 +212,10 @@ priv fn read_many() needs { Cache, World } {
         if i % 5 == 0 { let _ = get_or<i64>("other${i % 50}", 1) { 0 } }
     }
 }
+
+test "a value can be kept without an end" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, Memory(Options {}) } {
+        assert number("a", 1, std.i64.MAX) == 1
+        assert number("a", 2) == 1
+    }
+}
