@@ -36,9 +36,9 @@ pub fn Meters.new() -> Meters fails { metrics.Error } {
     errdefer metrics.HistogramVec.close(move requests)
     let queries = metrics.HistogramVec.new(["db_operation_name"], BUCKETS)?
     errdefer metrics.HistogramVec.close(move queries)
-    registry.register_gauge("http_server_active_requests", "Requests that are being handled.", active)?
-    registry.register_histogram_vec("http_server_request_duration_seconds", "Time to handle a request.", requests)?
-    registry.register_histogram_vec("db_client_operation_duration_seconds", "Time of a statement, with the wait for a connection.", queries)?
+    registry.register("http_server_active_requests", "Requests that are being handled.", active)?
+    registry.register("http_server_request_duration_seconds", "Time to handle a request.", requests)?
+    registry.register("db_client_operation_duration_seconds", "Time of a statement, with the wait for a connection.", queries)?
     Meters { registry: move registry, active: move active, requests: move requests, queries: move queries }
 }
 

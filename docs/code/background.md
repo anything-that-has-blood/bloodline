@@ -70,7 +70,7 @@ Runs a request once per user and `Idempotency-Key`, and replays the stored respo
 - `store` and `release` are guarded by the lease id. If the claim fails, the handler does not run (503).
 - Tests: `tests/idempotency/once_tests.blood`; `scripts/idempotency.sh`.
 
-## packages/metrics/metrics.blood 7b4b9c1309
+## packages/metrics/metrics.blood 1a989dac67
 Request and query metrics for Prometheus, and the page that shows them.
 - `Meters` is linear and closed by its owner; `began` and `ended` must be paired or the gauge drifts.
 - Unknown methods become `_OTHER`. `route` must be a pattern: each value of a label stays for the life of the process.

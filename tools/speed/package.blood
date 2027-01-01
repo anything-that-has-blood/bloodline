@@ -1,6 +1,6 @@
 /// Compares the benchmarks of this checkout with those of another commit.
 Package {
     name: "speed"
-    version: "0.22.1"
+    version: "0.23.0"
     entry: "speed.main"
 }

@@ -1,7 +1,7 @@
 # Index: tooling, workflows, theme, trials and example programs (at commit adc5664)
 
-## workspace.blood 49ec4ed2a2
-Lists all member packages, pins the toolchain (0.0.28) and grants capabilities to transitive standard packages.
+## workspace.blood 4cc935f043
+Lists all member packages, pins the toolchain (0.0.30) and grants capabilities to transitive standard packages.
 - The toolchain version is also in `scripts/install_blood.sh` (with two checksums), README.md, `docs/theme/home.html`, `docs/pages/start.md` and `limits.md`.
 
 # packages/*/package.blood
@@ -23,7 +23,7 @@ Installs the packages into empty apps, from a temporary git repository made of t
 - The second app uses all packages, with a manifest and code inside the script. New capabilities or API changes must be repeated there.
 - Runs last in `check.sh builds`. Uses stores of its own in the temporary folder.
 
-## scripts/install_blood.sh d60f48d7c1
+## scripts/install_blood.sh 245fb2b3db
 Installs the pinned toolchain on a Linux CI runner and checks installer and archive by checksum.
 - Needs `RUNNER_TEMP` and `GITHUB_PATH`. Its hash is part of the key of the CI build cache.
 
@@ -130,29 +130,29 @@ Runs the carousel, plays drawings when they are seen, copies commands.
 ## tests/processes/crashy.blood 4bb290d671
 The app for `scripts/processes.sh`: `/trap`, `/slow` (2 s) and the process id, in the modes plain, live, workers and broken.
 
-## tests/db 4178591b8f
+## tests/db b3dc9899bb
 Program `dbtrial` (`suite`, `migrate`, `write`, `watch`) for `scripts/database.sh`, and tests on SQLite.
 - `suite` prints only `suite: ` when all holds.
 
-## tests/auth 331690de6c
+## tests/auth 1e6e2ef58f
 Program `authtrial <url>`: every login scenario on PostgreSQL with a pretended provider, and logins at the same time. `providers` asks the real ones.
 
-## tests/migrate 8bb4c54c0f
+## tests/migrate d34dd91c87
 Program `migratetrial` with SQL files in `sql/`, for the command, both databases and SQL as code.
 - `embedded.blood` is generated: run the program with `embed` after a change in `sql/`.
 - `released_tests.blood` has the checksum of every migration of the packages. A new migration needs a line there.
 
-## tests/jobs 4fe8945276
+## tests/jobs 6f23a23659
 Programs `jobstrial`, `oncetrial` and `bustrial` for the scripts of the same name, and tests on SQLite.
 - Leases are short in the trials (2 s and 1 s), but the default of 5 minutes in `jobstrial serve`, so that a held job shows.
 
-## tests/idempotency 13ef8be802
+## tests/idempotency 6f70228aa6
 See the note about `tests/jobs`.
 
-## tests/bus 6d7d8b7e28
+## tests/bus 1349415d2a
 See the note about `tests/jobs`.
 
-## tests/orm 1aec518c35
+## tests/orm b7e090992a
 Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if all holds. `blood test` runs it on SQLite.
 - `random.blood` compares random queries, joins and batches with a filter in memory. A failure names the seed.
 - `random_writes.blood` does the same with 15 kinds of write, with and without hooks and transactions. A new kind of write belongs in `WRITES`, `expect` and `write`.
@@ -160,11 +160,11 @@ Program `ormtrial [url]`: one suite for PostgreSQL and SQLite; prints nothing if
 ## tests/profile/main.blood f23f8e2ff6
 Program `profiletrial <empty directory>`: records real requests and checks where time went. Needs `--symbols`.
 
-## tests/soak cf58959a17
+## tests/soak 5e9795249a
 Program `soak`: hours of load with failures of the database, watching memory, files and connections. CI only builds it.
 - Needs `oha` and PostgreSQL. Replaces port 8080 in the text of two examples, and fails if they no longer contain it.
 
-## examples/guide 4e4ad1173d
+## examples/guide 536fa278da
 Every sample of the documentation, one file for each subject, with tests; regions are marked `// docs: name` to `// docs: end`.
 - The entry is `hello.main`; other programs have a namespace of their own, such as `ormstart.main` or `profiled.main`.
 - `hello.blood` is also in README.md, in "Getting started" and in `install.sh`.
@@ -174,11 +174,11 @@ Every sample of the documentation, one file for each subject, with tests; region
 ## examples/api/api.blood f99b1ba5bf
 A JSON API from an annotated service, with the TypeScript client. The homepage shows its region `api-service` from `@derive(http.Api)` on.
 
-## examples/tasks 82dda8fe44
+## examples/tasks 2aa79510ab
 A complete app: router, all layers, guest sessions, CSRF, `bl.orm` on SQLite, on the event loop.
 - `docs/pages/tasks.md` shows `store`, `app` and `main` as whole files, and one test copied by hand.
 
-## examples/login a69e52b2e4
+## examples/login 511fa8afd1
 Login with Google and GitHub, on PostgreSQL (a pool for each thread) or SQLite (`bl.db.share`), with worker threads.
 - `/auth/` has a longer deadline (10 s), because the callback waits for the provider first.
 - Providers without a client id are left out. `tokens.blood` is only a sample for the page about API tokens.

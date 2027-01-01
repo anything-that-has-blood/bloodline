@@ -37,8 +37,8 @@ priv fn validation(key: jwt.VerifyingKey, rules: Rules) -> jwt.Validation needs 
     // Empty rules would be a mistake in the settings, so nobody gets in with them.
     if rules.issuer == "" || rules.audience == "" { fail .Unauthorized }
     jwt.Validation {
-        leeway: rules.leeway_s, issuer: .Some(rules.issuer.clone()), audience: .Some(rules.audience.clone()), required_typ: rules.kind.clone(),
-        require_iss: true, require_aud: true,
+        leeway: rules.leeway_s, issuer: .Some(rules.issuer.clone()), audience: .Contains(rules.audience.clone()), required_typ: rules.kind.clone(),
+        require_iss: true,
         ..jwt.Validation.new(key.algorithm(), std.sys.Clock.wall().ns / 1_000_000_000)
     }
 }

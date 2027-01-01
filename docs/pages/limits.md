@@ -3,7 +3,7 @@ lead: Known limitations, missing features and performance measurements.
 
 ## Production Readiness
 
-- **Blood is pre-alpha.** The compiler and the standard library change without notice. Bloodline is only tested with Blood 0.0.28, on Linux x86-64 and on macOS with Apple silicon.
+- **Blood is pre-alpha.** The compiler and the standard library change without notice. Bloodline is only tested with Blood 0.0.30, on Linux x86-64 and on macOS with Apple silicon.
 - **The cryptography is not audited.** CSRF tokens, session file names and ETags use Blood's own implementations.
 - **A trap terminates the process.** An out-of-bounds index in one handler stops the server for every client. Run [multiple processes](processes) to isolate traps and restart automatically.
 

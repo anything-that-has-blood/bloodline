@@ -1,8 +1,8 @@
 # Index: packages/auth, jwt, ratelimit, mcp, settings, and examples/login
 
-Read at version 0.20.0, and compared with each change up to 0.22.1 (Blood 0.0.28).
+Read at version 0.20.0, and compared with each change up to 0.23.0 (Blood 0.0.30).
 
-## packages/auth/package.blood f808122ca9
+## packages/auth/package.blood bbafa8122f
 Manifest of `bl.auth`, which needs `bl`, `bl.db`, `bl.orm`, `http` and `sql`.
 - The package has no tests of its own: they are in `tests/auth`, against pretend providers, on SQLite (`suite_tests.blood`) and PostgreSQL (`main.blood`).
 
@@ -68,17 +68,17 @@ Replacement of `Live` for the tests of an app.
 - The cookie `bl_auth_fake` contains the whole user, so it believes every request. `/auth/...` is not answered.
 - Tests: `tests/auth/suite_tests.blood`; used in `examples/login/app.blood`.
 
-## packages/jwt/package.blood 3e9bc1b75d
+## packages/jwt/package.blood 19868295b3
 Manifest of `bl.jwt`, on `bl` and Blood's `jwt`.
 
-## packages/jwt/jwt.blood e36cb5ac6e
+## packages/jwt/jwt.blood 8735f2c3dd
 Checks the bearer token of a request with Blood's `jwt` package.
 - The algorithm comes from the key. Blood's package refuses `none`, `crit`, duplicate keys and oversized tokens, and checks the signature before the claims.
 - `exp`, `iss` and `aud` are always required. Empty rules refuse everybody. Every reason is a plain 401.
 - No key download and no `kid` handling: there is exactly one key.
 - Tests: `packages/jwt/jwt_tests.blood`.
 
-## packages/ratelimit/package.blood 9c737dd1e0
+## packages/ratelimit/package.blood 2b7768b92f
 Manifest of `bl.ratelimit`, on `bl` and Blood's `ratelimit`.
 
 ## packages/ratelimit/ratelimit.blood a97e4adbeb
@@ -89,7 +89,7 @@ Token buckets for each visitor and rule, in memory.
 - `visitor_of` reads `raw_headers` itself, because the last line counts and `req.header` gives the first.
 - Tests: `packages/ratelimit/ratelimit_tests.blood`, `examples/guide/ratelimit.blood`.
 
-## packages/mcp/package.blood 92bb53ea19
+## packages/mcp/package.blood 7b5f4d9f70
 Manifest of `bl.mcp`, on `bl`, `jsonrpc` and Blood's `mcp`.
 
 ## packages/mcp/mcp.blood da06886c77
@@ -101,7 +101,7 @@ One MCP message for each POST, with a new `mcp.Session` every time.
 - The longest message is fixed at 4 MiB, whatever Blood's own limit is.
 - Tests: `packages/mcp/mcp_tests.blood`.
 
-## packages/settings/package.blood c5f6386199
+## packages/settings/package.blood 86f3806e8a
 Manifest of `bl.settings`, on Blood's `config` only; it does not use `bl`.
 
 ## packages/settings/settings.blood 4263aba244
@@ -111,7 +111,7 @@ Loads a `config.Config` struct from the environment, `.env.local` and `.env`.
 - It prints the report to standard error itself and fails too.
 - Tests: `packages/settings/settings_tests.blood`.
 
-## examples/login/package.blood 0aebff4b52
+## examples/login/package.blood 722aaded97
 Manifest of the example, with `login.main` as entry.
 
 ## examples/login/main.blood 33a059296b

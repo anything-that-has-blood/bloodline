@@ -1,6 +1,15 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.22 to 0.23
+
+This version needs Blood 0.0.30. [Install it](start), change `toolchain` in `package.blood` or `workspace.blood` to `"0.0.30"` and `tag` to `"v0.23.0"` for all Bloodline packages, and run `blood pkg lock`. The API of Bloodline and the tables stay the same.
+
+Blood's own packages changed. If your application uses them directly:
+
+- `metrics`: `registry.register` replaces `register_gauge`, `register_histogram_vec` and the other methods for single types.
+- `jwt`: `Validation.audience` is a policy, such as `.Contains("my-api")`, and `require_aud` was removed.
+
 ## From 0.22.0 to 0.22.1
 
 Change `tag` to `"v0.22.1"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.

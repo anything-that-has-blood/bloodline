@@ -3,7 +3,7 @@ lead: Install the toolchain, then create, run and test a Bloodline application.
 
 ## Requirements
 
-- Blood 0.0.28, the version Bloodline is built and tested with
+- Blood 0.0.30, the version Bloodline is built and tested with
 - macOS 15 or later on Apple silicon with the Xcode Command Line Tools, or Linux with glibc 2.27 and Clang 16 or later
 
 ## Installing Blood
@@ -12,16 +12,16 @@ Use the installer from the [Blood repository](https://github.com/anomalyco/blood
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.28
+sh install.sh --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line prints a version that starts with `blood 0.0.28`. Add the `export` line to your shell profile to make it permanent.
+The last line prints a version that starts with `blood 0.0.30`. Add the `export` line to your shell profile to make it permanent.
 
 ### macOS 27
 
-Blood 0.0.28 cannot link against the macOS 27 SDK, and builds fail with `ld: tapi error: malformed file`. List the installed SDKs and select one for macOS 26:
+Blood 0.0.30 cannot link against the macOS 27 SDK, and builds fail with `ld: tapi error: malformed file`. List the installed SDKs and select one for macOS 26:
 
 ```sh
 ls /Library/Developer/CommandLineTools/SDKs
@@ -47,7 +47,7 @@ Package {
             name: "bl"
             source: .Git {
                 url: "https://github.com/anything-that-has-blood/bloodline.git"
-                tag: "v0.22.1"
+                tag: "v0.23.0"
                 path: "packages/core"
             }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
@@ -56,7 +56,7 @@ Package {
             name: "bl.server"
             source: .Git {
                 url: "https://github.com/anything-that-has-blood/bloodline.git"
-                tag: "v0.22.1"
+                tag: "v0.23.0"
                 path: "packages/server"
             }
             caps: [

@@ -3,7 +3,7 @@
 [![Checks](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
 [![Tests](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodline/tests.json)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/anything-that-has-blood/bloodline/badges/coverage.json)](https://github.com/gothammm/bloodwork)
-[![Blood 0.0.28](https://img.shields.io/badge/Blood-0.0.28-b81937)](https://github.com/anomalyco/blood)
+[![Blood 0.0.30](https://img.shields.io/badge/Blood-0.0.30-b81937)](https://github.com/anomalyco/blood)
 
 A web framework for [Blood](https://github.com/anomalyco/blood) with typed errors, middleware and background jobs. It generates TypeScript clients, and works with PostgreSQL and SQLite.
 
@@ -71,11 +71,11 @@ test "greets by name" {
 
 ## Status
 
-Blood is pre-alpha, and so is Bloodline: both change without a compatibility promise. Bloodline is tested on Blood 0.0.28, on Linux x86-64 and macOS with Apple silicon. See [Limitations](https://anything-that-has-blood.github.io/bloodline/limits).
+Blood is pre-alpha, and so is Bloodline: both change without a compatibility promise. Bloodline is tested on Blood 0.0.30, on Linux x86-64 and macOS with Apple silicon. See [Limitations](https://anything-that-has-blood.github.io/bloodline/limits).
 
 ## Development
 
-[Install Blood 0.0.28](https://anything-that-has-blood.github.io/bloodline/start), then run in this folder:
+[Install Blood 0.0.30](https://anything-that-has-blood.github.io/bloodline/start), then run in this folder:
 
 ```sh
 blood pkg fetch        # download the locked packages

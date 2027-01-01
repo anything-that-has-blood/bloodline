@@ -60,7 +60,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, sql.
     }
 }
 
-/// A function of its own, because Blood 0.0.28 refuses `bl.otel.run` directly in the block of `graceful`.
+/// A function of its own, because Blood 0.0.30 refuses `bl.otel.run` directly in the block of `graceful`.
 priv fn serve(telemetry: bl.otel.Telemetry) needs { std.sys.Host, std.tasks.Tasks, bl.Web, bl.Log, tls.Tls } fails { std.sys.IoError, http.RouteConflict } {
     bl.otel.run(telemetry) { bl.server.serve(port())? }
 }
