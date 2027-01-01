@@ -4,6 +4,12 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.22.1 - 2027-01-01
+
+### Fixed
+
+- Requests can have 100 headers instead of 32. Behind a proxy that adds its own, such as Fly.io, requests of some browsers received a `431` before they reached the application. `bl.server.Limits` has the new field `headers` to change this. See [Configurable Limits](https://anything-that-has-blood.github.io/bloodline/operations#configurable-limits).
+
 ## 0.22.0 - 2026-12-31
 
 To move from 0.21, follow [From 0.21 to 0.22](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-21-to-0-22).

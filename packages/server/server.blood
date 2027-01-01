@@ -47,6 +47,9 @@ priv fn says_text(head: bl.Req) -> bool {
         || std.text.eq_ignore_ascii_case(kind, "application/x-www-form-urlencoded")
 }
 
+/// How many headers a request can have, unless `Limits` says otherwise. The 32 of `http` are too few behind a proxy.
+priv const MOST_HEADERS: u64 = 100
+
 /// Listens on `127.0.0.1:port` until SIGINT or SIGTERM, then finishes requests in flight.
 /// With `readiness`, it first answers a health check with a 503 for a while.
 pub fn serve(port: u16, readiness: Option<Readiness> = .None) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
@@ -64,12 +67,12 @@ pub fn serve_on(address: [u8; 4], port: u16, readiness: Option<Readiness> = .Non
     bl.Log.line(ready_line(address, port, place))
     if readiness is .Some(r) {
         provide { LeavingCell, ProbedAdapter(r.path.clone()) } {
-            http.serve_on(listener, http.ServeOptions { tick_ms: .Some(SIGNAL_MS) }) { _ => leave(signals, r.delay_ms, place) }?
+            http.serve_on(listener, http.ServeOptions { tick_ms: .Some(SIGNAL_MS), config: http.Config { max_headers: MOST_HEADERS } }) { _ => leave(signals, r.delay_ms, place) }?
         }
         return
     }
     provide { Adapter } {
-        http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: tick_ms(place) }) { _ => tick(place) }?
+        http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: tick_ms(place), config: http.Config { max_headers: MOST_HEADERS } }) { _ => tick(place) }?
     }
 }
 

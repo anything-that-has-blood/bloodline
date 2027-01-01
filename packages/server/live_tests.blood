@@ -91,3 +91,34 @@ test "a route of a live server can have a body limit of its own" {
         }
     }
 }
+
+/// A request with this many headers in all, as browsers and proxies send them.
+priv fn with_headers_of(path: str, count: u64) -> str {
+    let more = std.text.repeat("X-More: 1\r\n", count - 2)
+    "GET $path HTTP/1.1\r\nHost: a\r\nConnection: close\r\n$more\r\n"
+}
+
+test "a live server takes the headers of a browser behind a proxy, up to the limit" {
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, std.tasks.PoolTasks, std.sys.Random.Fixed, bl.Log.Off
+    } {
+        provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 2 }), Sender, RoomWeb } {
+            for most in [100u64, 40u64] {
+                let limits = if most == 100 { Limits {} } else { Limits { headers: most } }
+                let port = free_port()?
+                scope {
+                    let client = fork {
+                        let _ = get(port, "/")
+                        let within = send(port, std.bytes.of_str(with_headers_of("/say", most)))
+                        let beyond = send(port, std.bytes.of_str(with_headers_of("/say", most + 1)))
+                        let _ = get(port, "/bye")
+                        "${within[0..12]}, ${beyond[0..12]}"
+                    }
+                    let served: Option<()> = try serve_live_on([127, 0, 0, 1], port, limits)
+                    assert served.is_some()
+                    assert std.tasks.Task.join_ok(move client) == "HTTP/1.1 200, HTTP/1.1 431"
+                }
+            }
+        }
+    }
+}

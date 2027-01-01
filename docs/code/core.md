@@ -1,6 +1,6 @@
 # Index: packages/core, request side, and packages/server/api.blood, server.blood
 
-Read at version 0.20.0, and compared with each change up to 0.22.0 (Blood 0.0.28). log, later and supervisor are not covered here.
+Read at version 0.20.0, and compared with each change up to 0.22.1 (Blood 0.0.28). log, later and supervisor are not covered here.
 
 ## packages/core/package.blood d0c6dc7ed7
 Manifest of package `bl`, which depends on nothing outside the standard library.

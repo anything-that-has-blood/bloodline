@@ -173,3 +173,24 @@ test "a body that is not text reaches the app byte for byte, unless its type say
         }
     }
 }
+
+test "serve takes up to 100 headers, with and without a health check" {
+    for probed in [false, true] {
+        let readiness: Option<Readiness> = if probed { .Some(Readiness { path: "/ready", delay_ms: 0 }) } else { .None }
+        provide {
+            std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, std.tasks.PoolTasks, bl.Log.Off, StoppingWeb
+        } {
+            let port = free_port()?
+            scope {
+                let client = fork {
+                    let beyond = send(port, std.bytes.of_str(with_headers_of("/bye", 101)))
+                    let within = send(port, std.bytes.of_str(with_headers_of("/bye", 100)))
+                    "${within[0..12]}, ${beyond[0..12]}"
+                }
+                let served: Option<()> = try serve(port, readiness)
+                assert served.is_some()
+                assert std.tasks.Task.join_ok(move client) == "HTTP/1.1 200, HTTP/1.1 431"
+            }
+        }
+    }
+}

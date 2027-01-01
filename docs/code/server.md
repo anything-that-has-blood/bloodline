@@ -1,8 +1,8 @@
 # Server, and later, supervisor, log and bench of core
 
-## packages/server/server.blood a252ecf154
+## packages/server/server.blood b94228845a
 Adapts `http` requests and responses to `bl.Web`, and holds `serve` and `serve_on`.
-- `serve` runs handlers on the event loop with the default limits of `http`; the other servers bind through `bind` in live.blood.
+- `serve` runs handlers on the event loop with the default limits of `http`, except for `MOST_HEADERS`; the other servers bind through `bind` in live.blood.
 - Request order: `read_request`, then `bl.Web.respond`, then `write_response`. Non-UTF-8 bodies go to `Req.data`, or are a 400 if the content type is missing or says text.
 - `refuse_unread` answers without the application, so it adds the log line (`trace=untraced`) and the secure headers itself.
 - With `Readiness`, signals are read in the tick (`leave`); without it, by `http.serve_on_signals`.
@@ -56,7 +56,7 @@ Supervisor that runs the program several times on one port and restarts children
 - Order of `watch`: signal, ended children, stopping, starts, `listens`. Children have their own process group, which `IoChild.abort` kills.
 - The parent writes to standard error, not `bl.Log`. Tests: processes_tests.blood with shell scripts; scripts/processes.sh with tests/processes/crashy.blood.
 
-## packages/server/live.blood cb93158ee7
+## packages/server/live.blood a8b755f0a7
 `Limits`, the live and later servers, and the shared `bind` and `cannot_listen`.
 - `serve_live_on` is `serve_later_on` with `bl.Later.Off`. Both drain for 1 second, workers for 5.
 - A live response subscribes first, then pushes `bl-open`, so nothing that is published in between is lost.

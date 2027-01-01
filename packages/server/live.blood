@@ -10,6 +10,8 @@ namespace bl.server
 pub struct Limits {
     /// The largest request body, in bytes. Longer ones are a 413.
     pub body: u64 = 1_048_576
+    /// How many headers a request can have. More are a 431. Browsers send about 20, and proxies add up to 20 of their own.
+    pub headers: u64 = MOST_HEADERS
     /// Different limits for single paths, such as a larger body for uploads.
     pub routes: Vec<RouteLimit> = []
     /// How many connections can be open at once, live ones included.
@@ -113,7 +115,7 @@ pub fn serve_later_on(address: [u8; 4], port: u16, limits: Limits, readiness: Op
 }
 
 priv fn server_config(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> http.ServerConfig {
-    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms, max_conns: limits.connections, drain_ms, config: http.Config { max_body: largest_body(limits), read_progress_ms: limits.progress_ms } }
+    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms, max_conns: limits.connections, drain_ms, config: http.Config { max_body: largest_body(limits), max_headers: limits.headers, read_progress_ms: limits.progress_ms } }
 }
 
 priv fn bind(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> (http.BoundServer, http.ServerHandle) needs { bl.Log, std.sys.Net } fails { std.sys.IoError } {

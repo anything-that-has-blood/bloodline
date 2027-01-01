@@ -1,6 +1,6 @@
 /// Builds the documentation: `docs/pages/*.md` becomes `docs/site/`.
 Package {
     name: "docsite"
-    version: "0.22.0"
+    version: "0.22.1"
     entry: "docsite.main"
 }

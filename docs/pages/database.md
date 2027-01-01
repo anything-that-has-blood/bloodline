@@ -21,7 +21,7 @@ Dep {
     name: "bl.db"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.22.0"
+        tag: "v0.22.1"
         path: "packages/db"
     }
     caps: [.Clock, .Net, .Scheduler]

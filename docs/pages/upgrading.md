@@ -1,6 +1,12 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.22.0 to 0.22.1
+
+Change `tag` to `"v0.22.1"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.
+
+- A request can have 100 headers instead of 32. With `bl.server.Limits`, the field [`headers`](operations#configurable-limits) changes this.
+
 ## From 0.21 to 0.22
 
 This version needs Blood 0.0.28. [Install it](start), change `toolchain` in `package.blood` or `workspace.blood` to `"0.0.28"` and `tag` to `"v0.22.0"` for all Bloodline packages, and run `blood pkg lock`. The tables stay the same.

@@ -58,7 +58,7 @@ Linux can deliver a signal to any thread that does not block it. Without `gracef
 |---|---|---|
 | Request body | 1 MiB | `413` |
 | Request line and headers combined | 8 KiB | `431`, or `414` if the URL alone is too long |
-| Number of headers | 32 | `431` |
+| Number of headers | 100 | `431` |
 | Time to receive a request | 60 seconds | `408`, or the connection is closed |
 | Open connections | 10,000 | new connections are closed |
 
@@ -71,6 +71,7 @@ Linux can deliver a signal to any thread that does not block it. Without `gracef
 | Option | Default | Description |
 |---|---|---|
 | `body` | 1 MiB | maximum size of a request body, in bytes |
+| `headers` | `100` | maximum number of request headers; browsers send about 20, and proxies add their own |
 | `connections` | `1000` | maximum number of open connections, including live responses |
 | `heartbeat_ms` | `20000` | idle time after which a heartbeat is sent, to keep proxies from closing the connection |
 | `progress_ms` | `15000` | maximum time without new data while a request is still incomplete |
