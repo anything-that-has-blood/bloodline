@@ -20,9 +20,11 @@ priv fn tables() -> bl.db.Migrations {
 }
 
 // docs: idempotency
-pub fn payments(req: bl.Req, user: str) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
+pub fn payments(req: bl.Req, user: str) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock } {
     let options = bl.idempotency.Options { required: true }
-    bl.idempotency.once(req, user, options) { req => bl.recover(try pay(req, user)) }
+    bl.idempotency.once_in_tx(req, user, options) { req, tx =>
+        provide { sql.InTx(tx) } { bl.recover(try pay(req, user)) }
+    }
 }
 
 priv fn pay(req: bl.Req, user: str) -> bl.Resp needs { sql.Db, bl.Log } fails { bl.Fail } {

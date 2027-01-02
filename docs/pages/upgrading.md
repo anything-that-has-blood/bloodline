@@ -1,6 +1,13 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.23 to 0.24
+
+Change `tag` to `"v0.24.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.
+
+- `serve_workers_on` admits 1,000 requests at once instead of 256. If your handlers are slow, more requests now wait for up to `queue_timeout_ms` before they receive a `503`. To keep the old limit, set [`max_in_flight: 256`](workers#load-shedding).
+- For handlers that change the database, replace `bl.idempotency.once` with [`once_in_tx`](idempotency#with-or-without-a-transaction). Both use the same table and respect the keys of each other.
+
 ## From 0.22 to 0.23
 
 This version needs Blood 0.0.30. [Install it](start), change `toolchain` in `package.blood` or `workspace.blood` to `"0.0.30"` and `tag` to `"v0.23.0"` for all Bloodline packages, and run `blood pkg lock`. The API of Bloodline and the tables stay the same.

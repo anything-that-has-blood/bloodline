@@ -1,4 +1,5 @@
 /// oncetrial <database> send <count>   sends that many requests, each until it has a response, and prints a digest of all responses
+/// oncetrial <database> send_tx <count> the same with `once_in_tx`
 /// oncetrial <database> report         prints how often the handler ran, and for how many different requests
 ///
 /// Several of them at once send the same requests, so the digests must be the same.
@@ -32,14 +33,17 @@ priv fn pay(req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Random } {
     bl.Resp.text(201, "${req.body} $token")
 }
 
-priv fn send(count: u64) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+priv fn send(count: u64, in_tx: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
     let all = ""
     let waited: u64 = 0
     for n in 0..count {
         let req = bl.Req.post("/pay", "$n").with_header("idempotency-key", "key-$n")
         loop {
             // A lease of a second, so that the request of a killed process soon runs again.
-            let resp = provide { bl.Log.Off } { bl.idempotency.once(req, "ann", bl.idempotency.Options { lease_ms: 1_000 }) { r => pay(r) } }
+            let resp = provide { bl.Log.Off } {
+                if in_tx { bl.idempotency.once_in_tx(req, "ann", bl.idempotency.Options {}) { r, tx => provide { sql.InTx(tx) } { pay(r) } } }
+                else { bl.idempotency.once(req, "ann", bl.idempotency.Options { lease_ms: 1_000 }) { r => pay(r) } }
+            }
             if resp.status == 201 { all.push(resp.body); break }
             if resp.status == 409 { waited += 1 }
             nap(1)
@@ -51,7 +55,8 @@ priv fn send(count: u64) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.
 priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error, bl.db.MigrationError, std.sys.IoError } {
     match args[1] {
         "migrate" => { let _ = bl.db.migrate(tables())? }
-        "send" => send(std.num.parse_u64(args[2]) ?? 0)?
+        "send" => send(std.num.parse_u64(args[2]) ?? 0, false)?
+        "send_tx" => send(std.num.parse_u64(args[2]) ?? 0, true)?
         "report" => say("runs=${sql.scalar<i64>("SELECT count(*) FROM once_runs", [])?} different=${sql.scalar<i64>("SELECT count(DISTINCT n) FROM once_runs", [])?}")
         _ => fail std.sys.io(.Invalid, args[1])
     }

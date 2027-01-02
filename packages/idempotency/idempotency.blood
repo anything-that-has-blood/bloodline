@@ -56,12 +56,11 @@ priv enum Claim {
 /// Keys of different `who` are separate, so give the id of the user: otherwise one user could read the response of another.
 /// Requests that only read pass through.
 pub fn once(req: bl.Req, who: str, options: Options, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
-    if req.is_safe() { return next(req) }
-    let key = req.header("idempotency-key") ?? ""
-    if key == "" && !options.required { return next(req) }
-    if key == "" || key.len() > LONGEST_KEY { return bl.Fail.BadRequest.to_resp() }
-    // The length keeps the user `a` with the key `b:c` apart from the user `a:b` with the key `c`.
-    let id = digest("${who.len()}:$who:$key")
+    let id = match key_of(req, who, options) {
+        .None => return next(req)
+        .Wrong => return bl.Fail.BadRequest.to_resp()
+        .Key(id) => id
+    }
     let claim = claim(id, fingerprint(req), options) catch {
         e => {
             // Without the database, nobody knows whether this request ran before.
@@ -72,8 +71,8 @@ pub fn once(req: bl.Req, who: str, options: Options, next: bl.Req -> bl.Resp fro
     let lease = match claim {
         .Run { lease } => lease
         .Replay(resp) => return resp
-        .Differs => return bl.invalid("idempotency-key", "was already used for a different request").to_resp()
-        .Running => return bl.Fail.Conflict.to_resp().with_header("retry-after", "1")
+        .Differs => return differs()
+        .Running => return running()
     }
     let resp = next(req)
     let done: Result<(), sql.Error> = try { if keeps(resp) { store(id, lease, resp, options)? } else { release(id, lease)? } }
@@ -81,10 +80,131 @@ pub fn once(req: bl.Req, who: str, options: Options, next: bl.Req -> bl.Resp fro
     resp
 }
 
+/// Like `once`, but the changes of `next`, the key and the response are saved by one transaction. So a request does not take
+/// effect twice, even if the process dies, and the disk is written once instead of three times.
+///
+/// `next` gets the id of the transaction, and has to run its statements in it:
+///
+///   bl.idempotency.once_in_tx(req, user.id, bl.idempotency.Options {}) { req, tx =>
+///       provide { sql.InTx(tx) } { bl.recover(try pay(req)) }
+///   }
+///
+/// The changes are rolled back if the status of the response is 400 or higher. Requests without a key get a transaction too.
+/// `options.lease_ms` has no effect, because the key of a process that dies is free at once.
+pub fn once_in_tx(req: bl.Req, who: str, options: Options, next: (bl.Req, u64) -> bl.Resp from { next }) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock } {
+    let id = match key_of(req, who, options) {
+        .None => ""
+        .Wrong => return bl.Fail.BadRequest.to_resp()
+        .Key(id) => id
+    }
+    let print = if id == "" { "" } else { fingerprint(req) }
+    let done = attempt(req, id, print, options, next) catch {
+        e => {
+            // If the commit failed, nobody knows whether it took effect. A repeated request finds out.
+            bl.Log.error("idempotent request not saved: $e")
+            return bl.Fail.ServiceUnavailable.to_resp()
+        }
+    }
+    match done {
+        .Saved(resp) => resp
+        .RolledBack(resp) => {
+            if id != "" && keeps(resp) {
+                let stored: Result<bool, sql.Error> = try { insert(id, print, resp, options)? }
+                if stored is .Err(e) { bl.Log.error("response for idempotency key not stored: $e") }
+            }
+            resp
+        }
+        .Late => again(id, print) catch { e => { bl.Log.error("idempotency key not checked: $e"); bl.Fail.ServiceUnavailable.to_resp() } }
+    }
+}
+
+/// How the transaction of a request ended.
+priv enum Attempt {
+    Saved(bl.Resp)
+    RolledBack(bl.Resp)
+    /// Another request with the same key was saved first.
+    Late
+}
+
+priv fn attempt(req: bl.Req, id: str, print: str, options: Options, next: (bl.Req, u64) -> bl.Resp from { next }) -> Attempt needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let tx = sql.Db.begin(.Immediate)?
+    let open = true
+    defer { if open { sql.Db.rollback(tx) ?? () } }
+    if id != "" {
+        let before = provide { sql.InTx(tx) } { lock(id, print)? }
+        if before is .Some(resp) { return .Saved(resp) }
+    }
+    let resp = next(req, tx)
+    if resp.status >= 400 { return .RolledBack(resp) }
+    if id != "" && keeps(resp) {
+        let first = provide { sql.InTx(tx) } { insert(id, print, resp, options)? }
+        if !first { return .Late }
+    }
+    sql.Db.commit(tx)?
+    open = false
+    .Saved(resp)
+}
+
+@derive(sql.Row, Copy)
+priv struct Lock { mine: bool }
+
+/// Reserves the key until the transaction ends, without waiting for another one. Gives the response if there is nothing to run.
+priv fn lock(id: str, print: str) -> Option<bl.Resp> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    // SQLite has only one writing transaction at a time.
+    if !(sql.Db.dialect() is .Postgres) { return look(id, print)? }
+    let number = std.num.parse_u64_radix(id[0..15], 16) catch { _ => fail .Internal }
+    // Two statements in one round trip. The second one sees what was saved before the lock was free.
+    let b = sql.batch()
+    let mine = b.query_one<Lock>(sql"SELECT pg_try_advisory_xact_lock(${number.to_i64()}) AS mine")
+    let rows = b.query_all<Row>(looking(id))
+    let got = b.run()?
+    // A stored response needs no lock, so requests that repeat it do not stop each other.
+    if answer(got.rows(rows)?, print)? is .Some(resp) { return .Some(resp) }
+    if got.one(mine)?.mine { .None } else { .Some(running()) }
+}
+
+priv fn looking(id: str) -> sql.Query needs { std.sys.Clock } { sql"SELECT fingerprint, until_ms, response FROM bl_idempotency WHERE id = ${id} AND until_ms > ${now_ms()}" }
+
+/// The response for a key that is in use.
+priv fn look(id: str, print: str) -> Option<bl.Resp> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    answer(looking(id).query_as<Row>()?, print)?
+}
+
+priv fn answer(found: Vec<Row>, print: str) -> Option<bl.Resp> fails { sql.Error } {
+    if found.len() == 0 { return .None }
+    if found[0].fingerprint != print { return .Some(differs()) }
+    if found[0].response == "" { return .Some(running()) }
+    .Some(read(found[0].response)?)
+}
+
+priv fn again(id: str, print: str) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { sql.Error } { look(id, print)? ?? running() }
+
+/// Saves a finished response. False if the key is in use already.
+priv fn insert(id: str, print: str, resp: bl.Resp, options: Options) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_ms()
+    sql.exec(CLAIM, [sql.text(id), sql.text(print), sql.text(""), sql.int(std.i64.saturating_add(now, options.keep_ms)), sql.text(written(resp)), sql.text(id), sql.int(now), sql.int(now)])? == 1
+}
+
 /// Removes responses that are no longer kept, and returns how many. Call it now and then, such as in a recurring job.
 pub fn delete_expired() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     sql.exec("DELETE FROM bl_idempotency WHERE until_ms <= ?", [sql.int(now_ms())])?
 }
+
+/// The key of a request, if it needs one.
+priv enum Key { None, Wrong, Key(str) }
+
+priv fn key_of(req: bl.Req, who: str, options: Options) -> Key {
+    if req.is_safe() { return .None }
+    let key = req.header("idempotency-key") ?? ""
+    if key == "" && !options.required { return .None }
+    if key == "" || key.len() > LONGEST_KEY { return .Wrong }
+    // The length keeps the user `a` with the key `b:c` apart from the user `a:b` with the key `c`.
+    .Key(digest("${who.len()}:$who:$key"))
+}
+
+priv fn differs() -> bl.Resp { bl.invalid("idempotency-key", "was already used for a different request").to_resp() }
+
+priv fn running() -> bl.Resp { bl.Fail.Conflict.to_resp().with_header("retry-after", "1") }
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
@@ -101,13 +221,17 @@ priv fn keeps(resp: bl.Resp) -> bool {
     resp.status < 500 && resp.status != 429 && resp.topic == "" && resp.later == ""
 }
 
+/// Adds the row of a key, or takes over an expired one. `NOT EXISTS` is for speed: without it, PostgreSQL locks the row that
+/// is there, and a repeated request waits for the disk although it changes nothing.
+priv const CLAIM: str = "INSERT INTO bl_idempotency (id, fingerprint, lease_id, until_ms, response) SELECT ?, ?, ?, CAST(? AS BIGINT), ? WHERE NOT EXISTS (SELECT 1 FROM bl_idempotency WHERE id = ? AND until_ms > ?) ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint, lease_id = excluded.lease_id, until_ms = excluded.until_ms, response = excluded.response WHERE bl_idempotency.until_ms <= ?"
+
 priv fn claim(id: str, fingerprint: str, options: Options) -> Claim needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let lease = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail .Internal })
     let now = now_ms()
     // One statement, so that only one of several requests at the same time gets the row.
     let mine = sql.exec(
-        "INSERT INTO bl_idempotency (id, fingerprint, lease_id, until_ms, response) VALUES (?, ?, ?, ?, '') ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint, lease_id = excluded.lease_id, until_ms = excluded.until_ms, response = '' WHERE bl_idempotency.until_ms <= ?",
-        [sql.text(id), sql.text(fingerprint), sql.text(lease), sql.int(std.i64.saturating_add(now, options.lease_ms)), sql.int(now)]
+        CLAIM,
+        [sql.text(id), sql.text(fingerprint), sql.text(lease), sql.int(std.i64.saturating_add(now, options.lease_ms)), sql.text(""), sql.text(id), sql.int(now), sql.int(now)]
     )?
     if mine == 1 { return .Run { lease } }
     let found = sql.query_as<Row>("SELECT fingerprint, until_ms, response FROM bl_idempotency WHERE id = ?", [sql.text(id)])?
@@ -119,11 +243,14 @@ priv fn claim(id: str, fingerprint: str, options: Options) -> Claim needs { sql.
 }
 
 priv fn store(id: str, lease: str, resp: bl.Resp, options: Options) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql.exec("UPDATE bl_idempotency SET response = ?, until_ms = ? WHERE id = ? AND lease_id = ?", [sql.text(written(resp)), sql.int(std.i64.saturating_add(now_ms(), options.keep_ms)), sql.text(id), sql.text(lease)])?
+}
+
+priv fn written(resp: bl.Resp) -> str {
     let headers: Vec<Header> = []
     // A cookie can be a session, which does not belong into this table.
     for pair in resp.headers { if !std.text.eq_ignore_ascii_case(pair.0, "set-cookie") { headers.push(Header { name: pair.0.clone(), value: pair.1.clone() }) } }
-    let kept = Kept { status: resp.status, headers, body: resp.body.clone(), data: std.enc.base64_str(resp.data, .Standard) }
-    let _ = sql.exec("UPDATE bl_idempotency SET response = ?, until_ms = ? WHERE id = ? AND lease_id = ?", [sql.text(std.json.encode(kept)), sql.int(std.i64.saturating_add(now_ms(), options.keep_ms)), sql.text(id), sql.text(lease)])?
+    std.json.encode(Kept { status: resp.status, headers, body: resp.body.clone(), data: std.enc.base64_str(resp.data, .Standard) })
 }
 
 priv fn read(text: str) -> bl.Resp fails { sql.Error } {

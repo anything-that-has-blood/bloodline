@@ -34,6 +34,8 @@ Host services that are not shareable, such as `std.sys.Env`, are not available i
 bl.server.Workers { threads: 16 }
 ```
 
+A request that writes to the database keeps its thread until the disk has confirmed the commit. PostgreSQL saves the commits of several connections together, so more threads can write more. In our measurement, 8 threads saved about 980 rows per second and 32 threads 2,200, on a machine that needs about 8 ms for each commit. Each thread uses a connection, so keep the total below [the limit of your server](database#a-pool-for-each-thread).
+
 Threads are only useful if each has a connection to work with, so give the [connection pool](database#connection-limits) at least the same size, or [each thread its own pool](database#a-pool-for-each-thread). When you also run [multiple processes](processes), both numbers apply per process.
 
 ## Inline Paths
@@ -56,11 +58,11 @@ An inline request avoids the overhead of switching threads, and is not affected 
 
 Requests that cannot start immediately wait in a queue. Two options limit it, and requests past either limit receive a `503` with a `Retry-After` header:
 
-- `max_in_flight` is the number of requests admitted at once, both running and queued. It defaults to `256`. Requests over the limit are rejected without queueing.
+- `max_in_flight` is the number of requests admitted at once, both running and queued. It defaults to `1000`. Requests over the limit are rejected without queueing.
 - `queue_timeout_ms` is the longest a request can wait for a thread. It defaults to `5000`. The time to receive the body does not count. A request that waited longer is rejected without calling your handler, since the client has most likely given up.
 
 ```text
-bl.server.Workers { threads: 16, max_in_flight: 512, queue_timeout_ms: 2_000 }
+bl.server.Workers { threads: 16, max_in_flight: 2_000, queue_timeout_ms: 2_000 }
 ```
 
 Rejected requests do not reach your application, so they do not appear in the access log.

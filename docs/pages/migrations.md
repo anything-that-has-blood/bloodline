@@ -12,7 +12,7 @@ Dep {
     name: "bl.migrate"
     source: .Git {
         url: "https://github.com/anything-that-has-blood/bloodline.git"
-        tag: "v0.23.0"
+        tag: "v0.24.0"
         path: "packages/migrate"
     }
     caps: [.Clock, .Fs, .Net, .Scheduler, .Stdio]

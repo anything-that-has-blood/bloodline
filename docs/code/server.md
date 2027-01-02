@@ -14,7 +14,7 @@ Adapts `http` requests and responses to `bl.Web`, and holds `serve` and `serve_o
 - `content-type` is set apart from the other headers. `http` drops values with control characters.
 - Tests: `server_tests.blood`.
 
-## packages/server/workers.blood ad7f178d44
+## packages/server/workers.blood 5264b15cb4
 `serve_workers_on`: the event loop does the network, a pool of threads runs `Worker.respond`.
 - Order: open signals, create the pool, bind, fork the pool, run the server, close the pool, join the threads. Signals come first because Linux threads inherit the mask.
 - Route ids are ranges: health check and catch-all from 1, inline from `INLINE_ID`, limits from `LIMIT_ID`. `timeout_of` and `handle` depend on them.

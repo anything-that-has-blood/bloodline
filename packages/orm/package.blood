@@ -1,7 +1,7 @@
 /// Typed queries and writes for the tables of an app, on PostgreSQL and SQLite.
 Package {
     name: "bl.orm"
-    version: "0.23.0"
+    version: "0.24.0"
     caps: [.Clock]
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

@@ -18,7 +18,7 @@ pub struct Workers {
     /// How many requests run at once.
     pub threads: u64 = 4
     /// How many requests are admitted, running and queued together. Further ones are a 503.
-    pub max_in_flight: u64 = 256
+    pub max_in_flight: u64 = 1_000
     /// How long a request may wait for a thread before it is a 503, in milliseconds.
     pub queue_timeout_ms: u64 = 5_000
     /// How long a request may take, waiting for a thread included, before it is a 503, in milliseconds. 0 is no limit.

@@ -62,9 +62,10 @@ The cache in process memory, behind one mutex.
 - When full, expired entries go first, then the least recently used, with a tenth of the limit extra. Uses the monotonic clock and hashes keys with a secret.
 - Tests: `packages/cache/cache_tests.blood`.
 
-## packages/idempotency/idempotency.blood d9a68718b9
+## packages/idempotency/idempotency.blood 2201911a3e
 Runs a request once per user and `Idempotency-Key`, and replays the stored response.
-- One upsert claims the key; it succeeds only for a new or expired row. An empty `response` means still running.
+- `once`: one upsert claims the key; it succeeds only for a new or expired row. An empty `response` means still running. `NOT EXISTS` keeps PostgreSQL from locking the row, so a repeated request does not wait for the disk.
+- `once_in_tx`: one commit for the handler and the finished row. On PostgreSQL an advisory lock that does not wait reserves the key, and comes in one batch with the lookup; SQLite allows one writer. A status from 400 rolls back; a 4xx is then stored in a statement of its own.
 - The id is a hash of the length of `who`, `who` and the key. The fingerprint covers method, path, query and body, not headers.
 - Statuses from 500, 429, live and deferred responses release the key. All others are stored, without `Set-Cookie`.
 - `store` and `release` are guarded by the lease id. If the claim fails, the handler does not run (503).

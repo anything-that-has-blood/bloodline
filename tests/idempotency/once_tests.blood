@@ -132,3 +132,73 @@ test "bl.idempotency.without its table, nothing runs" {
         assert runs.get() == 0
     }
 }
+
+/// Adds a row in the transaction, and answers.
+priv fn paid(tx: u64, status: u16) -> bl.Resp needs { sql.Db } {
+    provide { sql.InTx(tx) } {
+        let made = sql.exec("INSERT INTO once_runs (n, token) VALUES ('1', 'x')", []) catch { _ => return bl.Resp.text(500, "no") }
+        bl.Resp.text(status, "made $made")
+    }
+}
+
+priv fn pay_as(who: str, req: bl.Req, status: u16) -> bl.Resp needs { sql.Db, bl.Log, std.sys.Clock, std.sys.Random } {
+    bl.idempotency.once_in_tx(req, who, bl.idempotency.Options { keep_ms: 60_000 }) { _, tx => paid(tx, status) }
+}
+
+priv fn payments() -> i64 needs { sql.Db } fails { sql.Error } { sql.scalar<i64>("SELECT count(*) FROM once_runs", [])? }
+
+test "bl.idempotency.in a transaction, a repeated request gets the first response and changes nothing" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate(tables())?
+        assert pay_as("ann", request("a", "1"), 201).header("idempotent-replayed").is_none()
+        let again = pay_as("ann", request("a", "1"), 201)
+        assert again.status == 201 && again.body == "made 1" && again.header("idempotent-replayed") == .Some("true")
+        assert pay_as("ann", request("a", "2"), 201).status == 422
+        assert payments()? == 1
+        assert pay_as("bob", request("a", "1"), 201).status == 201 && payments()? == 2
+        // An expired key can be used for something else.
+        std.sys.Clock.Test.advance(std.time.millis(60_000))
+        assert pay_as("ann", request("a", "2"), 201).status == 201 && payments()? == 3
+        assert pay_as("ann", request("k".repeat(256), ""), 201).status == 400 && payments()? == 3
+    }
+}
+
+test "bl.idempotency.in a transaction, a failed request changes nothing, and only a mistake of the client is kept" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate(tables())?
+        for status in [500u16, 503, 429] { assert pay_as("ann", request("a", "1"), status).status == status && payments()? == 0 }
+        assert pay_as("ann", request("a", "1"), 201).status == 201 && payments()? == 1
+        assert pay_as("ann", request("b", "1"), 409).status == 409 && payments()? == 1
+        assert pay_as("ann", request("b", "1"), 201).header("idempotent-replayed") == .Some("true") && payments()? == 1
+        // Without a key there is a transaction all the same.
+        assert pay_as("ann", bl.Req.post("/pay", ""), 500).status == 500 && payments()? == 1
+        for _ in 0u64..2 { assert pay_as("ann", bl.Req.post("/pay", ""), 201).status == 201 }
+        assert payments()? == 3
+        // An open response is not kept, but what the handler did is.
+        for _ in 0u64..2 { assert bl.idempotency.once_in_tx(request("live", "1"), "ann", bl.idempotency.Options {}) { _, tx => let _ = paid(tx, 200); bl.Resp.live("room") }.topic == "room" }
+        assert payments()? == 5
+    }
+}
+
+test "bl.idempotency.both ways respect the keys of each other" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        let _ = bl.db.migrate(tables())?
+        let slow = bl.idempotency.once(request("a", "1"), "ann", bl.idempotency.Options {}) { _ =>
+            let during = pay_as("ann", request("a", "1"), 201)
+            assert during.status == 409 && during.header("retry-after") == .Some("1")
+            bl.Resp.text(200, "slow")
+        }
+        assert slow.body == "slow" && pay_as("ann", request("a", "1"), 201).body == "slow"
+        let _ = pay_as("ann", request("b", "1"), 201)
+        let runs: std.cell.Cell<u64> = std.cell.Cell.new(0)
+        assert send_as("ann", request("b", "1"), runs, 200).body == "made 1"
+        assert runs.get() == 0 && payments()? == 1
+    }
+}
+
+test "bl.idempotency.in a transaction, nothing runs without the table" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, bl.Log.Off } {
+        sql.exec_script("CREATE TABLE once_runs (n TEXT NOT NULL, token TEXT NOT NULL)")?
+        assert pay_as("ann", request("a", "1"), 201).status == 503 && payments()? == 0
+    }
+}

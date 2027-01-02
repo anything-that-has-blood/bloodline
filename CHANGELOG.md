@@ -4,6 +4,22 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.24.0 - 2027-01-02
+
+To move from 0.23, follow [From 0.23 to 0.24](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-23-to-0-24).
+
+### Added
+
+- `bl.idempotency`: `once_in_tx` saves the changes of the handler, the key and the response in one transaction. A request does not take effect twice, even if the process terminates, and new requests are about three times as fast as with `once`. See [With or Without a Transaction](https://anything-that-has-blood.github.io/bloodline/idempotency#with-or-without-a-transaction).
+
+### Changed
+
+- `serve_workers_on` admits 1,000 requests at once instead of 256. Requests over the limit received a `503`, although most applications can serve them in time. `max_in_flight` of `bl.server.Workers` changes this. See [Load Shedding](https://anything-that-has-blood.github.io/bloodline/workers#load-shedding).
+
+### Fixed
+
+- `bl.idempotency`: on PostgreSQL, each repeated request waited for the disk, although it changed nothing.
+
 ## 0.23.0 - 2027-01-01
 
 To move from 0.22, follow [From 0.22 to 0.23](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-22-to-0-23).

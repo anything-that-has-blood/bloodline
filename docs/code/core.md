@@ -1,8 +1,8 @@
 # Index: packages/core, request side, and packages/server/api.blood, server.blood
 
-Read at version 0.20.0, and compared with each change up to 0.23.0 (Blood 0.0.30). log, later and supervisor are not covered here.
+Read at version 0.20.0, and compared with each change up to 0.24.0 (Blood 0.0.30). log, later and supervisor are not covered here.
 
-## packages/core/package.blood 27bd8dc5a8
+## packages/core/package.blood d0936456a8
 Manifest of package `bl`, which depends on nothing outside the standard library.
 - Tests and `bench.blood` are in their own batch, so they are not part of the package.
 
