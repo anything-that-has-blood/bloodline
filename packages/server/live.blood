@@ -14,7 +14,7 @@ pub struct Limits {
     pub headers: u64 = MOST_HEADERS
     /// Different limits for single paths, such as a larger body for uploads.
     pub routes: Vec<RouteLimit> = []
-    /// How many connections can be open at once, live ones included.
+    /// How many connections can be open at once, live ones included. Further ones wait until one closes.
     pub connections: u64 = 1000
     /// How long an open response stays quiet before a sign of life, which keeps proxies from closing it.
     pub heartbeat_ms: u64 = 20_000
@@ -115,7 +115,7 @@ pub fn serve_later_on(address: [u8; 4], port: u16, limits: Limits, readiness: Op
 }
 
 priv fn server_config(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> http.ServerConfig {
-    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms, max_conns: limits.connections, drain_ms, config: http.Config { max_body: largest_body(limits), max_headers: limits.headers, read_progress_ms: limits.progress_ms } }
+    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms, max_conns: limits.connections, drain_ms, config: http.Config { queue_at_cap: true, max_body: largest_body(limits), max_headers: limits.headers, read_progress_ms: limits.progress_ms } }
 }
 
 priv fn bind(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> (http.BoundServer, http.ServerHandle) needs { bl.Log, std.sys.Net } fails { std.sys.IoError } {

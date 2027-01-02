@@ -60,7 +60,7 @@ Linux can deliver a signal to any thread that does not block it. Without `gracef
 | Request line and headers combined | 8 KiB | `431`, or `414` if the URL alone is too long |
 | Number of headers | 100 | `431` |
 | Time to receive a request | 60 seconds | `408`, or the connection is closed |
-| Open connections | 10,000 | new connections are closed |
+| Open connections | 10,000 | none; new connections [wait](operations#connection-limit) |
 
 > The server rejects these requests before they reach your application. They are not in the access log, and the response does not have Bloodline's JSON structure.
 
@@ -72,7 +72,7 @@ Linux can deliver a signal to any thread that does not block it. Without `gracef
 |---|---|---|
 | `body` | 1 MiB | maximum size of a request body, in bytes |
 | `headers` | `100` | maximum number of request headers; browsers send about 20, and proxies add their own |
-| `connections` | `1000` | maximum number of open connections, including live responses |
+| `connections` | `1000` | [maximum number of open connections](operations#connection-limit), including live responses |
 | `heartbeat_ms` | `20000` | idle time after which a heartbeat is sent, to keep proxies from closing the connection |
 | `progress_ms` | `15000` | maximum time without new data while a request is still incomplete |
 | `waiting` | 4 MiB | maximum size of the events that are queued for one listener, in bytes |
@@ -83,6 +83,14 @@ bl.server.Limits { body: 4_194_304, connections: 5_000 }
 ```
 
 With `serve_workers_on`, [load shedding](workers#load-shedding) limits the requests in flight as well.
+
+### Connection Limit
+
+When the maximum number of connections is open, the server accepts no more of them until one closes. New connections wait in the listen queue of the operating system, and the server does not spend time on them. In our measurement with a limit of 1,000 and 1,100 clients, `serve_workers_on` answered as many requests per second as with 1,000 clients.
+
+- A connection without requests occupies its place until it has been idle for 60 seconds, and a live response until the client disconnects. If all connections are occupied, a health check waits as well. Set `connections` above the number of clients that you expect.
+- The listen queue is limited too. When it is full, the operating system refuses further connections, or the client tries again.
+- Every connection needs a file descriptor. Before you raise `connections`, raise the limit for open files of the process, such as `LimitNOFILE` in systemd or `ulimit -n`.
 
 ### Limits per Route
 

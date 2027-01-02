@@ -56,7 +56,7 @@ Inserts, upserts, `save`, `update`, `delete`, and the hooks around them.
 - An update with `set_some` that names no column is a query (`unchanged`): no write, no hooks, and still `Usage` without a filter.
 - `perform` calls the hooks after each statement, once for each returned row, and sends their statements as one batch. Used by `bl.auth`. Covered by `writing`, `conflicts` and `hooks` in `tests/orm/suite.blood`.
 
-## packages/orm/package.blood d1fdd14887
+## packages/orm/package.blood ba8d9ebe90
 The package `bl.orm`, which depends only on `sql`.
 
 ## packages/db/migrate.blood e5e718c16f
@@ -105,7 +105,7 @@ Logs slow statements, long transactions, many statements, and transactions that 
 - Only the first of several open transactions is timed. After a failed commit it still counts as open, until the rollback.
 - Covered by `tests/db/watch_tests.blood`.
 
-## packages/db/package.blood b8bad52ddb
+## packages/db/package.blood 367a27c1e8
 The package `bl.db`.
 
 ## packages/migrate/folder.blood 4f6140ed50
@@ -124,5 +124,5 @@ The command `migrate` of an application.
 - Prints the difference of `info` before and after, also after a failure, because work without a transaction stays.
 - Covered by `tests/migrate/command_tests.blood` and `scripts/database.sh`.
 
-## packages/migrate/package.blood a7cf56af85
+## packages/migrate/package.blood fc9c30a1c9
 The package `bl.migrate`, which depends on `bl.db` and `sql`.

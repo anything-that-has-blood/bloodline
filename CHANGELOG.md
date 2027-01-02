@@ -4,6 +4,14 @@ What changed in each version of Bloodline. To move an application to a newer ver
 
 Bloodline is at version 0.x, so a minor version can change the API. Changes that need work in your application are listed under "Changed" or "Removed".
 
+## 0.24.1 - 2027-01-02
+
+To move from 0.24.0, follow [From 0.24.0 to 0.24.1](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-24-0-to-0-24-1).
+
+### Fixed
+
+- With more clients than `connections` in `bl.server.Limits`, the server accepted and closed each further connection. Clients that connect again at once took up most of its time: with three times as many clients as connections, throughput fell to about an eighth. New connections now wait until another one closes. This applies to all servers. See [Connection Limit](https://anything-that-has-blood.github.io/bloodline/operations#connection-limit).
+
 ## 0.24.0 - 2027-01-02
 
 To move from 0.23, follow [From 0.23 to 0.24](https://anything-that-has-blood.github.io/bloodline/upgrading#from-0-23-to-0-24).

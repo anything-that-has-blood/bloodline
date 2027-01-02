@@ -2,7 +2,7 @@
 Package {
     name: "ormtrial"
     entry: "ormtrial.main"
-    version: "0.24.0"
+    version: "0.24.1"
     deps: [
         Dep { name: "bl.orm", source: .Path { path: "../../packages/orm" }, caps: [.Clock] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

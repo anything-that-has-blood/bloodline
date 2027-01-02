@@ -67,12 +67,12 @@ pub fn serve_on(address: [u8; 4], port: u16, readiness: Option<Readiness> = .Non
     bl.Log.line(ready_line(address, port, place))
     if readiness is .Some(r) {
         provide { LeavingCell, ProbedAdapter(r.path.clone()) } {
-            http.serve_on(listener, http.ServeOptions { tick_ms: .Some(SIGNAL_MS), config: http.Config { max_headers: MOST_HEADERS } }) { _ => leave(signals, r.delay_ms, place) }?
+            http.serve_on(listener, http.ServeOptions { tick_ms: .Some(SIGNAL_MS), config: http.Config { queue_at_cap: true, max_headers: MOST_HEADERS } }) { _ => leave(signals, r.delay_ms, place) }?
         }
         return
     }
     provide { Adapter } {
-        http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: tick_ms(place), config: http.Config { max_headers: MOST_HEADERS } }) { _ => tick(place) }?
+        http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: tick_ms(place), config: http.Config { queue_at_cap: true, max_headers: MOST_HEADERS } }) { _ => tick(place) }?
     }
 }
 

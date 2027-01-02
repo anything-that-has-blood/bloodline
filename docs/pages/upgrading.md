@@ -1,6 +1,12 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline. The [changelog](changelog) lists everything that changed.
 
+## From 0.24.0 to 0.24.1
+
+Change `tag` to `"v0.24.1"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.
+
+- Connections over the [limit](operations#connection-limit) now wait instead of being closed. If you relied on a closed connection to detect an overloaded server, set a timeout in the client or the proxy.
+
 ## From 0.23 to 0.24
 
 Change `tag` to `"v0.24.0"` for all Bloodline packages, and run `blood pkg lock`. No code has to change, and the tables stay the same.

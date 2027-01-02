@@ -1,6 +1,6 @@
 # Server, and later, supervisor, log and bench of core
 
-## packages/server/server.blood b94228845a
+## packages/server/server.blood e3f3ca7e73
 Adapts `http` requests and responses to `bl.Web`, and holds `serve` and `serve_on`.
 - `serve` runs handlers on the event loop with the default limits of `http`, except for `MOST_HEADERS`; the other servers bind through `bind` in live.blood.
 - Request order: `read_request`, then `bl.Web.respond`, then `write_response`. Non-UTF-8 bodies go to `Req.data`, or are a 400 if the content type is missing or says text.
@@ -56,11 +56,12 @@ Supervisor that runs the program several times on one port and restarts children
 - Order of `watch`: signal, ended children, stopping, starts, `listens`. Children have their own process group, which `IoChild.abort` kills.
 - The parent writes to standard error, not `bl.Log`. Tests: processes_tests.blood with shell scripts; scripts/processes.sh with tests/processes/crashy.blood.
 
-## packages/server/live.blood a8b755f0a7
+## packages/server/live.blood 4bce832bd0
 `Limits`, the live and later servers, and the shared `bind` and `cannot_listen`.
 - `serve_live_on` is `serve_later_on` with `bl.Later.Off`. Both drain for 1 second, workers for 5.
 - A live response subscribes first, then pushes `bl-open`, so nothing that is published in between is lost.
 - `http` unsubscribes a connection when it closes. Without `Limits.routes`, no routes are registered.
+- `queue_at_cap` of `http` is on in every server: over the limit, connections wait in the listen queue. Otherwise `http` accepts and closes them, and clients that connect again at once keep the event loop busy.
 - `pull` reads promises through `bl.Later.collect`; the tick of 1 second finds the overdue ones.
 - Tests: live_tests.blood, later_tests.blood.
 
